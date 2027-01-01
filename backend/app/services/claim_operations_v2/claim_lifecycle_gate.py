@@ -703,6 +703,284 @@ class ClaimLifecycleGate:
             "rejected_candidates": tuple(dict.fromkeys(rejected)),
         }
 
+
+    @classmethod
+    def _resolve_required_proof_alternatives(
+        cls,
+        *,
+        evidence: Any,
+        requirement_profile: Any,
+        requirement_decisions: tuple[Any, ...],
+        claim_type: ClaimType,
+        missing_required: tuple[Any, ...],
+        missing_count: int,
+        excluded_targets: set[str] | None = None,
+    ) -> dict[str, Any]:
+        """Resolve only materialized, active, source-qualified proof groups.
+
+        A proof group is one mandatory semantic obligation. Alternatives inside
+        that group are OR-composed by the materializer; distinct active groups
+        for the same semantic label remain AND-composed here. The canonical
+        claim requirement policy, not the acquisition mapping, decides whether
+        the obligation is lifecycle-required.
+        """
+        raw_groups = getattr(evidence, "proof_alternative_decisions", {}) or {}
+        if not isinstance(raw_groups, Mapping):
+            raw_groups = {}
+        raw_status = getattr(evidence, "requirement_status", {}) or {}
+        if not isinstance(raw_status, Mapping):
+            raw_status = {}
+
+        status_by_type: dict[str, Mapping[str, Any]] = {}
+        for key, value in raw_status.items():
+            if isinstance(value, Mapping):
+                status_by_type[canonical_evidence_type(key)] = value
+
+        requirements = tuple(
+            getattr(requirement_profile, "requirements", ()) or ()
+        ) if requirement_profile is not None else ()
+        decisions = tuple(requirement_decisions or ())
+        policy_rows = tuple(zip(requirements, decisions))
+
+        missing_keys = {
+            canonical_evidence_type(value)
+            for value in missing_required
+            if str(value or "").strip()
+        }
+        missing_states = {
+            "MISSING", "UNAVAILABLE", "NOT_OBSERVED", "EXPECTED_BUT_NOT_ACQUIRED",
+            "EXPECTED_NOT_REPRESENTED", "UNSATISFIED", "NOT_SATISFIED",
+            "MISSING_REQUIRED", "UNMET", "NO_ELIGIBLE_EVIDENCE",
+        }
+        status_missing = {
+            target
+            for target, status in status_by_type.items()
+            if status.get("required_missing") is True
+            or any(
+                cls._normalized_token(status.get(name)) in missing_states
+                for name in (
+                    "availability_state", "requirement_state",
+                    "requirement_result", "state", "status",
+                )
+                if status.get(name) is not None
+            )
+        }
+        reported_missing = (missing_keys | status_missing) - {
+            canonical_evidence_type(value) for value in (excluded_targets or set())
+        }
+
+        grouped: dict[str, list[tuple[str, Mapping[str, Any]]]] = {}
+        rejected: list[str] = []
+        seen_group_ids: set[str] = set()
+        claim_token = cls._normalized_token(claim_type)
+
+        for raw_group_id, raw_group in raw_groups.items():
+            group_id = str(raw_group_id or "").strip()
+            if not group_id or group_id in seen_group_ids:
+                rejected.append("proof alternative group has a missing or duplicate group identifier")
+                continue
+            seen_group_ids.add(group_id)
+            if not isinstance(raw_group, Mapping):
+                rejected.append(f"{group_id}: proof alternative decision has an invalid shape")
+                continue
+
+            target = canonical_evidence_type(raw_group.get("target_requirement"))
+            group_claim_type = cls._normalized_token(raw_group.get("claim_type"))
+            level = cls._normalized_token(raw_group.get("requirement_level"))
+            role = cls._normalized_token(raw_group.get("requirement_role"))
+            conditional = raw_group.get("conditional_required")
+            required_flag = raw_group.get("required")
+
+            # Identify an active canonical lifecycle obligation before trusting
+            # group metadata. This allows a malformed REQUIRED group to poison
+            # its own target instead of silently disappearing beside a valid
+            # sibling group and accidentally weakening AND semantics.
+            active_target_rows = [
+                (requirement, decision)
+                for requirement, decision in policy_rows
+                if (
+                    target
+                    and canonical_evidence_type(getattr(requirement, "evidence_type", "")) == target
+                    and cls._normalized_token(getattr(requirement, "level", "")) == "REQUIRED"
+                    and isinstance(conditional, bool)
+                    and bool(getattr(requirement, "conditional_required", False)) is conditional
+                    and getattr(decision, "required", None) is True
+                    and (
+                        (conditional and getattr(decision, "state", "") == "CONDITION_ACTIVATED")
+                        or (not conditional and getattr(decision, "state", "") == "REQUIRED")
+                    )
+                )
+            ]
+
+            if group_claim_type != claim_token:
+                # This descriptor is explicitly for another claim type.
+                continue
+
+            if (
+                not target
+                or not str(raw_group.get("registry_version") or "").strip()
+                or not str(raw_group.get("claim_family") or "").strip()
+                or not isinstance(raw_group.get("pillar_refs"), (list, tuple))
+                or not raw_group.get("pillar_refs")
+                or level != "REQUIRED"
+                or not role
+                or not isinstance(conditional, bool)
+                or not isinstance(required_flag, bool)
+            ):
+                rejected.append(f"{group_id}: proof group contract is incomplete or does not match this claim")
+                if target and active_target_rows and level == "REQUIRED":
+                    grouped.setdefault(target, []).append((group_id, {"eligible": False}))
+                continue
+
+            # The materializer marks unconditional groups required. Conditional
+            # groups remain dormant until the canonical policy evaluator activates
+            # the matching claim requirement.
+            if (not conditional and required_flag is not True) or (conditional and required_flag is not False):
+                rejected.append(f"{group_id}: proof group required/conditional flags are inconsistent")
+                if active_target_rows:
+                    grouped.setdefault(target, []).append((group_id, {"eligible": False}))
+                continue
+
+            matching_policy_rows = []
+            for requirement, decision in policy_rows:
+                if (
+                    canonical_evidence_type(getattr(requirement, "evidence_type", ""))
+                    != target
+                    or cls._normalized_token(getattr(requirement, "level", ""))
+                    != level
+                    or cls._normalized_token(getattr(requirement, "role", ""))
+                    != role
+                    or bool(getattr(requirement, "conditional_required", False)) is not conditional
+                ):
+                    continue
+                if (
+                    getattr(decision, "required", None) is True
+                    and (
+                        (conditional and getattr(decision, "state", "") == "CONDITION_ACTIVATED")
+                        or (not conditional and getattr(decision, "state", "") == "REQUIRED")
+                    )
+                ):
+                    matching_policy_rows.append((requirement, decision))
+
+            if not matching_policy_rows:
+                # An AUTO acquisition row is not promoted into a claim obligation
+                # merely because an IEC mapping calls it REQUIRED. But when the
+                # target is active and the group otherwise declares REQUIRED,
+                # a role/condition mismatch is a malformed competing obligation;
+                # it cannot be ignored while a sibling group clears the target.
+                if active_target_rows:
+                    rejected.append(
+                        f"{group_id}: proof group does not uniquely match the active canonical requirement role"
+                    )
+                    grouped.setdefault(target, []).append((group_id, {"eligible": False}))
+                continue
+            if len(matching_policy_rows) != 1:
+                rejected.append(
+                    f"{group_id}: proof group matches multiple active canonical obligations and is ambiguous"
+                )
+                grouped.setdefault(target, []).append((group_id, {"eligible": False}))
+                continue
+
+            if target not in reported_missing:
+                rejected.append(
+                    f"{group_id}: canonical requirement is not explicitly missing; proof alternative was not applied"
+                )
+                continue
+
+            target_status = status_by_type.get(target, {})
+            target_states = {
+                cls._normalized_token(target_status.get(name))
+                for name in (
+                    "availability_state", "requirement_state",
+                    "requirement_result", "state", "status",
+                )
+                if target_status.get(name) is not None
+            }
+            positive_states = {
+                "SUPPORTED", "SATISFIED", "MATCHED", "PASSED", "RESOLVED",
+                "FULLY_SUPPORTED", "VERIFIED", "ESTABLISHED", "COMPLETED", "COMPLETE",
+            }
+            if target_states & positive_states:
+                rejected.append(f"{group_id}: target requirement has a positive/conflicting state")
+                continue
+            conflict_states = {
+                "CONFLICT", "CONFLICTED", "AMBIGUOUS", "UNRESOLVED",
+                "UNKNOWN", "POLICY_CONFLICT", "MAPPING_UNRESOLVED",
+                "UNRESOLVED_MAPPING",
+            }
+            if target_status.get("conflicts") or target_states & conflict_states:
+                rejected.append(f"{group_id}: target requirement has unresolved evidence conflicts")
+                continue
+
+            freshness_states = {
+                cls._normalized_token(target_status.get("freshness_status")),
+                cls._normalized_token(target_status.get("freshness")),
+                cls._normalized_token(getattr(evidence, "freshness_status", "")),
+            } | (target_states & {"STALE", "EXPIRED"})
+            if freshness_states & {"STALE", "EXPIRED"}:
+                rejected.append(f"{group_id}: expired or stale evidence cannot satisfy a proof alternative")
+                continue
+
+            if raw_group.get("eligible") is not True:
+                alternative_reasons = raw_group.get("rejected_alternatives", {})
+                reason_values = []
+                if isinstance(alternative_reasons, Mapping):
+                    for values in alternative_reasons.values():
+                        if isinstance(values, str):
+                            reason_values.append(values)
+                        elif isinstance(values, (list, tuple)):
+                            reason_values.extend(str(value) for value in values)
+                reason = ", ".join(sorted(set(value for value in reason_values if value)))
+                rejected.append(
+                    f"{group_id}: no approved proof alternative satisfied all controls"
+                    + (f" ({reason})" if reason else "")
+                )
+                grouped.setdefault(target, []).append((group_id, {"eligible": False}))
+                continue
+
+            satisfied_ids = raw_group.get("satisfied_alternative_ids")
+            if (
+                not isinstance(satisfied_ids, (list, tuple))
+                or not satisfied_ids
+                or any(not str(value or "").strip() for value in satisfied_ids)
+            ):
+                rejected.append(f"{group_id}: eligible proof group has no satisfied alternative identity")
+                grouped.setdefault(target, []).append((group_id, {"eligible": False}))
+                continue
+
+            grouped.setdefault(target, []).append((group_id, {"eligible": True}))
+
+        resolved_group_targets: dict[str, str] = {}
+        resolved_targets: set[str] = set()
+        resolved_count = 0
+        for target, group_rows in sorted(grouped.items()):
+            # Every active group for one semantic target must pass. This preserves
+            # AND between distinct mandatory groups even where their display label
+            # is the same.
+            if not group_rows or not all(row.get("eligible") is True for _, row in group_rows):
+                continue
+            resolved_targets.add(target)
+            for group_id, _row in group_rows:
+                resolved_group_targets[group_id] = target
+            resolved_count += len(group_rows)
+
+        base_missing_count = max(int(missing_count or 0), len(reported_missing))
+        resolved_count = min(resolved_count, base_missing_count)
+        remaining = tuple(sorted(reported_missing - resolved_targets))
+        effective_missing = max(0, base_missing_count - resolved_count)
+        unidentified = max(0, effective_missing - len(remaining))
+        return {
+            "policy_version": "TTL-PROOF-ALTERNATIVE-LIFECYCLE-V1",
+            "resolved_group_targets": resolved_group_targets,
+            "resolved_targets": tuple(sorted(resolved_targets)),
+            "resolved_count": resolved_count,
+            "reported_missing": tuple(sorted(reported_missing)),
+            "remaining_missing": remaining,
+            "unidentified_missing_count": unidentified,
+            "effective_missing_count": effective_missing,
+            "rejected_candidates": tuple(dict.fromkeys(rejected)),
+        }
+
     def _evaluate_verify(
         self,
         *,
@@ -834,58 +1112,90 @@ class ClaimLifecycleGate:
             missing_required=missing_required_raw,
             missing_count=missing_count_raw,
         )
+        proof_alternative_resolution = self._resolve_required_proof_alternatives(
+            evidence=evidence,
+            requirement_profile=requirement_profile,
+            requirement_decisions=requirement_decisions,
+            claim_type=specification.claim_type,
+            # A requirement already resolved by the legacy, explicitly approved
+            # metric path must not receive duplicate credit from a second resolver.
+            missing_required=metric_alternative_resolution["remaining_missing"],
+            missing_count=metric_alternative_resolution["effective_missing_count"],
+            excluded_targets=set(metric_alternative_resolution["resolved_requirements"]),
+        )
         resolved_metric_requirements = set(
             metric_alternative_resolution["resolved_requirements"].keys()
         )
+        resolved_proof_requirements = set(
+            proof_alternative_resolution["resolved_targets"]
+        )
+        resolved_requirements = resolved_metric_requirements | resolved_proof_requirements
         missing_required = tuple(
             value for value in missing_required_raw
-            if canonical_evidence_type(value) not in resolved_metric_requirements
+            if canonical_evidence_type(value) not in resolved_requirements
         )
-        missing_count = int(metric_alternative_resolution["effective_missing_count"])
-        resolved_metric_count = int(metric_alternative_resolution["resolved_count"])
+        missing_count = int(proof_alternative_resolution["effective_missing_count"])
+        resolved_metric_count = (
+            int(metric_alternative_resolution["resolved_count"])
+            + int(proof_alternative_resolution["resolved_count"])
+        )
         # This flag is consumed by the coverage calculation below even when the
         # materialization reports no missing requirements. Initialize it on every
         # execution path; a clean requirement state must not raise UnboundLocalError.
         alternative_applied = resolved_metric_count > 0
 
-        if metric_alternative_resolution["reported_missing"] or missing_count_raw:
-            alternative_rejected = tuple(metric_alternative_resolution["rejected_candidates"])
-            resolved_description = ", ".join(
-                f"{requirement} via approved metric {metric_key}"
-                for requirement, metric_key in sorted(metric_alternative_resolution["resolved_requirements"].items())
-            )
+        proof_alternatives_applied = int(proof_alternative_resolution["resolved_count"]) > 0
+        alternative_applied = alternative_applied or proof_alternatives_applied
+
+        metric_rejected = tuple(metric_alternative_resolution["rejected_candidates"])
+        proof_rejected = tuple(proof_alternative_resolution["rejected_candidates"])
+        if metric_alternative_resolution["reported_missing"] or missing_count_raw or proof_alternative_resolution["reported_missing"]:
             details = []
-            if resolved_description:
-                details.append("Applied: " + resolved_description + ".")
-            if alternative_rejected:
-                details.append("Rejected candidates: " + "; ".join(alternative_rejected) + ".")
+            if metric_alternative_resolution["resolved_requirements"]:
+                details.append(
+                    "Approved source metrics applied: "
+                    + ", ".join(
+                        f"{requirement} via {metric_key}"
+                        for requirement, metric_key in sorted(metric_alternative_resolution["resolved_requirements"].items())
+                    )
+                    + "."
+                )
+            if proof_alternative_resolution["resolved_group_targets"]:
+                details.append(
+                    "Approved source-native proof groups applied: "
+                    + ", ".join(sorted(proof_alternative_resolution["resolved_group_targets"]))
+                    + "."
+                )
+            combined_rejected = tuple(dict.fromkeys((*metric_rejected, *proof_rejected)))
+            if combined_rejected:
+                details.append("Rejected candidates: " + "; ".join(combined_rejected) + ".")
                 warnings.append(
-                    "One or more source-metric alternatives did not meet the governed requirement contract; "
+                    "One or more governed evidence alternatives did not satisfy the canonical requirement contract; "
                     "those candidates were not counted as satisfying required evidence."
                 )
             if not details:
                 details.append(
-                    "No approved requirement-level source-metric alternative was materialized. "
-                    "Raw required evidence remains authoritative unless the target requirement explicitly permits an alternative."
+                    "No approved requirement-level alternative was materialized. "
+                    "Raw required evidence remains authoritative unless the canonical claim requirement explicitly permits an alternative."
                 )
             self._add_check(
                 checks,
                 blockers,
                 key="required_evidence_alternative_resolution",
-                label="Governed source-metric alternatives",
+                label="Governed evidence alternatives",
                 passed=alternative_applied,
                 required=False,
                 status=(
                     "APPROVED_ALTERNATIVES_APPLIED" if alternative_applied
-                    else "ALTERNATIVE_CANDIDATES_REJECTED" if alternative_rejected
+                    else "ALTERNATIVE_CANDIDATES_REJECTED" if combined_rejected
                     else "NO_APPROVED_ALTERNATIVES"
                 ),
                 detail=" ".join(details),
                 source="REQUIREMENT_POLICY",
             )
 
-        remaining_missing_labels = list(metric_alternative_resolution["remaining_missing"])
-        unidentified_missing_count = int(metric_alternative_resolution["unidentified_missing_count"])
+        remaining_missing_labels = list(proof_alternative_resolution["remaining_missing"])
+        unidentified_missing_count = int(proof_alternative_resolution["unidentified_missing_count"])
         missing_description_parts = remaining_missing_labels[:]
         if unidentified_missing_count:
             missing_description_parts.append(
@@ -1007,7 +1317,7 @@ class ClaimLifecycleGate:
         if getattr(rules, "block_on_unknown", False):
             unknown = self._requirement_states(
                 evidence, {"UNKNOWN", "UNRESOLVED", "AMBIGUOUS"},
-                ignored_requirements=resolved_metric_requirements,
+                ignored_requirements=resolved_requirements,
             )
             self._add_check(
                 checks,
@@ -1026,7 +1336,7 @@ class ClaimLifecycleGate:
         if getattr(rules, "block_on_unobservable_required", False):
             unobservable = self._requirement_states(
                 evidence, {"UNOBSERVABLE", "NOT_OBSERVABLE"},
-                ignored_requirements=resolved_metric_requirements,
+                ignored_requirements=resolved_requirements,
             )
             self._add_check(
                 checks,
@@ -1045,7 +1355,7 @@ class ClaimLifecycleGate:
         if getattr(rules, "block_on_stale_required", False):
             stale = self._requirement_states(
                 evidence, {"STALE", "EXPIRED"},
-                ignored_requirements=resolved_metric_requirements,
+                ignored_requirements=resolved_requirements,
             )
             freshness = str(
                 getattr(evidence, "freshness_status", "") or ""

@@ -352,3 +352,99 @@ def test_metric_raw_payload_hash_matches_preserved_payload_and_is_not_mislabeled
     expected_hash = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
     assert evidence.custom_fields["raw_payload_hash"] == expected_hash
     assert evidence.custom_fields["source_native_payload_hash"] is None
+
+
+def test_complete_approved_proof_registry_survives_source_metric_uea_persistence_and_readback():
+    from app.services.claim_operations_v2.proof_alternative_registry import (
+        DEFAULT_PROOF_ALTERNATIVE_REGISTRY_VERSION,
+        PROOF_KIND_SOURCE_METRIC,
+        ProofAlternative,
+    )
+
+    request, route, _persistence, synchronizer, registry, metric = _fixture()
+    selected = ProofAlternative(
+        alternative_id="risk-metric-selected",
+        group_id="risk-metric-group",
+        registry_version=DEFAULT_PROOF_ALTERNATIVE_REGISTRY_VERSION,
+        claim_type="RISK",
+        target_requirement="RISK_SNAPSHOT",
+        proof_kind=PROOF_KIND_SOURCE_METRIC,
+        approval_status="APPROVED",
+        approval_reference="ADR-RISK-METRIC-SELECTED",
+        source_adapter_family="INSTITUTIONAL_SOURCE_ADAPTER",
+        source_profile_id="risk-profile-a",
+        source_evidence_profile_version=1,
+        source_schema_version="risk-v1",
+        source_adapter_ref="institutional-https-json-v1",
+        accepted_metric_keys=("var_99_1d",),
+        metadata={
+            "claim_family": "RISK_CONTROLS",
+            "pillar_refs": ("RISK",),
+            "conditional_required": False,
+            "requirement_level": "REQUIRED",
+            "requirement_role": "PRIMARY",
+        },
+    )
+    absent_sibling = ProofAlternative(
+        alternative_id="risk-metric-absent-sibling",
+        group_id="risk-valuation-group",
+        registry_version=DEFAULT_PROOF_ALTERNATIVE_REGISTRY_VERSION,
+        claim_type="RISK",
+        target_requirement="RISK_SNAPSHOT",
+        proof_kind=PROOF_KIND_SOURCE_METRIC,
+        approval_status="APPROVED",
+        approval_reference="ADR-RISK-METRIC-ABSENT",
+        source_adapter_family="INSTITUTIONAL_SOURCE_ADAPTER",
+        source_profile_id="risk-profile-b",
+        source_evidence_profile_version=2,
+        source_schema_version="risk-v2",
+        source_adapter_ref="institutional-https-json-v2",
+        accepted_metric_keys=("portfolio_valuation_total",),
+        metadata={
+            "claim_family": "RISK_CONTROLS",
+            "pillar_refs": ("RISK",),
+            "conditional_required": False,
+            "requirement_level": "REQUIRED",
+            "requirement_role": "PRIMARY",
+        },
+    )
+    payloads = (selected.to_payload(), absent_sibling.to_payload())
+    qualified_metric = replace(
+        metric,
+        source_profile_id=selected.source_profile_id,
+        source_evidence_profile_version=selected.source_evidence_profile_version,
+        source_schema_version=selected.source_schema_version,
+        source_adapter_ref=selected.source_adapter_ref,
+        proof_alternative_group_id=selected.group_id,
+        proof_alternative_id=selected.alternative_id,
+        proof_alternative_contract=selected.to_payload(),
+        proof_alternative_registry_contracts=payloads,
+    )
+
+    receipt = registry.register_source_metrics(
+        request=request,
+        route=route,
+        metrics=(qualified_metric,),
+        registered_evidence_lineage=(),
+    )
+    assert receipt.outcome is RegistrationOutcome.REGISTERED
+    evidence = synchronizer.calls[0][0]
+    assert evidence.custom_fields["proof_alternative_registry_contracts"] == payloads
+    assert evidence.custom_fields["proof_alternative_id"] == selected.alternative_id
+
+    detail = {
+        "workspace_id": 7,
+        "canonical_evidence_id": "canonical-metric-0",
+        "evidence_type": "SOURCE_METRIC",
+        "canonical_payload": {
+            "identity": {"canonical_evidence_id": "canonical-metric-0"},
+            "metadata": evidence.custom_fields,
+        },
+    }
+    rehydrated = UEASourceMetricRegistry._source_metric_from_detail(
+        detail,
+        canonical_ref="canonical-metric-0",
+    )
+    assert rehydrated.proof_alternative_registry_contracts == payloads
+    assert rehydrated.proof_alternative_contract == selected.to_payload()
+

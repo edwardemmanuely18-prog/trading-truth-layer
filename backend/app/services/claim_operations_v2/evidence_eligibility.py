@@ -2446,6 +2446,11 @@ class ClaimEvidenceEligibilityResolver:
                     obj, "source_metric_key", "metric_key", "source_metric_id", "metric_id", "native_key"
                 ),
                 "source_native_contract_version": CONTRACT_VERSION if source_native_descriptor is not None else None,
+                # Eligibility owns claim scope and temporal-scope evaluation. Keep
+                # these separate from requirement matching: a native proof record
+                # can be in-scope even when it has no legacy semantic alias.
+                "proof_scope_valid": bool(source_native_descriptor is not None and scope_reason is None),
+                "proof_time_coverage_valid": bool(source_native_descriptor is not None and scope_reason is None),
                 "source_native_descriptor": source_native_descriptor,
                 "source_native_metric_descriptor": source_native_descriptor if normalized_evidence_type == "SOURCE_METRIC" else None,
                 # Scope is independent from UCS requirement matching. A metric may be

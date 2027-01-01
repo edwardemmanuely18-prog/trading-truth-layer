@@ -435,6 +435,125 @@ class UCSRequirementMappingRegistryTests(unittest.TestCase):
         self.assertFalse(request.canonical_claim_scope_resolved)
         self.assertIsNone(request.source_environment_scope)
 
+    def test_multiple_source_qualified_mappings_resolve_as_one_or_group(self):
+        profile = CanonicalProfile()
+        first = self._mapping(
+            profile.requirements[0],
+            mapping_id="risk-snapshot-institution-a",
+            source_profile_id="institution-profile-a",
+            source_evidence_profile_version=1,
+            source_schema_version="nav-schema-v1",
+            source_adapter_ref="institutional-adapter-a:v1",
+        )
+        second = self._mapping(
+            profile.requirements[0],
+            mapping_id="risk-snapshot-institution-b",
+            source_profile_id="institution-profile-b",
+            source_evidence_profile_version=3,
+            source_schema_version="portfolio-schema-v3",
+            source_adapter_ref="institutional-adapter-b:v3",
+            record_types=("NAV_REPORT",),
+            required_fields=("portfolio_id", "valuation_date", "currency", "nav"),
+        )
+        registry = UCSRequirementMappingRegistry(mappings=(first, second))
+
+        coverage = registry.coverage(
+            canonical_claim=self._claim(), requirement_profile=profile
+        )
+        resolved = registry.resolve(
+            canonical_claim=self._claim(), requirement_profile=profile
+        )
+
+        self.assertTrue(coverage.ready)
+        self.assertEqual(coverage.resolved_count, 1)
+        self.assertEqual(coverage.proof_alternative_count, 2)
+        self.assertEqual(len(resolved), 2)
+        self.assertEqual(
+            {item.proof_alternative_group_id for item in resolved},
+            {first.proof_alternative_group_id},
+        )
+        self.assertEqual(
+            {item.proof_alternative_id for item in resolved},
+            {first.mapping_id, second.mapping_id},
+        )
+        persisted_registry_payloads = resolved[0].metadata["proof_alternative_registry_contracts"]
+        self.assertEqual(
+            {item["alternative_id"] for item in persisted_registry_payloads},
+            {first.mapping_id, second.mapping_id},
+        )
+        self.assertTrue(
+            all(
+                item.metadata["proof_alternative_registry_contracts"] == persisted_registry_payloads
+                for item in resolved
+            )
+        )
+        alternatives = registry.proof_alternative_registry.alternatives_for(
+            "RISK", "risk_snapshot",
+            group_id=first.proof_alternative_group_id,
+        )
+        self.assertEqual(
+            {item.alternative_id for item in alternatives},
+            {first.mapping_id, second.mapping_id},
+        )
+
+    def test_distinct_claim_families_and_pillars_keep_separate_mandatory_groups(self):
+        profile = CanonicalProfile()
+        risk_group = self._mapping(
+            profile.requirements[0],
+            mapping_id="risk-family-proof",
+            source_profile_id="institution-profile-risk",
+            source_evidence_profile_version=1,
+            source_schema_version="risk-v1",
+            source_adapter_ref="risk-adapter:v1",
+            claim_family="RISK_CONTROLS",
+            pillar_refs=(Pillar.RISK,),
+        )
+        portfolio_group = self._mapping(
+            profile.requirements[0],
+            mapping_id="portfolio-family-proof",
+            source_profile_id="institution-profile-portfolio",
+            source_evidence_profile_version=1,
+            source_schema_version="portfolio-v1",
+            source_adapter_ref="portfolio-adapter:v1",
+            claim_family="PORTFOLIO_GOVERNANCE",
+            pillar_refs=(Pillar.FINANCIAL,),
+        )
+        registry = UCSRequirementMappingRegistry(
+            mappings=(risk_group, portfolio_group)
+        )
+
+        self.assertNotEqual(
+            risk_group.proof_alternative_group_id,
+            portfolio_group.proof_alternative_group_id,
+        )
+        group_ids = registry.proof_alternative_registry.group_ids_for(
+            "RISK", "risk_snapshot"
+        )
+        self.assertEqual(
+            set(group_ids),
+            {
+                risk_group.proof_alternative_group_id,
+                portfolio_group.proof_alternative_group_id,
+            },
+        )
+
+    def test_multiple_mappings_require_complete_source_qualification(self):
+        profile = CanonicalProfile()
+        legacy = self._mapping(profile.requirements[0])
+        qualified = self._mapping(
+            profile.requirements[0],
+            mapping_id="risk-snapshot-qualified",
+            source_profile_id="institution-profile-a",
+            source_evidence_profile_version=1,
+            source_schema_version="nav-schema-v1",
+            source_adapter_ref="institutional-adapter-a:v1",
+        )
+        with self.assertRaisesRegex(
+            UCSRequirementMappingError,
+            "cannot be mixed with an unqualified legacy mapping",
+        ):
+            UCSRequirementMappingRegistry(mappings=(legacy, qualified))
+
     def test_selected_mapping_requires_exact_profile_signature_and_server_selected_id(self):
         profile = CanonicalProfile()
         mapping = self._mapping(profile.requirements[0], mapping_id="selected-risk-snapshot")

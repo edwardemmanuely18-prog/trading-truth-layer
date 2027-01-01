@@ -192,6 +192,201 @@ class CapabilityRoutingTests(unittest.TestCase):
         self.assertTrue(all(len(profile.acquisition_engines) == 1 for profile in profiles))
         self.assertEqual(len({profile.capability_id for profile in profiles}), 2)
 
+    def test_source_profile_validity_date_fails_closed(self):
+        from datetime import datetime, timezone
+        from institutional_evidence_connectivity.services.psc_adapter import (
+            _source_profile_validity_date,
+        )
+
+        self.assertIsNone(
+            _source_profile_validity_date(None, field_name="effective_to")
+        )
+        self.assertEqual(
+            _source_profile_validity_date(
+                "2026-10-01T12:00:00Z", field_name="effective_from"
+            ),
+            datetime(2026, 10, 1, 12, 0, tzinfo=timezone.utc),
+        )
+        for malformed in ("", "not-a-date", "2026-10-01T12:00:00", 42):
+            with self.subTest(value=malformed):
+                with self.assertRaises(ValueError):
+                    _source_profile_validity_date(
+                        malformed, field_name="effective_to"
+                    )
+
+    def test_malformed_provider_evidence_profile_date_blocks_capability_projection(self):
+        from types import SimpleNamespace
+        from institutional_evidence_connectivity.services.psc_adapter import (
+            capability_profiles_from_psc,
+        )
+
+        source = make_source()
+        capability = SimpleNamespace(
+            capability_key="psc-cap-institutional",
+            workspace_id=source.workspace_id,
+            evidence_domain="PORTFOLIO_VALUATION",
+            record_types=("NAV_REPORT",),
+            fields=("fund_id", "reporting_period", "currency", "nav_value"),
+            acquisition_engines=(),
+            evidence_basis="TESTED",
+            state="AVAILABLE",
+            discovered_at=NOW,
+            effective_from=None,
+            effective_to=None,
+            historical_coverage={
+                "dispatch_family": "INSTITUTIONAL_SOURCE_ADAPTER",
+                "adapter_ref": "institutional-https-json-v1",
+                "granularities": ("daily",),
+                "capability_discovery_completed": True,
+            },
+            supported_operations=("READ_EVIDENCE",),
+        )
+        profile = SimpleNamespace(
+            workspace_id=source.workspace_id,
+            psc_id=source.psc_id,
+            active=True,
+            version=1,
+            profile_id="institutional-profile-v1",
+            schema_identity="nav-schema-v3",
+            effective_from=None,
+            effective_to="not-a-date",
+        )
+        with self.assertRaisesRegex(ValueError, "effective_to is malformed"):
+            capability_profiles_from_psc(
+                capability,
+                source_node=source,
+                adapter_ref_resolver=lambda _engine: None,
+                source_evidence_profile=profile,
+            )
+
+    def test_source_qualified_route_requires_exact_profile_and_adapter_binding(self):
+        from institutional_evidence_connectivity.contracts.common import (
+            AcquisitionDispatchFamily,
+        )
+
+        source = make_source()
+        requirement = make_requirement(
+            proof_alternative_group_id="group-a",
+            proof_alternative_id="alternative-a",
+            source_profile_id="profile-a",
+            source_evidence_profile_version=2,
+            source_schema_version="schema-v2",
+            source_adapter_ref="approved-adapter:v2",
+        )
+        planner = RoutePlanner(
+            AuthorizationFacade(clock=lambda: NOW),
+            CapabilityResolver(clock=lambda: NOW),
+            id_factory=lambda: "qualified-route",
+        )
+        wrong = make_capability(
+            source,
+            acquisition_engines=(),
+            dispatch_family=AcquisitionDispatchFamily.INSTITUTIONAL_SOURCE_ADAPTER,
+            metadata={
+                "adapter_ref": "different-adapter:v1",
+                "source_profile_id": "profile-a",
+                "source_evidence_profile_version": 2,
+                "source_schema_version": "schema-v2",
+            },
+        )
+        denied = planner.plan(
+            request=make_request(requirement),
+            sources=(source,),
+            capabilities=(wrong,),
+            grants=(make_grant(source),),
+        )
+        self.assertEqual(denied.routes, ())
+        self.assertTrue(any(
+            "PROOF_ALTERNATIVE_SOURCE_PROFILE_OR_ADAPTER_MISMATCH" in item.reason_codes
+            for item in denied.rejections
+        ))
+
+        approved = make_capability(
+            source,
+            acquisition_engines=(),
+            dispatch_family=AcquisitionDispatchFamily.INSTITUTIONAL_SOURCE_ADAPTER,
+            metadata={
+                "adapter_ref": "approved-adapter:v2",
+                "source_profile_id": "profile-a",
+                "source_evidence_profile_version": 2,
+                "source_schema_version": "schema-v2",
+            },
+        )
+        accepted = planner.plan(
+            request=make_request(requirement),
+            sources=(source,),
+            capabilities=(approved,),
+            grants=(make_grant(source),),
+        )
+        self.assertEqual(len(accepted.routes), 1)
+        self.assertEqual(accepted.routes[0].adapter_ref, "approved-adapter:v2")
+        self.assertEqual(
+            accepted.routes[0].metadata["proof_alternative_id"], "alternative-a"
+        )
+
+    def test_routeable_alternative_satisfies_its_or_group_for_acquisition_planning(self):
+        from dataclasses import replace
+        from institutional_evidence_connectivity.contracts.common import (
+            AcquisitionDispatchFamily,
+        )
+
+        source_a = make_source("source-a", "psc-a")
+        source_b = make_source("source-b", "psc-b")
+        first = make_requirement(
+            requirement_id="alternative-a",
+            proof_alternative_group_id="same-semantic-requirement",
+            proof_alternative_id="alternative-a",
+            source_profile_id="profile-a",
+            source_evidence_profile_version=1,
+            source_schema_version="schema-a",
+            source_adapter_ref="adapter-a:v1",
+        )
+        second = make_requirement(
+            requirement_id="alternative-b",
+            proof_alternative_group_id="same-semantic-requirement",
+            proof_alternative_id="alternative-b",
+            source_profile_id="profile-b",
+            source_evidence_profile_version=1,
+            source_schema_version="schema-b",
+            source_adapter_ref="adapter-b:v1",
+        )
+        request = replace(make_request(first), requirements=(first, second))
+        cap_a = make_capability(
+            source_a,
+            acquisition_engines=(),
+            dispatch_family=AcquisitionDispatchFamily.INSTITUTIONAL_SOURCE_ADAPTER,
+            metadata={
+                "adapter_ref": "adapter-a:v1",
+                "source_profile_id": "profile-a",
+                "source_evidence_profile_version": 1,
+                "source_schema_version": "schema-a",
+            },
+        )
+        cap_b_wrong = make_capability(
+            source_b,
+            acquisition_engines=(),
+            dispatch_family=AcquisitionDispatchFamily.INSTITUTIONAL_SOURCE_ADAPTER,
+            metadata={
+                "adapter_ref": "adapter-b:v0",
+                "source_profile_id": "profile-b",
+                "source_evidence_profile_version": 1,
+                "source_schema_version": "schema-b",
+            },
+        )
+        plan = RoutePlanner(
+            AuthorizationFacade(clock=lambda: NOW),
+            CapabilityResolver(clock=lambda: NOW),
+        ).plan(
+            request=request,
+            sources=(source_a, source_b),
+            capabilities=(cap_a, cap_b_wrong),
+            grants=(make_grant(source_a), make_grant(source_b)),
+        )
+        self.assertEqual(
+            {route.requirement_id for route in plan.routes}, {"alternative-a"}
+        )
+        self.assertEqual(plan.unrouteable_requirement_ids, ())
+
     def test_unknown_engine_does_not_create_a_new_acquisition_path(self):
         source = make_source()
         capability = make_capability(source, acquisition_engines=("new_custom_engine",))

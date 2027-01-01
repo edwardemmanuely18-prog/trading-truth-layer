@@ -263,3 +263,289 @@ def test_explicit_requirement_opt_out_prevents_catalog_default():
     assert result["resolved_count"] == 0
     assert result["effective_missing_count"] == 1
     assert any("EXPLICITLY_DISABLED" in item for item in result["rejected_candidates"])
+
+
+def _proof_group(
+    group_id: str,
+    *,
+    target: str = "PORTFOLIO_VALUATION_ESTABLISHED",
+    claim_type: str = "FINANCIAL",
+    eligible: bool = True,
+    satisfied_ids=("source-a",),
+    conditional: bool = False,
+    required: bool | None = None,
+    requirement_level: str = "REQUIRED",
+    requirement_role: str = "PRIMARY",
+    rejected_alternatives=None,
+):
+    return {
+        "group_id": group_id,
+        "target_requirement": target,
+        "claim_type": claim_type,
+        "registry_version": "TTL-PROOF-ALTERNATIVES-V1",
+        "required": (not conditional) if required is None else required,
+        "conditional_required": conditional,
+        "claim_family": "FINANCIAL",
+        "pillar_refs": ("FINANCIAL",),
+        "requirement_level": requirement_level,
+        "requirement_role": requirement_role,
+        "satisfied_alternative_ids": satisfied_ids if eligible else (),
+        "rejected_alternatives": rejected_alternatives or (
+            {} if eligible else {"source-a": ("SOURCE_SCHEMA_VERSION_MISMATCH",)}
+        ),
+        "eligible": eligible,
+    }
+
+
+def _proof_resolution(
+    groups,
+    *,
+    conditional=False,
+    activation=None,
+    missing_count=1,
+    missing=("PORTFOLIO_VALUATION_ESTABLISHED",),
+    freshness_status="CURRENT",
+    conflicts=(),
+):
+    requirement = SimpleNamespace(
+        evidence_type="portfolio_valuation_established",
+        level="REQUIRED",
+        role="PRIMARY",
+        conditional_required=conditional,
+        lifecycle_enforcement="REQUIRED",
+        origin="REGISTRY_DERIVED",
+    )
+    profile = SimpleNamespace(requirements=(requirement,))
+    activations = {}
+    if activation is not None:
+        activations["PORTFOLIO_VALUATION_ESTABLISHED"] = activation
+    decisions = evaluate_requirement_profile(profile, activations=activations)
+    evidence = SimpleNamespace(
+        proof_alternative_decisions=groups,
+        requirement_status={
+            "PORTFOLIO_VALUATION_ESTABLISHED": {
+                "availability_state": (
+                    "MISSING"
+                    if "PORTFOLIO_VALUATION_ESTABLISHED" in {
+                        canonical for canonical in (
+                            str(value).strip().upper().replace("-", "_").replace(" ", "_")
+                            for value in missing
+                        )
+                    }
+                    else "SATISFIED"
+                ),
+                "required_missing": "PORTFOLIO_VALUATION_ESTABLISHED" in {
+                    str(value).strip().upper().replace("-", "_").replace(" ", "_")
+                    for value in missing
+                },
+                "freshness_status": freshness_status,
+                "conflicts": conflicts,
+            }
+        },
+        freshness_status=freshness_status,
+    )
+    return ClaimLifecycleGate._resolve_required_proof_alternatives(
+        evidence=evidence,
+        requirement_profile=profile,
+        requirement_decisions=decisions,
+        claim_type=ClaimType.FINANCIAL,
+        missing_required=missing,
+        missing_count=missing_count,
+    )
+
+
+def test_source_native_proof_group_resolves_only_an_explicit_active_required_claim_requirement():
+    result = _proof_resolution({"group-a": _proof_group("group-a")})
+
+    assert result["resolved_group_targets"] == {"group-a": "PORTFOLIO_VALUATION_ESTABLISHED"}
+    assert result["resolved_count"] == 1
+    assert result["effective_missing_count"] == 0
+    assert result["remaining_missing"] == ()
+
+
+def test_source_native_proof_alternatives_fail_closed_when_no_alternative_is_eligible():
+    result = _proof_resolution({
+        "group-a": _proof_group(
+            "group-a",
+            eligible=False,
+            rejected_alternatives={
+                "source-a": ("SOURCE_SCHEMA_VERSION_MISMATCH",),
+                "source-b": ("SOURCE_PROFILE_MISMATCH",),
+            },
+        )
+    })
+
+    assert result["resolved_count"] == 0
+    assert result["effective_missing_count"] == 1
+    assert result["remaining_missing"] == ("PORTFOLIO_VALUATION_ESTABLISHED",)
+    assert any("SOURCE_SCHEMA_VERSION_MISMATCH" in item for item in result["rejected_candidates"])
+
+
+def test_distinct_mandatory_proof_groups_remain_and_composed_for_same_semantic_target():
+    both_satisfied = _proof_resolution(
+        {
+            "group-a": _proof_group("group-a"),
+            "group-b": _proof_group("group-b", satisfied_ids=("source-c",)),
+        },
+        missing_count=2,
+    )
+    one_unsatisfied = _proof_resolution(
+        {
+            "group-a": _proof_group("group-a"),
+            "group-b": _proof_group("group-b", eligible=False),
+        },
+        missing_count=2,
+    )
+
+    assert both_satisfied["resolved_count"] == 2
+    assert both_satisfied["effective_missing_count"] == 0
+    assert one_unsatisfied["resolved_count"] == 0
+    assert one_unsatisfied["effective_missing_count"] == 2
+    assert one_unsatisfied["remaining_missing"] == ("PORTFOLIO_VALUATION_ESTABLISHED",)
+
+
+def test_conditional_proof_group_is_dormant_until_canonical_policy_activates_it():
+    unresolved = _proof_resolution(
+        {"group-conditional": _proof_group("group-conditional", conditional=True)},
+        conditional=True,
+        activation=None,
+    )
+    inactive = _proof_resolution(
+        {"group-conditional": _proof_group("group-conditional", conditional=True)},
+        conditional=True,
+        activation=False,
+    )
+    active = _proof_resolution(
+        {"group-conditional": _proof_group("group-conditional", conditional=True)},
+        conditional=True,
+        activation=True,
+    )
+
+    assert unresolved["resolved_count"] == 0
+    assert inactive["resolved_count"] == 0
+    assert active["resolved_count"] == 1
+    assert active["effective_missing_count"] == 0
+
+
+def test_source_native_proof_group_cannot_promote_acquisition_class_into_claim_lifecycle_requirement():
+    requirement = SimpleNamespace(
+        evidence_type="portfolio_valuation_established",
+        level="REQUIRED",
+        role="PRIMARY",
+        conditional_required=False,
+        lifecycle_enforcement="AUTO",
+        origin="ACQUISITION",
+    )
+    profile = SimpleNamespace(requirements=(requirement,))
+    decisions = evaluate_requirement_profile(profile, activations={})
+    evidence = SimpleNamespace(
+        proof_alternative_decisions={"group-a": _proof_group("group-a")},
+        requirement_status={
+            "PORTFOLIO_VALUATION_ESTABLISHED": {
+                "availability_state": "MISSING",
+                "required_missing": True,
+            }
+        },
+    )
+
+    result = ClaimLifecycleGate._resolve_required_proof_alternatives(
+        evidence=evidence,
+        requirement_profile=profile,
+        requirement_decisions=decisions,
+        claim_type=ClaimType.FINANCIAL,
+        missing_required=("PORTFOLIO_VALUATION_ESTABLISHED",),
+        missing_count=1,
+    )
+
+    assert result["resolved_count"] == 0
+    assert result["effective_missing_count"] == 1
+
+
+@pytest.mark.parametrize(
+    ("group_overrides", "freshness", "conflicts"),
+    [
+        ({"claim_type": "IDENTITY"}, "CURRENT", ()),
+        ({"requirement_role": "SUPPORTING"}, "CURRENT", ()),
+        ({"requirement_level": "SUPPORTING"}, "CURRENT", ()),
+        ({}, "STALE", ()),
+        ({}, "EXPIRED", ()),
+        ({}, "CURRENT", ("UNRESOLVED_CONFLICT",)),
+    ],
+)
+def test_malformed_mismatched_or_expired_proof_groups_never_receive_lifecycle_credit(
+    group_overrides, freshness, conflicts
+):
+    group = _proof_group("group-a", **group_overrides)
+    result = _proof_resolution(
+        {"group-a": group},
+        freshness_status=freshness,
+        conflicts=conflicts,
+    )
+
+    assert result["resolved_count"] == 0
+    assert result["effective_missing_count"] == 1
+
+
+def test_proof_group_cannot_resolve_a_requirement_that_is_not_explicitly_missing():
+    result = _proof_resolution(
+        {"group-a": _proof_group("group-a")},
+        missing=(),
+        missing_count=0,
+    )
+
+    assert result["resolved_count"] == 0
+    assert result["effective_missing_count"] == 0
+    assert any("not explicitly missing" in item for item in result["rejected_candidates"])
+
+
+def test_malformed_active_sibling_group_cannot_be_ignored_beside_a_satisfied_group():
+    result = _proof_resolution(
+        {
+            "group-a-valid": _proof_group("group-a-valid"),
+            "group-b-wrong-role": _proof_group(
+                "group-b-wrong-role",
+                requirement_role="SUPPORTING",
+            ),
+        },
+        missing_count=1,
+    )
+
+    assert result["resolved_count"] == 0
+    assert result["effective_missing_count"] == 1
+    assert any("does not uniquely match" in item for item in result["rejected_candidates"])
+
+
+def test_one_proof_group_cannot_ambiguously_bind_multiple_active_canonical_requirements():
+    requirement = SimpleNamespace(
+        evidence_type="portfolio_valuation_established",
+        level="REQUIRED",
+        role="PRIMARY",
+        conditional_required=False,
+        lifecycle_enforcement="REQUIRED",
+        origin="REGISTRY_DERIVED",
+    )
+    profile = SimpleNamespace(requirements=(requirement, requirement))
+    decisions = evaluate_requirement_profile(profile, activations={})
+    evidence = SimpleNamespace(
+        proof_alternative_decisions={"group-a": _proof_group("group-a")},
+        requirement_status={
+            "PORTFOLIO_VALUATION_ESTABLISHED": {
+                "availability_state": "MISSING",
+                "required_missing": True,
+            }
+        },
+    )
+
+    result = ClaimLifecycleGate._resolve_required_proof_alternatives(
+        evidence=evidence,
+        requirement_profile=profile,
+        requirement_decisions=decisions,
+        claim_type=ClaimType.FINANCIAL,
+        missing_required=("PORTFOLIO_VALUATION_ESTABLISHED",),
+        missing_count=1,
+    )
+
+    assert result["resolved_count"] == 0
+    assert result["effective_missing_count"] == 1
+    assert any("matches multiple active canonical obligations" in item for item in result["rejected_candidates"])
+

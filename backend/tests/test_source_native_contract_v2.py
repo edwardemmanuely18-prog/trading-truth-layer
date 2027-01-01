@@ -777,3 +777,71 @@ def test_canonical_metric_key_is_part_of_explicit_mapping_fingerprint_but_not_le
 
     assert legacy_a.fingerprint() == legacy_b.fingerprint()
     assert canonical_a.fingerprint() != canonical_b.fingerprint()
+
+
+
+def test_source_native_descriptors_preserve_the_complete_server_approved_proof_registry(metric, raw_record):
+    from app.services.claim_operations_v2.proof_alternative_registry import (
+        PROOF_KIND_RAW_RECORD,
+        PROOF_KIND_SOURCE_METRIC,
+        ProofAlternative,
+        DEFAULT_PROOF_ALTERNATIVE_REGISTRY_VERSION,
+    )
+
+    metric_alternative = ProofAlternative(
+        alternative_id="risk-metric-proof",
+        group_id="risk-metric-proof-group",
+        registry_version=DEFAULT_PROOF_ALTERNATIVE_REGISTRY_VERSION,
+        claim_type="RISK",
+        target_requirement="SOURCE_METRIC",
+        proof_kind=PROOF_KIND_SOURCE_METRIC,
+        approval_status="APPROVED",
+        approval_reference="ADR-RISK-METRIC",
+        source_adapter_family="INSTITUTIONAL_SOURCE_ADAPTER",
+        source_profile_id="risk-source-profile",
+        source_evidence_profile_version=1,
+        source_schema_version="schema-1",
+        source_adapter_ref="institutional-https-json-v1",
+        accepted_metric_keys=("source_reported_var",),
+        metadata={
+            "claim_family": "RISK_CONTROLS",
+            "pillar_refs": ("RISK",),
+            "conditional_required": False,
+            "requirement_level": "REQUIRED",
+            "requirement_role": "PRIMARY",
+        },
+    )
+    metric_payloads = (metric_alternative.to_payload(),)
+    metric["metadata"]["proof_alternative_registry_contracts"] = metric_payloads
+    metric_descriptor = describe_source_metric(metric)
+    assert metric_descriptor["proof_alternative_registry_contracts"] == metric_payloads
+
+    raw_alternative = ProofAlternative(
+        alternative_id="risk-raw-proof",
+        group_id="risk-raw-proof-group",
+        registry_version=DEFAULT_PROOF_ALTERNATIVE_REGISTRY_VERSION,
+        claim_type="RISK",
+        target_requirement="NATIVE_POSITION_V9",
+        proof_kind=PROOF_KIND_RAW_RECORD,
+        approval_status="APPROVED",
+        approval_reference="ADR-RISK-RAW",
+        source_adapter_family="INSTITUTIONAL_SOURCE_ADAPTER",
+        source_profile_id="risk-source-profile",
+        source_evidence_profile_version=1,
+        source_schema_version="schema-1",
+        source_adapter_ref="institutional-https-json-v1",
+        native_record_types=("NATIVE_POSITION_V9",),
+        required_fields=("native_position_id",),
+        metadata={
+            "claim_family": "RISK_CONTROLS",
+            "pillar_refs": ("RISK",),
+            "conditional_required": False,
+            "requirement_level": "REQUIRED",
+            "requirement_role": "PRIMARY",
+        },
+    )
+    raw_payloads = (raw_alternative.to_payload(),)
+    raw_record["metadata"]["proof_alternative_registry_contracts"] = raw_payloads
+    raw_descriptor = describe_source_native_record(raw_record)
+    assert raw_descriptor["proof_alternative_registry_contracts"] == raw_payloads
+
