@@ -1133,11 +1133,11 @@ class IBKRLocalIPCService:
             self._endpoint = self._server.start()
             return dict(self._endpoint)
 
-    def close(self) -> None:
+    def close(self, *, drain_timeout_seconds: float = 180.0) -> None:
         with self._lock:
             if self._closed:
                 return
-            self._server.close()
+            self._server.close(drain_timeout_seconds=drain_timeout_seconds)
             self._closed = True
             self._endpoint = None
 
