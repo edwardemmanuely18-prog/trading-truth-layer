@@ -791,9 +791,33 @@ class ClaimLifecycleGate:
             conditional = raw_group.get("conditional_required")
             required_flag = raw_group.get("required")
 
+            # Identify an active canonical lifecycle obligation before trusting
+            # group metadata. This allows a malformed REQUIRED group to poison
+            # its own target instead of silently disappearing beside a valid
+            # sibling group and accidentally weakening AND semantics.
+            active_target_rows = [
+                (requirement, decision)
+                for requirement, decision in policy_rows
+                if (
+                    target
+                    and canonical_evidence_type(getattr(requirement, "evidence_type", "")) == target
+                    and cls._normalized_token(getattr(requirement, "level", "")) == "REQUIRED"
+                    and isinstance(conditional, bool)
+                    and bool(getattr(requirement, "conditional_required", False)) is conditional
+                    and getattr(decision, "required", None) is True
+                    and (
+                        (conditional and getattr(decision, "state", "") == "CONDITION_ACTIVATED")
+                        or (not conditional and getattr(decision, "state", "") == "REQUIRED")
+                    )
+                )
+            ]
+
+            if group_claim_type != claim_token:
+                # This descriptor is explicitly for another claim type.
+                continue
+
             if (
                 not target
-                or group_claim_type != claim_token
                 or not str(raw_group.get("registry_version") or "").strip()
                 or not str(raw_group.get("claim_family") or "").strip()
                 or not isinstance(raw_group.get("pillar_refs"), (list, tuple))
@@ -804,6 +828,8 @@ class ClaimLifecycleGate:
                 or not isinstance(required_flag, bool)
             ):
                 rejected.append(f"{group_id}: proof group contract is incomplete or does not match this claim")
+                if target and active_target_rows and level == "REQUIRED":
+                    grouped.setdefault(target, []).append((group_id, {"eligible": False}))
                 continue
 
             # The materializer marks unconditional groups required. Conditional
@@ -811,6 +837,8 @@ class ClaimLifecycleGate:
             # the matching claim requirement.
             if (not conditional and required_flag is not True) or (conditional and required_flag is not False):
                 rejected.append(f"{group_id}: proof group required/conditional flags are inconsistent")
+                if active_target_rows:
+                    grouped.setdefault(target, []).append((group_id, {"eligible": False}))
                 continue
 
             matching_policy_rows = []
@@ -836,7 +864,21 @@ class ClaimLifecycleGate:
 
             if not matching_policy_rows:
                 # An AUTO acquisition row is not promoted into a claim obligation
-                # merely because an IEC mapping calls it REQUIRED.
+                # merely because an IEC mapping calls it REQUIRED. But when the
+                # target is active and the group otherwise declares REQUIRED,
+                # a role/condition mismatch is a malformed competing obligation;
+                # it cannot be ignored while a sibling group clears the target.
+                if active_target_rows:
+                    rejected.append(
+                        f"{group_id}: proof group does not uniquely match the active canonical requirement role"
+                    )
+                    grouped.setdefault(target, []).append((group_id, {"eligible": False}))
+                continue
+            if len(matching_policy_rows) != 1:
+                rejected.append(
+                    f"{group_id}: proof group matches multiple active canonical obligations and is ambiguous"
+                )
+                grouped.setdefault(target, []).append((group_id, {"eligible": False}))
                 continue
 
             if target not in reported_missing:
