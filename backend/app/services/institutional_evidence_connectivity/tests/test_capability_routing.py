@@ -219,6 +219,7 @@ class CapabilityRoutingTests(unittest.TestCase):
             proof_alternative_group_id="financial:portfolio-valuation",
             proof_alternative_id="institution-a-raw",
             source_profile_id="institution-a-profile",
+            source_evidence_profile_version=1,
             source_schema_version="schema-a-v1",
             source_adapter_ref="institution-a-adapter:v1",
         )
@@ -227,6 +228,7 @@ class CapabilityRoutingTests(unittest.TestCase):
             proof_alternative_group_id="financial:portfolio-valuation",
             proof_alternative_id="institution-b-raw",
             source_profile_id="institution-b-profile",
+            source_evidence_profile_version=1,
             source_schema_version="schema-b-v2",
             source_adapter_ref="institution-b-adapter:v2",
         )
@@ -239,6 +241,7 @@ class CapabilityRoutingTests(unittest.TestCase):
             metadata={
                 "adapter_ref": "institution-b-adapter:v2",
                 "source_profile_id": "institution-b-profile",
+                "source_evidence_profile_version": 1,
                 "source_schema_version": "schema-b-v2",
             },
         )
@@ -268,6 +271,7 @@ class CapabilityRoutingTests(unittest.TestCase):
             proof_alternative_id="institution-a-raw",
             minimum_independent_sources=2,
             source_profile_id="institution-a-profile",
+            source_evidence_profile_version=1,
             source_schema_version="schema-a-v1",
             source_adapter_ref="institution-a-adapter:v1",
         )
@@ -277,6 +281,7 @@ class CapabilityRoutingTests(unittest.TestCase):
             proof_alternative_id="institution-b-raw",
             minimum_independent_sources=2,
             source_profile_id="institution-b-profile",
+            source_evidence_profile_version=1,
             source_schema_version="schema-b-v2",
             source_adapter_ref="institution-b-adapter:v2",
         )
@@ -290,6 +295,7 @@ class CapabilityRoutingTests(unittest.TestCase):
             metadata={
                 "adapter_ref": "institution-b-adapter:v2",
                 "source_profile_id": "institution-b-profile",
+                "source_evidence_profile_version": 1,
                 "source_schema_version": "schema-b-v2",
             },
         )
