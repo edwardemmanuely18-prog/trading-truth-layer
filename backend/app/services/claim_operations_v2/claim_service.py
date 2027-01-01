@@ -12044,6 +12044,8 @@ def _estimate_object_graph_size_bytes(
         if isinstance(item, Mapping):
             try:
                 for key, child in item.items():
+                    if visited_objects + len(pending) + 2 > max_objects:
+                        return max_bytes + 1
                     pending.append(key)
                     pending.append(child)
             except Exception:
@@ -12053,6 +12055,8 @@ def _estimate_object_graph_size_bytes(
             continue
 
         if isinstance(item, (list, tuple, set, frozenset)):
+            if visited_objects + len(pending) + len(item) > max_objects:
+                return max_bytes + 1
             pending.extend(item)
             continue
 
@@ -12245,7 +12249,7 @@ class InMemoryCanonicalSnapshotCache:
             version_number=version_number,
         )
         with self._lock:
-            return self._remove_key(key) is None if False else self._invalidate_key(key)
+            return self._invalidate_key(key)
 
     def _invalidate_key(self, key: tuple[int, int | None, int | None]) -> bool:
         existed = key in self._items
