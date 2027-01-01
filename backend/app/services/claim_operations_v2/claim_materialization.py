@@ -1910,12 +1910,12 @@ class ClaimMaterializationService:
         )
 
         print("[UCS DEBUG][MATERIALIZE][PHASE_START]", {"phase": "registry_projections"}, flush=True)
+        # Both engine and verification projections still consume the canonical
+        # eligibility result here. The background-only detail graph is released
+        # below, after every projection and eligibility consumer has completed.
         registry_for_engines = self._build_engine_registry_context(
             registry_context=registry_context,
-            # The isolated background worker consumes only compact completion metadata
-            # and the persisted snapshot identity. Do not retain the resolver's potentially
-            # large in-memory diagnostics graph after the immutable write.
-            eligibility=(eligibility if retain_evidence_details else None),
+            eligibility=eligibility,
             include_mapped_evidence=False,
             generated_at=generated,
         )
