@@ -49,6 +49,26 @@ class CapabilityResolver:
             reasons.append("CAPABILITY_NOT_AVAILABLE")
         if requirement.evidence_family not in capability.evidence_families:
             reasons.append("EVIDENCE_FAMILY_NOT_SUPPORTED")
+        # Source-qualified proof alternatives must match the discovered PSC
+        # capability's explicit identity/schema/adapter facts. Absence is not a
+        # wildcard once a selector has been approved on the requirement.
+        source_selectors = (
+            ("SOURCE_PROFILE", requirement.source_profile_id, capability.metadata.get("source_profile_id")),
+            (
+                "SOURCE_EVIDENCE_PROFILE_VERSION",
+                requirement.source_evidence_profile_version,
+                capability.metadata.get("source_evidence_profile_version"),
+            ),
+            (
+                "SOURCE_SCHEMA_VERSION",
+                requirement.source_schema_version,
+                capability.metadata.get("source_schema_version") or capability.metadata.get("schema_version"),
+            ),
+            ("SOURCE_ADAPTER_REF", requirement.source_adapter_ref, capability.metadata.get("adapter_ref")),
+        )
+        for reason_code, expected, observed in source_selectors:
+            if expected is not None and str(observed or "").strip() != expected:
+                reasons.append(f"{reason_code}_MISMATCH")
         if capability.evidence_basis == CapabilityEvidenceBasis.UNKNOWN:
             reasons.append("CAPABILITY_BASIS_UNKNOWN")
         elif capability.evidence_basis == CapabilityEvidenceBasis.DECLARED and not allow_declared:
