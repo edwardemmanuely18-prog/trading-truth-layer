@@ -60,7 +60,28 @@ export function getProviderFormDefinition(
     provider: string,
     engine: ProviderEngine = getProviderEngine(provider),
 ): ProviderFormDefinition {
-    assertProviderEngineMatches(provider, engine);
+    try {
+        assertProviderEngineMatches(provider, engine);
+    } catch (error) {
+        const message = error instanceof Error
+            ? error.message
+            : "Provider identity is not valid for this engine.";
+        return {
+            provider,
+            engine,
+            title: `${provider} Configuration Unavailable`,
+            description: message,
+            fields: [],
+            emptyState: (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-sm leading-6 text-amber-800">
+                    This selection is not an available provider connection for
+                    the chosen engine. Check the provider name and engine
+                    ownership. Gateway transport profiles are configured by
+                    the provider adapter, not as standalone providers.
+                </div>
+            ),
+        };
+    }
 
     switch (engine) {
         case "desktop_engine":
