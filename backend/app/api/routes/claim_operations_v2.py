@@ -1398,24 +1398,39 @@ def _run_materialization_operation(
             trim_process_heap,
         )
 
-        worker_result_gc_objects = gc.collect()
-        worker_result_memory_before_trim = process_memory_snapshot()
-        worker_result_heap_trim = trim_process_heap()
-        worker_result_memory_after_trim = process_memory_snapshot()
-        print(
-            "[UCS DEBUG][MATERIALIZE][WORKER_RESULT_RELEASE]",
-            {
-                "workspace_id": workspace_id,
-                "claim_id": claim_id,
-                "version_number": version_number,
-                "gc_collected_objects": worker_result_gc_objects,
-                "heap_trim_result": worker_result_heap_trim,
-                "memory_before_trim": worker_result_memory_before_trim,
-                "memory_after_trim": worker_result_memory_after_trim,
-                "eligibility_result_retained": False,
-            },
-            flush=True,
-        )
+        # The request Session is no longer needed after the durable commit.
+        # Expunge its identity map so ORM-held payloads cannot keep the prior
+        # snapshot and projection graphs alive until the worker frame exits.
+        try:
+            if db is not None:
+                db.expunge_all()
+            worker_result_gc_objects = gc.collect()
+            worker_result_memory_before_trim = process_memory_snapshot()
+            worker_result_heap_trim = trim_process_heap()
+            worker_result_memory_after_trim = process_memory_snapshot()
+            print(
+                "[UCS DEBUG][MATERIALIZE][WORKER_RESULT_RELEASE]",
+                {
+                    "workspace_id": workspace_id,
+                    "claim_id": claim_id,
+                    "version_number": version_number,
+                    "gc_collected_objects": worker_result_gc_objects,
+                    "heap_trim_result": worker_result_heap_trim,
+                    "memory_before_trim": worker_result_memory_before_trim,
+                    "memory_after_trim": worker_result_memory_after_trim,
+                    "eligibility_result_retained": False,
+                    "session_identity_map_expunged": True,
+                },
+                flush=True,
+            )
+        except Exception:
+            # Cleanup is best-effort after an already committed revision. A
+            # telemetry/allocator cleanup issue must never reclassify a durable
+            # success as a failed materialization.
+            _LOGGER.warning(
+                "Post-materialization worker memory cleanup failed after durable commit",
+                exc_info=True,
+            )
 
         _set_materialization_progress(
             operation_id,
