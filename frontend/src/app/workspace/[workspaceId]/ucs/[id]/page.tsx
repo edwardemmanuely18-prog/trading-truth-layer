@@ -1106,7 +1106,8 @@ export default function InternalClaimViewPage() {
           }
           if (refreshed) {
             materializationIdempotencyKeyRef.current = null;
-            materializationRecoveryKeyRef.current = null;
+            // Keep the recovery identity after success so the Plane B refresh
+            // cannot rediscover and re-monitor the same completed request.
             await new Promise((resolve) => setTimeout(resolve, 700));
             setMaterializationProgress(null);
             setMaterializationError("");
@@ -1183,6 +1184,7 @@ export default function InternalClaimViewPage() {
 
     const canonicalVersion = response?.claim?.version_number ?? requestedVersion ?? 1;
     materializationInFlightRef.current = true;
+    materializationRecoveryKeyRef.current = null;
     setMaterializing(true);
     setMaterializationError("");
     const optimisticProgress = createImmediateUcsMaterializationProgress({
