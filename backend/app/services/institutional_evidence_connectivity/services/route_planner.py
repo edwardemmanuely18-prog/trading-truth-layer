@@ -98,6 +98,25 @@ class RoutePlanner:
                 matching = [cap for cap in capability_by_source.get(source.source_node_id, ())
                             if cap.psc_id == source.psc_id
                             and requirement.evidence_family in cap.evidence_families]
+                if requirement.proof_alternative_id:
+                    expected = {
+                        "source_profile_id": requirement.source_profile_id,
+                        "source_evidence_profile_version": requirement.source_evidence_profile_version,
+                        "source_schema_version": requirement.source_schema_version,
+                        "adapter_ref": requirement.source_adapter_ref,
+                    }
+                    matching = [
+                        cap for cap in matching
+                        if cap.dispatch_family == AcquisitionDispatchFamily.INSTITUTIONAL_SOURCE_ADAPTER
+                        and all((cap.metadata or {}).get(key) == value for key, value in expected.items())
+                    ]
+                    if not matching:
+                        rejections.append(RouteRejection(
+                            requirement.requirement_id,
+                            source.source_node_id,
+                            ("PROOF_ALTERNATIVE_SOURCE_PROFILE_OR_ADAPTER_MISMATCH",),
+                        ))
+                        continue
                 if not matching:
                     rejections.append(RouteRejection(requirement.requirement_id, source.source_node_id, ("NO_MATCHING_CAPABILITY_PROFILE",)))
                     continue
