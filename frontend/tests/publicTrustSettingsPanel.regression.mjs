@@ -25,7 +25,7 @@ assert.match(panel, /updated\.workspace_id !== workspaceId/);
 assert.doesNotMatch(panel, /setPTLProfileConfiguration|savePTLProfileConfiguration|createPTLPublicationDraft|publishPTL/);
 assert.match(ptlApi, /export function listPTLPublicationDrafts\(workspaceId: number, subjectId\?: string\)/);
 assert.match(ptlApi, /if \(subjectId\) query\.set\("subject_id", subjectId\)/);
-assert.match(settingsService, /"public_trust_preferences": "operational"/);
+assert.match(settingsService, /"public_trust_preferences": "partial"/);
 assert.match(settingsService, /workspace_publication_and_verification_ceilings_default_deny_with_audited_updates/);
 
 console.log("Public Trust Settings read-only PTL overview and workspace-isolation regression: PASS");
