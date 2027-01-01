@@ -415,6 +415,9 @@ def build_ibkr_bridge_source_package(
     ):
         raise IBKRBridgeArtifactError("The connection-specific IBKR bridge configuration failed validation.")
 
+    # A source bundle can be imported on another computer. Its local listener
+    # flag is machine-specific and must never travel with the cloud profile.
+    config["local_ipc_enabled"] = False
     source_files = _load_source_package_files(Path(repository_root))
     readme_bytes = str(readme).encode("utf-8")
     if not readme_bytes or len(readme_bytes) > 30_000:
