@@ -76,6 +76,13 @@ class ProviderDescriptor:
     # Compatibility aliases used by the existing provider adapter catalogue.
     display_name: Optional[str] = None
     version: Optional[str] = None
+    provider_id: Optional[str] = None
+    engine_id: Optional[str] = None
+    identity_kind: str = "provider"
+    transport_id: Optional[str] = None
+    target: Optional[bool] = None
+    maturity: Optional[str] = None
+    pack: Optional[str] = None
 
     def __post_init__(self) -> None:
         self.provider_name = str(
