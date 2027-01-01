@@ -392,7 +392,10 @@ def read_verified_endpoint(
         record["instance_id"] = str(uuid.UUID(str(record["instance_id"])))
         started = datetime.fromisoformat(str(record["started_at"]).replace("Z", "+00:00"))
         age_seconds = (datetime.now(timezone.utc) - started).total_seconds()
-        if started.utcoffset() is None or not -60 <= age_seconds <= 24 * 60 * 60:
+        # A Bridge can remain running for days or weeks. Reject implausibly
+        # future-dated metadata, but do not expire a live authenticated process
+        # solely because its endpoint record is old.
+        if started.utcoffset() is None or age_seconds < -60:
             raise ValueError("endpoint age")
         pid = record["pid"]
         if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
