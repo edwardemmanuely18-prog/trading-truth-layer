@@ -174,7 +174,11 @@ class ProviderManifest:
         if algorithm != "ed25519" or not _SIGNATURE_PATTERN.fullmatch(signature_value):
             raise ProviderManifestError("Provider manifest signature metadata is invalid.")
         try:
-            decoded_signature = base64.b64decode(\n                signature_value + "=" * (-len(signature_value) % 4),\n                altchars=b"-_",\n                validate=True,\n            )
+            decoded_signature = base64.b64decode(
+                signature_value + "=" * (-len(signature_value) % 4),
+                altchars=b"-_",
+                validate=True,
+            )
         except (ValueError, binascii.Error) as exc:
             raise ProviderManifestError("Provider manifest signature encoding is invalid.") from exc
         if len(decoded_signature) != 64:
