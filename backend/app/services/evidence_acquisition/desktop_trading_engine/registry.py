@@ -16,6 +16,7 @@ from .exceptions import RegistryError
 from .translators import BaseTranslator
 from .translators import DesktopTranslator
 from ..desktop_provider_catalogue import DESKTOP_PROVIDER_NAMES
+from ..provider_identity import resolve_provider_identity
 
 
 # ============================================================================
