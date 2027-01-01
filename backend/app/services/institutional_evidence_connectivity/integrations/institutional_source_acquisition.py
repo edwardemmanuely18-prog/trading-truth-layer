@@ -776,6 +776,11 @@ class InstitutionalSourceAcquisitionHandler:
             )
 
         handler_transform_perf_started = time.perf_counter()
+        expected_schema_version = requirement.source_schema_version
+        if expected_schema_version is not None and str(source_result.schema_version or "").strip() != expected_schema_version:
+            raise ContractValidationError("Institutional source returned a schema version that differs from the approved proof alternative")
+        source_profile_id = requirement.source_profile_id
+        source_evidence_profile_version = route.metadata.get("source_evidence_profile_version")
         records = tuple(source_result.records)
         metric_parse_perf_started = time.perf_counter()
         source_metrics = tuple(
@@ -790,6 +795,8 @@ class InstitutionalSourceAcquisitionHandler:
                 requirement=requirement,
                 source_environment=source_environment,
                 source_environment_label=source_environment_label,
+                source_profile_id=source_profile_id,
+                source_evidence_profile_version=source_evidence_profile_version,
             )
             for item in source_result.source_metrics
         )
@@ -839,6 +846,7 @@ class InstitutionalSourceAcquisitionHandler:
                 "connection_id": connection_id,
                 "source_system_id": source_result.system_id,
                 "source_schema_version": source_result.schema_version,
+                "source_profile_id": source_profile_id,
                 "acquired_at": self.clock(),
                 "source_environment": source_environment,
                 "source_environment_label": source_environment_label,
@@ -967,6 +975,7 @@ class InstitutionalSourceAcquisitionHandler:
                 source_native_metadata={
                     "system_id": source_result.system_id,
                     "schema_version": source_result.schema_version,
+                    "source_profile_id": source_profile_id,
                     "source_record_id": record["source_record_id"],
                     "record_type": record["record_type"],
                     "dispatch_family": AcquisitionDispatchFamily.INSTITUTIONAL_SOURCE_ADAPTER.value,
@@ -997,6 +1006,7 @@ class InstitutionalSourceAcquisitionHandler:
                 source_native_metadata={
                     "system_id": source_result.system_id,
                     "schema_version": source_result.schema_version,
+                    "source_profile_id": metric.source_profile_id,
                     "source_metric_id": metric.source_metric_id,
                     "metric_key": metric.metric_key,
                     "dispatch_family": AcquisitionDispatchFamily.INSTITUTIONAL_SOURCE_ADAPTER.value,
