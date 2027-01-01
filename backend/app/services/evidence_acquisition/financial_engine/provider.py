@@ -186,10 +186,29 @@ class FinancialProviderRegistry:
         self,
         provider: FinancialProvider,
     ) -> None:
-
-        self._providers[
-            provider.name()
-        ] = provider
+        name = provider.name()
+        normalized = str(name).strip().casefold()
+        identity = resolve_provider_identity(name, engine_hint="financial")
+        if identity is not None:
+            for existing in self._providers.values():
+                existing_identity = resolve_provider_identity(
+                    existing.name(), engine_hint="financial"
+                )
+                if (
+                    existing_identity is not None
+                    and existing_identity.kind == identity.kind
+                    and (
+                        existing_identity.provider_id == getattr(identity, "provider_id", None)
+                        if identity.kind == "provider"
+                        else existing_identity.transport_id == getattr(identity, "transport_id", None)
+                    )
+                ):
+                    raise ValueError(
+                        f"Financial provider identity '{name}' is already registered."
+                    )
+        if any(str(key).strip().casefold() == normalized for key in self._providers):
+            raise ValueError(f"Financial provider '{name}' is already registered.")
+        self._providers[name] = provider
 
     def unregister(
         self,
