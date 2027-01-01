@@ -297,6 +297,13 @@ class UEASourceMetricRegistry:
             source_input_refs=tuple(cls._source_input_reference(item) for item in source_inputs),
             source_schema_version=document.get("source_schema_version"),
             source_system_id=document.get("source_system_id"),
+            source_adapter_family=metadata.get("source_adapter_family"),
+            source_profile_id=metadata.get("source_profile_id"),
+            source_evidence_profile_version=metadata.get("source_evidence_profile_version"),
+            source_adapter_ref=metadata.get("source_adapter_ref"),
+            proof_alternative_group_id=metadata.get("proof_alternative_group_id"),
+            proof_alternative_id=metadata.get("proof_alternative_id"),
+            proof_alternative_contract=metadata.get("proof_alternative_contract"),
             source_native_payload=dict(native_payload),
             proof_alternative_registry_contracts=tuple(
                 metadata.get("proof_alternative_registry_contracts") or ()

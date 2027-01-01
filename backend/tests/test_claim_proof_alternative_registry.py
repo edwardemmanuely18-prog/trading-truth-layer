@@ -325,6 +325,7 @@ def test_worker_rebuild_preserves_mandatory_groups_even_when_one_group_has_no_ob
         metadata=group_metadata,
         freshness_policy_ref=None,
         authority_policy_ref=None,
+        independence_policy_ref=None,
     )
     absent = _alternative(
         "absent-metric",
@@ -337,6 +338,7 @@ def test_worker_rebuild_preserves_mandatory_groups_even_when_one_group_has_no_ob
         metadata=group_metadata,
         freshness_policy_ref=None,
         authority_policy_ref=None,
+        independence_policy_ref=None,
     )
     registry = ProofAlternativeRegistry(alternatives=(observed, absent))
     selected_descriptor = {
