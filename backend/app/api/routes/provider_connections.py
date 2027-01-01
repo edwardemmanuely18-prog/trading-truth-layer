@@ -288,11 +288,27 @@ def _validate_new_provider_identity(provider: str, *, engine_key: str) -> None:
         ) from exc
 
     if identity is None:
+        try:
+            unscoped_identity = resolve_provider_identity(provider)
+        except AmbiguousProviderIdentityError:
+            unscoped_identity = None
+        if (
+            unscoped_identity is not None
+            and not isinstance(unscoped_identity, TransportIdentity)
+            and unscoped_identity.engine_id != engine_key
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "provider_engine_mismatch",
+                    "message": "The selected provider belongs to a different acquisition engine.",
+                },
+            )
         raise HTTPException(
             status_code=422,
             detail={
                 "code": "provider_identity_unknown",
-                "message": "The selected provider is not present in the TTL canonical identity contract.",
+                "message": "The selected provider is not present in the TTL canonical identity contract for this engine.",
             },
         )
     if isinstance(identity, TransportIdentity):
