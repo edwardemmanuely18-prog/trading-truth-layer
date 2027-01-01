@@ -15,6 +15,7 @@ from uuid import UUID
 
 _EVENT_TYPES = {
     "email.delivered",
+    "email.suppressed",
     "email.delivery_delayed",
     "email.bounced",
     "email.complained",
@@ -158,6 +159,8 @@ def parse_resend_notification_webhook(
     suppression_reason: str | None = None
     if event_type == "email.complained":
         suppression_reason = "COMPLAINT"
+    elif event_type == "email.suppressed":
+        suppression_reason = "PROVIDER_SUPPRESSED"
     elif event_type == "email.bounced":
         bounce = data.get("bounce")
         bounce_type = str(bounce.get("type") or "").strip().lower() if isinstance(bounce, dict) else ""
