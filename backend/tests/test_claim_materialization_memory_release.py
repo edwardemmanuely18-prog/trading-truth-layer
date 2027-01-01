@@ -512,7 +512,9 @@ class ClaimMaterializationMemoryReleaseTests(unittest.TestCase):
 
     def test_background_persistence_releases_snapshot_cache_and_trims_heap(self) -> None:
         source = MATERIALIZER_PATH.read_text(encoding="utf-8")
-        save = source.index("bundle = self.claim_service.save_snapshot(")
+        save = source.index("save_snapshot = self.claim_service.save_snapshot")
+        save_result = source.index("bundle = save_snapshot(**save_snapshot_kwargs)", save)
+        self.assertLess(save, save_result)
         background_release = source.index(
             "if not retain_evidence_details:",
             save,

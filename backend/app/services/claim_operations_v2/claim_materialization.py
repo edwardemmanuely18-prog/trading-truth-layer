@@ -3595,16 +3595,64 @@ class ClaimMaterializationService:
                 change_observation_build_error_type = type(exc).__name__
             prior_bundle_for_change_observation = None
 
-        bundle = self.claim_service.save_snapshot(
-            workspace_id=workspace_id,
-            claim_id=claim_id,
-            version_number=version_number,
-            bundle=bundle,
-            revision_request_id=revision_request_id,
-            source_claim_hash=source_claim_hash,
-            actor_user_id=actor_user_id,
-            **({"lease_owner": lease_owner} if lease_owner else {}),
-        )
+        prepared_temporal_dependencies = None
+        if not retain_evidence_details and self.temporal_trust_service is not None:
+            # The final immutable ID is deterministic from the durable request.
+            # Extract this compact dependency set before persistence releases the
+            # full canonical bundle graph.
+            from .snapshot_revision_repository import derive_snapshot_revision_id
+            final_revision_id = derive_snapshot_revision_id(revision_request_id)
+            final_composite_id = (
+                f"ucs-v2r:{int(claim_id)}:{int(version_number)}:{final_revision_id}"
+            )
+            dependency_bundle = replace(bundle, composite_snapshot_id=final_composite_id)
+            prepared_temporal_dependencies = self.temporal_trust_service.dependency_keys_for_bundle(
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=version_number,
+                bundle=dependency_bundle,
+            )
+            dependency_bundle = None
+            print(
+                "[UCS DEBUG][MATERIALIZE][TEMPORAL_DEPENDENCIES_PREPARED]",
+                {"workspace_id": workspace_id, "claim_id": claim_id,
+                 "version_number": version_number,
+                 "dependency_count": len(prepared_temporal_dependencies),
+                 "snapshot_id": final_composite_id},
+                flush=True,
+            )
+
+        save_snapshot = self.claim_service.save_snapshot
+        save_snapshot_kwargs: dict[str, Any] = {
+            "workspace_id": workspace_id,
+            "claim_id": claim_id,
+            "version_number": version_number,
+            "bundle": bundle,
+            "revision_request_id": revision_request_id,
+            "source_claim_hash": source_claim_hash,
+            "actor_user_id": actor_user_id,
+        }
+        if lease_owner:
+            save_snapshot_kwargs["lease_owner"] = lease_owner
+        # The production persistence service exposes the worker-only release
+        # option. Lightweight adapters and legacy test spies keep the original
+        # save_snapshot signature and must not be forced to accept new kwargs.
+        try:
+            save_snapshot_parameters = inspect.signature(save_snapshot).parameters
+            supports_snapshot_release = (
+                "release_bundle_after_persistence" in save_snapshot_parameters
+                or any(
+                    parameter.kind is inspect.Parameter.VAR_KEYWORD
+                    for parameter in save_snapshot_parameters.values()
+                )
+            )
+        except (TypeError, ValueError):
+            supports_snapshot_release = False
+        if supports_snapshot_release:
+            save_snapshot_kwargs["release_bundle_after_persistence"] = (
+                not retain_evidence_details
+            )
+        bundle = save_snapshot(**save_snapshot_kwargs)
         # The revision writer owns the final composite identity. Every later
         # Temporal Trust observation and returned result uses that exact ID.
         composite_id = bundle.composite_snapshot_id
@@ -3671,7 +3719,9 @@ class ClaimMaterializationService:
                     workspace_id=workspace_id,
                     claim_id=claim_id,
                     version_number=version_number,
-                    bundle=bundle,
+                    bundle=(bundle if retain_evidence_details else None),
+                    prepared_dependencies=prepared_temporal_dependencies,
+                    calculation_run_id=calculation_run_id,
                     progress_callback=progress_callback,
                 )
                 if resolved_claim_type is ClaimType.TRUST_INTELLIGENCE:
