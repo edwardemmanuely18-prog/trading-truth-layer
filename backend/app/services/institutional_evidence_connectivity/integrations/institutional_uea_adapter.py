@@ -67,6 +67,7 @@ class InstitutionalRawEvidenceAdapter:
         source_schema_version: str,
         acquired_at: datetime,
         source_profile_id: str | None = None,
+        source_evidence_profile_version: int | None = None,
         source_environment: str = "UNKNOWN",
         source_environment_label: str | None = None,
         source_native_family: str | None = None,
@@ -79,6 +80,21 @@ class InstitutionalRawEvidenceAdapter:
             raise ContractValidationError("institutional evidence requires complete source/profile/connection lineage")
         if acquired_at.tzinfo is None or acquired_at.utcoffset() is None:
             raise ContractValidationError("acquired_at must be timezone-aware")
+        if source_profile_id is not None:
+            if not str(source_profile_id).strip():
+                raise ContractValidationError("source_profile_id must be non-empty when supplied")
+            if (
+                isinstance(source_evidence_profile_version, bool)
+                or not isinstance(source_evidence_profile_version, int)
+                or source_evidence_profile_version < 1
+            ):
+                raise ContractValidationError(
+                    "source_evidence_profile_version must be a positive integer when source_profile_id is supplied"
+                )
+        elif source_evidence_profile_version is not None:
+            raise ContractValidationError(
+                "source_evidence_profile_version cannot be supplied without source_profile_id"
+            )
         acquired_at = acquired_at.astimezone(timezone.utc)
         canonical_environment, preserved_environment_label = normalize_source_environment(
             source_environment,
@@ -130,6 +146,8 @@ class InstitutionalRawEvidenceAdapter:
                 # same native source observation in the Evidence Registry.
                 "source_system_id": source_system_id,
                 "source_schema_version": source_schema_version,
+                "source_profile_id": str(source_profile_id).strip() if source_profile_id is not None else None,
+                "source_evidence_profile_version": source_evidence_profile_version,
                 # Canonical environment is part of evidence identity. Preserve the
                 # source's free-form environment label in lineage only so label
                 # spelling changes do not create duplicate observations.
@@ -156,8 +174,11 @@ class InstitutionalRawEvidenceAdapter:
                 "institutional_source_connection_id": connection_id,
                 "institutional_source_system_id": source_system_id,
                 **(
-                    {"source_profile_id": str(source_profile_id).strip()}
-                    if source_profile_id is not None and str(source_profile_id).strip()
+                    {
+                        "source_profile_id": str(source_profile_id).strip(),
+                        "source_evidence_profile_version": source_evidence_profile_version,
+                    }
+                    if source_profile_id is not None
                     else {}
                 ),
                 "institutional_source_record_id": native_id,
