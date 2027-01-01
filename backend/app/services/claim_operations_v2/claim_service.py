@@ -4014,13 +4014,12 @@ class SQLAlchemyUCSApplicationPersistence:
         claim_id: int,
         version_number: int | None,
     ) -> CanonicalSnapshotBundle | None:
-        """Load the current claim-page snapshot without hydrating archival detail graphs.
+        """Read a bounded claim-page projection from the current immutable revision.
 
-        The immutable revision remains untouched. This read-only projection bounds
-        only the response payload used by the interactive claim page: Claim
-        Evidence Intelligence lineage/timeline arrays and the source metric
-        inventory are returned as explicit previews, with their original totals
-        retained. The complete bundle remains available to archival/export paths.
+        The revision and its full JSONB bundle remain untouched. The page receives
+        bounded previews of duplicated CEI lineage/timeline and source-inventory
+        arrays, with original totals and truncation markers. The query composes
+        compact nested objects once instead of repeatedly rewriting the full bundle.
         """
         if version_number is None:
             raise ValueError("get_compact_claim_page_snapshot_bundle requires an explicit resolved version.")
@@ -4034,12 +4033,22 @@ class SQLAlchemyUCSApplicationPersistence:
         jsonb_empty_array = cast(literal("[]"), JSONB)
         jsonb_empty_object = cast(literal("{}"), JSONB)
 
-        def path(keys: tuple[str, ...]):
-            quoted = ", ".join("'" + key.replace("'", "''") + "'" for key in keys)
-            return text(f"ARRAY[{quoted}]::text[]")
+        def without_keys(value, keys: tuple[str, ...]):
+            result = func.coalesce(value, jsonb_empty_object)
+            for key in keys:
+                result = result.op("-")(literal(key))
+            return cast(result, JSONB)
 
-        def set_json(target, keys: tuple[str, ...], value):
-            return cast(func.jsonb_set(target, path(keys), cast(value, JSONB), True), JSONB)
+        def merge_object(value, updates: Mapping[str, Any]):
+            pairs: list[Any] = []
+            for key, item in updates.items():
+                pairs.extend((literal(key), cast(item, JSONB)))
+            return cast(
+                without_keys(value, tuple(updates)).op("||")(
+                    func.jsonb_build_object(*pairs)
+                ),
+                JSONB,
+            )
 
         def array_count(value):
             return func.coalesce(
@@ -4062,158 +4071,126 @@ class SQLAlchemyUCSApplicationPersistence:
                 jsonb_empty_array,
             )
 
-        def add_array_preview(target, key: str, limit: int):
-            target = func.coalesce(target, jsonb_empty_object)
-            original = target[key]
+        def compact_array_object(value, key: str, limit: int):
+            value = func.coalesce(value, jsonb_empty_object)
+            original = value[key]
             preview = bounded_array(original, limit)
             total = array_count(original)
             returned = array_count(preview)
-            target = set_json(target, (key,), preview)
-            target = set_json(target, (f"{key}_total",), func.to_jsonb(total))
-            target = set_json(target, (f"{key}_returned",), func.to_jsonb(returned))
-            target = set_json(target, (f"{key}_truncated",), func.to_jsonb(total > returned))
-            return target
-
-        def add_graph_preview(graph):
-            graph = func.coalesce(graph, jsonb_empty_object)
-            graph = add_array_preview(graph, "nodes", 25)
-            graph = add_array_preview(graph, "edges", 40)
-            return set_json(
-                graph,
-                ("preview_truncated",),
-                func.to_jsonb(
-                    or_(
-                        graph["nodes_truncated"].as_boolean(),
-                        graph["edges_truncated"].as_boolean(),
-                    )
-                ),
+            return merge_object(
+                value,
+                {
+                    key: preview,
+                    f"{key}_total": func.to_jsonb(total),
+                    f"{key}_returned": func.to_jsonb(returned),
+                    f"{key}_truncated": func.to_jsonb(total > returned),
+                },
             )
 
-        def add_section_preview(section, *, item_limit: int, graph_limit: bool = False):
-            section = add_array_preview(section, "items", item_limit)
-            if graph_limit:
-                section = set_json(section, ("graph",), add_graph_preview(section["graph"]))
-            return section
+        def compact_graph(value):
+            value = func.coalesce(value, jsonb_empty_object)
+            nodes = bounded_array(value["nodes"], 25)
+            edges = bounded_array(value["edges"], 40)
+            node_total = array_count(value["nodes"])
+            edge_total = array_count(value["edges"])
+            node_truncated = node_total > array_count(nodes)
+            edge_truncated = edge_total > array_count(edges)
+            return merge_object(
+                value,
+                {
+                    "nodes": nodes,
+                    "edges": edges,
+                    "nodes_total": func.to_jsonb(node_total),
+                    "nodes_returned": func.to_jsonb(array_count(nodes)),
+                    "nodes_truncated": func.to_jsonb(node_truncated),
+                    "edges_total": func.to_jsonb(edge_total),
+                    "edges_returned": func.to_jsonb(array_count(edges)),
+                    "edges_truncated": func.to_jsonb(edge_truncated),
+                    "preview_truncated": func.to_jsonb(or_(node_truncated, edge_truncated)),
+                },
+            )
 
-        # Claim Evidence Intelligence intentionally carries rich diagnostic
-        # lineage. Bound both the top-level graph and the page's duplicated
-        # section projections before SQLAlchemy sees the JSONB payload.
-        claim_intelligence = bundle["claim_intelligence"]
-        claim_intelligence_relationships = func.coalesce(
-            claim_intelligence["relationship_dependencies"],
-            jsonb_empty_object,
-        )
-        claim_intelligence_relationships = set_json(
-            claim_intelligence_relationships,
-            ("graph",),
-            add_graph_preview(claim_intelligence_relationships["graph"]),
-        )
-        claim_intelligence = set_json(
-            claim_intelligence,
-            ("relationship_dependencies",),
-            claim_intelligence_relationships,
-        )
+        def compact_relationships(value):
+            value = func.coalesce(value, jsonb_empty_object)
+            updates: dict[str, Any] = {
+                "graph": compact_graph(value["graph"]),
+            }
+            for key in (
+                "evidence_backed_edges",
+                "observed_or_materialized_edges",
+                "declared_analytical_and_source_context_relationships",
+            ):
+                preview = bounded_array(value[key], 20)
+                total = array_count(value[key])
+                returned = array_count(preview)
+                updates[key] = preview
+                updates[f"{key}_total"] = func.to_jsonb(total)
+                updates[f"{key}_returned"] = func.to_jsonb(returned)
+                updates[f"{key}_truncated"] = func.to_jsonb(total > returned)
+            return merge_object(value, updates)
 
-        claim_evidence_intelligence = func.coalesce(
+        claim_intelligence = func.coalesce(bundle["claim_intelligence"], jsonb_empty_object)
+        cei = func.coalesce(
             claim_intelligence["claim_evidence_intelligence"],
             jsonb_empty_object,
         )
-        root_relationships = func.coalesce(
-            claim_evidence_intelligence["relationship_dependencies"],
-            jsonb_empty_object,
-        )
-        root_relationships = set_json(
-            root_relationships,
-            ("graph",),
-            add_graph_preview(root_relationships["graph"]),
-        )
-        for relationship_array in (
-            "evidence_backed_edges",
-            "observed_or_materialized_edges",
-            "declared_analytical_and_source_context_relationships",
-        ):
-            root_relationships = add_array_preview(root_relationships, relationship_array, 20)
-        claim_evidence_intelligence = set_json(
-            claim_evidence_intelligence,
-            ("relationship_dependencies",),
-            root_relationships,
-        )
-        claim_evidence_intelligence = set_json(
-            claim_evidence_intelligence,
-            ("evidence_timeline",),
-            add_array_preview(
-                claim_evidence_intelligence["evidence_timeline"],
-                "items",
-                25,
-            ),
-        )
 
-        sections = func.coalesce(
-            claim_evidence_intelligence["sections"],
-            jsonb_empty_object,
+        root_relationships = compact_relationships(cei["relationship_dependencies"])
+        root_timeline = compact_array_object(
+            cei["evidence_timeline"],
+            "items",
+            25,
         )
-        relationship_section = add_section_preview(
+        sections = func.coalesce(cei["sections"], jsonb_empty_object)
+        relationship_section = compact_array_object(
             sections["relationship_dependencies"],
-            item_limit=20,
-            graph_limit=True,
+            "items",
+            20,
         )
-        timeline_section = add_section_preview(
-            sections["evidence_timeline"],
-            item_limit=25,
-        )
-        sections = set_json(
-            sections,
-            ("relationship_dependencies",),
+        relationship_section = merge_object(
             relationship_section,
+            {"graph": compact_graph(sections["relationship_dependencies"]["graph"])},
         )
-        sections = set_json(
+        timeline_section = compact_array_object(
+            sections["evidence_timeline"],
+            "items",
+            25,
+        )
+        compact_sections = merge_object(
             sections,
-            ("evidence_timeline",),
-            timeline_section,
+            {
+                "relationship_dependencies": relationship_section,
+                "evidence_timeline": timeline_section,
+            },
         )
-        claim_evidence_intelligence = set_json(
-            claim_evidence_intelligence,
-            ("sections",),
-            sections,
+        compact_cei = merge_object(
+            cei,
+            {
+                "relationship_dependencies": root_relationships,
+                "evidence_timeline": root_timeline,
+                "sections": compact_sections,
+            },
         )
-        claim_intelligence = set_json(
+        compact_claim_intelligence = merge_object(
             claim_intelligence,
-            ("claim_evidence_intelligence",),
-            claim_evidence_intelligence,
+            {"claim_evidence_intelligence": compact_cei},
         )
 
-        # Reuse the already-governed TI inventory projection. It contains the
-        # disclosure-filtered field set, source ownership and original totals;
-        # trim only its display items for the claim-page response.
+        raw_inventory = func.coalesce(
+            bundle["analytics"]["source_metric_inventory"],
+            jsonb_empty_object,
+        )
         projected_inventory = func.coalesce(
             trust_projection["source_metric_inventory"],
             jsonb_empty_object,
         )
-        projected_items = projected_inventory["items"]
-        projected_items_preview = bounded_array(projected_items, 20)
-        projected_items_total = array_count(projected_items)
-        projected_items_returned = array_count(projected_items_preview)
-        projected_items_truncated = or_(
-            func.coalesce(projected_inventory["items_truncated"].as_boolean(), literal(False)),
-            projected_items_total > projected_items_returned,
-        )
-        projected_inventory_preview = set_json(
+        projected_inventory_preview = compact_array_object(
             projected_inventory,
-            ("items",),
-            projected_items_preview,
+            "items",
+            20,
         )
-        projected_inventory_preview = set_json(
-            projected_inventory_preview,
-            ("items_returned",),
-            func.to_jsonb(projected_items_returned),
-        )
-        projected_inventory_preview = set_json(
-            projected_inventory_preview,
-            ("items_truncated",),
-            func.to_jsonb(projected_items_truncated),
-        )
-        raw_inventory_preview = add_array_preview(
-            bundle["analytics"]["source_metric_inventory"],
+        raw_inventory_preview = compact_array_object(
+            raw_inventory,
             "items",
             20,
         )
@@ -4224,24 +4201,27 @@ class SQLAlchemyUCSApplicationPersistence:
             ),
             else_=raw_inventory_preview,
         )
-
-        compact_analytics = set_json(
+        analytics = merge_object(
             bundle["analytics"],
-            ("source_metric_inventory",),
-            compact_inventory,
+            {"source_metric_inventory": compact_inventory},
         )
+
         projected_verification = trust_projection["verification"]
-        compact_verification = case(
+        verification = case(
             (
                 func.jsonb_typeof(projected_verification) == "object",
                 projected_verification,
             ),
             else_=bundle["verification"],
         )
-
-        compact_bundle = set_json(bundle, ("claim_intelligence",), claim_intelligence)
-        compact_bundle = set_json(compact_bundle, ("analytics",), compact_analytics)
-        compact_bundle = set_json(compact_bundle, ("verification",), compact_verification)
+        compact_bundle = merge_object(
+            bundle,
+            {
+                "claim_intelligence": compact_claim_intelligence,
+                "analytics": analytics,
+                "verification": verification,
+            },
+        )
 
         row = self._query_first_with_retry(
             lambda: (
