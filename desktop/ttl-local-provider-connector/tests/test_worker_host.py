@@ -165,3 +165,116 @@ async def test_worker_host_close_stops_new_work(tmp_path):
 
     assert host.health().status == "closed"
     assert host.health().ready is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mode", "error_code"),
+    [
+        ("no-response", "worker_no_response"),
+        ("malformed", "worker_protocol_violation"),
+        ("oversized-response", "worker_protocol_violation"),
+        ("self-verify", "worker_verification_assertion_rejected"),
+    ],
+)
+async def test_worker_host_rejects_invalid_worker_outputs(tmp_path, mode, error_code):
+    host = make_host(tmp_path)
+    with pytest.raises(WorkerExecutionError, match=error_code):
+        await host.execute(make_request(parameters={"mode": mode}))
+    assert host.health().active_processes == 0
+
+
+@pytest.mark.asyncio
+async def test_worker_host_rejects_runtime_hash_mismatch(tmp_path):
+    host = make_host(tmp_path)
+    definition = host._definitions["ibkr"]
+    wrong_runtime_hash = "0" * 64
+    bad_spec = WorkerLaunchSpec(
+        provider_id="ibkr",
+        package_root=definition.package_root,
+        runtime_executable=definition.runtime_executable,
+        runtime_sha256=wrong_runtime_hash,
+        entrypoint=definition.entrypoint,
+        entrypoint_sha256=definition.entrypoint_sha256,
+        allowed_operations=definition.allowed_operations,
+        interpreter_flags=definition.interpreter_flags,
+        timeout_seconds=definition.timeout_seconds,
+    )
+    bad_host = WorkerProcessHost({"ibkr": bad_spec})
+    with pytest.raises(WorkerExecutionError, match="worker_runtime_integrity_mismatch"):
+        await bad_host.execute(make_request())
+    assert bad_host.health().active_processes == 0
+
+
+@pytest.mark.asyncio
+async def test_worker_host_rejects_symlinked_entrypoint(tmp_path):
+    host = make_host(tmp_path)
+    definition = host._definitions["ibkr"]
+    outside = tmp_path / "outside_worker.py"
+    shutil.copyfile(definition.package_root / definition.entrypoint, outside)
+    linked = definition.package_root / "linked_worker.py"
+    linked.symlink_to(outside)
+    spec = WorkerLaunchSpec(
+        provider_id="ibkr",
+        package_root=definition.package_root,
+        runtime_executable=definition.runtime_executable,
+        runtime_sha256=definition.runtime_sha256,
+        entrypoint="linked_worker.py",
+        entrypoint_sha256=sha256(outside),
+        allowed_operations=definition.allowed_operations,
+    )
+    linked_host = WorkerProcessHost({"ibkr": spec})
+    with pytest.raises(WorkerExecutionError, match="worker_entrypoint_symlink_rejected"):
+        await linked_host.execute(make_request())
+
+
+def test_worker_launch_spec_rejects_unsafe_entrypoint_and_flags(tmp_path):
+    package_root = tmp_path / "package"
+    package_root.mkdir()
+    runtime = Path(sys.executable).resolve()
+    common = {
+        "provider_id": "ibkr",
+        "package_root": package_root,
+        "runtime_executable": runtime,
+        "runtime_sha256": sha256(runtime),
+        "entrypoint_sha256": "a" * 64,
+    }
+    with pytest.raises(ValueError, match="safe relative"):
+        WorkerLaunchSpec(entrypoint="../escape.py", **common)
+    with pytest.raises(ValueError, match="unsupported option"):
+        WorkerLaunchSpec(entrypoint="worker.py", interpreter_flags=("-c",), **common)
+
+
+@pytest.mark.asyncio
+async def test_worker_host_bounds_queue_when_concurrency_is_saturated(tmp_path):
+    host = make_host(tmp_path)
+    definition = host._definitions["ibkr"]
+    host = WorkerProcessHost({"ibkr": definition}, max_concurrency=1, max_queued_requests=0)
+
+    first = asyncio.create_task(
+        host.execute(make_request(parameters={"mode": "sleep", "seconds": 0.4}))
+    )
+    await asyncio.sleep(0.08)
+    with pytest.raises(WorkerExecutionError, match="worker_queue_full"):
+        await host.execute(make_request(parameters={"mode": "sleep", "seconds": 0.1}))
+    await first
+    assert host.health().queued_requests == 0
+    assert host.health().active_processes == 0
+
+
+@pytest.mark.asyncio
+async def test_worker_host_cancellation_terminates_active_worker(tmp_path):
+    host = make_host(tmp_path)
+    task = asyncio.create_task(
+        host.execute(make_request(parameters={"mode": "sleep", "seconds": 5}))
+    )
+    for _ in range(50):
+        if host.health().active_processes:
+            break
+        await asyncio.sleep(0.02)
+    assert host.health().active_processes == 1
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert host.health().active_processes == 0
+    assert host.health().last_error_code == "worker_request_cancelled"
