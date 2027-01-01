@@ -429,6 +429,8 @@ class EvidenceAcquisitionService:
                 engine_hint=engine,
                 runtime_registered=bool(definition.get("registry_registered", False)),
                 connection_state=connection_state,
+                engine_registry_registered=bool(definition.get("engine_registry_registered", False)),
+                certified=bool(definition.get("certified", False)),
             )
             definition["readiness_state"] = definition["adapter_readiness"]["readiness_state"]
             definition["new_connection_eligible"] = bool(
