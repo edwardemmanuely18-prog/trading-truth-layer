@@ -70,9 +70,17 @@ def _backend_root() -> Path:
     return Path(__file__).resolve().parents[3]
 
 
-@lru_cache(maxsize=1)
-def load_provider_runtime_capability_catalogue() -> dict[str, Any]:
-    """Load and validate the generated capability contract and its evidence."""
+@lru_cache(maxsize=2)
+def load_provider_runtime_capability_catalogue(
+    *,
+    validate_evidence_paths: bool = False,
+) -> dict[str, Any]:
+    """Load and validate the capability contract.
+
+    Adapter modules are always inspected because they are part of runtime
+    behavior. Repository test paths are checked only by CI/test callers:
+    deployed application packages need not ship the test suite itself.
+    """
     path = _contract_path()
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
@@ -180,11 +188,12 @@ def load_provider_runtime_capability_catalogue() -> dict[str, Any]:
                 raise RuntimeError(
                     f"Capability verification evidence must be a list: {provider_id!r}/{capability}"
                 )
-            for evidence_path in implementation_evidence:
-                if not (root / str(evidence_path)).is_file():
-                    raise RuntimeError(
-                        f"Capability evidence is missing for {provider_id!r}/{capability}: {evidence_path}"
-                    )
+            if validate_evidence_paths:
+                for evidence_path in implementation_evidence:
+                    if not (root / str(evidence_path)).is_file():
+                        raise RuntimeError(
+                            f"Capability evidence is missing for {provider_id!r}/{capability}: {evidence_path}"
+                        )
             if capabilities.get(capability) == "implemented" and not implementation_evidence:
                 raise RuntimeError(
                     f"Implemented capability requires evidence: {provider_id!r}/{capability}"
@@ -199,12 +208,13 @@ def load_provider_runtime_capability_catalogue() -> dict[str, Any]:
         evidence = verification.get("evidence") or []
         if not isinstance(evidence, list):
             raise RuntimeError(f"Verification evidence must be a list for {provider_id!r}.")
-        for evidence_path in evidence:
-            test_path = root / str(evidence_path)
-            if not test_path.is_file():
-                raise RuntimeError(
-                    f"Verification evidence is missing for {provider_id!r}: {evidence_path}"
-                )
+        if validate_evidence_paths:
+            for evidence_path in evidence:
+                test_path = root / str(evidence_path)
+                if not test_path.is_file():
+                    raise RuntimeError(
+                        f"Verification evidence is missing for {provider_id!r}: {evidence_path}"
+                    )
         if verification_status in VERIFIED_TEST_STATES and not evidence:
             raise RuntimeError(
                 f"Verified test state requires evidence for {provider_id!r}."
@@ -277,11 +287,12 @@ def load_provider_runtime_capability_catalogue() -> dict[str, Any]:
         verification = item.get("verification") or {}
         if verification.get("status") not in VERIFICATION_STATES:
             raise RuntimeError(f"Invalid transport verification state for {transport_id!r}.")
-        for evidence_path in verification.get("evidence") or []:
-            if not (root / str(evidence_path)).is_file():
-                raise RuntimeError(
-                    f"Transport verification evidence is missing: {evidence_path}"
-                )
+        if validate_evidence_paths:
+            for evidence_path in verification.get("evidence") or []:
+                if not (root / str(evidence_path)).is_file():
+                    raise RuntimeError(
+                        f"Transport verification evidence is missing: {evidence_path}"
+                    )
         seen_transports.add(transport_id)
     if seen_transports != identity_transport_ids:
         raise RuntimeError(
