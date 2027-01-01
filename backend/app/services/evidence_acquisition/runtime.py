@@ -278,22 +278,49 @@ class EvidenceAcquisitionRuntime:
         Engine registries remain the owners of the provider objects.
         """
 
+        canonical_engine_id = normalize_engine_id(engine)
+        identity = (
+            resolve_provider_identity(name, engine_hint=canonical_engine_id)
+            if canonical_engine_id
+            else None
+        )
+        identity_fields: dict[str, object] = {}
+        if identity is not None:
+            identity_fields = {
+                "provider_id": (
+                    None if isinstance(identity, TransportIdentity)
+                    else identity.provider_id
+                ),
+                "engine_id": identity.engine_id,
+                "identity_kind": identity.kind,
+                "transport_id": (
+                    identity.transport_id
+                    if isinstance(identity, TransportIdentity)
+                    else None
+                ),
+                "target": (
+                    None if isinstance(identity, TransportIdentity)
+                    else identity.target
+                ),
+                "maturity": (
+                    None if isinstance(identity, TransportIdentity)
+                    else identity.maturity
+                ),
+                "pack": (
+                    None if isinstance(identity, TransportIdentity)
+                    else identity.pack
+                ),
+            }
+
         record = ProviderRecord(
-
             name=name,
-
             engine=engine,
-
             provider=provider,
-
             certified=certified,
-
             active=active,
-
             connected=connected,
-
             metadata=metadata or {},
-
+            **identity_fields,
         )
 
         self._provider_registry.register(record)
