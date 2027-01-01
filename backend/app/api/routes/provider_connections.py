@@ -1495,6 +1495,7 @@ def test_gateway_connection(
     db: Session = Depends(get_db),
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.gateway_test.manage")),
 ):
+    _validate_new_provider_identity(request.provider, engine_key="gateway")
     ensure_acquisition_engine_entitlement(db, workspace_id=workspace_id, engine_key="gateway", provider_code=request.provider)
 
 
@@ -1551,6 +1552,7 @@ def create_gateway_connection(
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.gateway_create.manage")),
     current_user: User = Depends(get_current_user),
 ):
+    _validate_new_provider_identity(request.provider, engine_key="gateway")
     ensure_acquisition_engine_entitlement(db, workspace_id=workspace_id, engine_key="gateway", provider_code=request.provider)
 
 
