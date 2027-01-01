@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from typing import Any, Callable
 
 from cryptography.exceptions import InvalidSignature
@@ -23,9 +24,26 @@ class B2CloudflareArtifactIntegrityConfigurationError(RuntimeError):
     """B2 or Cloudflare provider configuration is missing, unsafe or unverified."""
 
 
+
+def _emit_provider_memory_checkpoint(stage: str) -> None:
+    """Emit optional startup RSS/module attribution without importing diagnostics."""
+    diagnostics = sys.modules.get("app.process_memory_diagnostics")
+    emit = getattr(diagnostics, "emit_process_memory_snapshot", None)
+    if callable(emit):
+        try:
+            emit(f"artifact_integrity_{stage}")
+        except Exception:
+            # Diagnostics must never affect provider integrity or availability.
+            pass
+
+
 class B2CloudflareArtifactIntegrityProviderFactory:
-    def __init__(self, *, immutable_store: BackblazeB2ObjectLockBlobStore,
-                 private_key_provider: CloudflareWorkerEd25519KeyProvider) -> None:
+    def __init__(
+        self,
+        *,
+        immutable_store: BackblazeB2ObjectLockBlobStore,
+        private_key_provider: CloudflareWorkerEd25519KeyProvider,
+    ) -> None:
         self.immutable_store = immutable_store
         self.private_key_provider = private_key_provider
 
@@ -68,6 +86,11 @@ class B2CloudflareArtifactIntegrityProviderFactory:
             raise B2CloudflareArtifactIntegrityConfigurationError(
                 "B2 S3 endpoint must match the configured Backblaze region"
             )
+
+        # These checkpoints isolate the SDK's import cost from client creation
+        # and the live B2 configuration check. They do not import diagnostics
+        # or change the provider's startup/readiness contract.
+        _emit_provider_memory_checkpoint("b2_before_sdk_import")
         try:
             import boto3
             from botocore.config import Config
@@ -75,6 +98,8 @@ class B2CloudflareArtifactIntegrityProviderFactory:
             raise B2CloudflareArtifactIntegrityConfigurationError(
                 "boto3 and botocore are required for the Backblaze B2 provider"
             ) from None
+        _emit_provider_memory_checkpoint("b2_sdk_imported")
+
         client = None
         try:
             session = boto3.session.Session()
@@ -86,6 +111,7 @@ class B2CloudflareArtifactIntegrityProviderFactory:
                 aws_secret_access_key=key_secret,
                 config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
             )
+            _emit_provider_memory_checkpoint("b2_client_created")
             store = BackblazeB2ObjectLockBlobStore(
                 client,
                 bucket_name=bucket,
@@ -93,6 +119,7 @@ class B2CloudflareArtifactIntegrityProviderFactory:
                 retention_days=retention_days,
                 verify_bucket_configuration=True,
             )
+            _emit_provider_memory_checkpoint("b2_bucket_configuration_verified")
             signer = CloudflareWorkerEd25519KeyProvider(worker_url, worker_token)
             return cls(immutable_store=store, private_key_provider=signer)
         except (ValueError, PreservationStorageError, B2CloudflareArtifactIntegrityConfigurationError):
@@ -126,11 +153,14 @@ class B2CloudflareArtifactIntegrityProviderFactory:
     def preflight(self, session_factory: Callable[[], Any]) -> dict[str, str]:
         stage = "bucket_configuration"
         session = None
+        store = self.immutable_store
         try:
-            self.immutable_store.verify_bucket_configuration()
+            store.verify_bucket_configuration()
+            _emit_provider_memory_checkpoint("preflight_bucket_verified")
 
             stage = "storage_write_read_probe"
-            storage_probe = self.immutable_store.verify_write_read_capability()
+            storage_probe = store.verify_write_read_capability()
+            _emit_provider_memory_checkpoint("preflight_storage_probe_verified")
 
             stage = "database_session_creation"
             session = session_factory()
@@ -153,16 +183,17 @@ class B2CloudflareArtifactIntegrityProviderFactory:
             stage = "ed25519_signature_verification"
             try:
                 Ed25519PublicKey.from_public_bytes(record.public_key_bytes).verify(signature, challenge)
+                _emit_provider_memory_checkpoint("preflight_signature_verified")
             except (InvalidSignature, ValueError):
                 raise B2CloudflareArtifactIntegrityConfigurationError(
                     "Cloudflare Worker signing key does not match the single active public key in the TTL registry"
                 ) from None
 
             return {
-                "provider_id": self.immutable_store.provider_id,
+                "provider_id": store.provider_id,
                 "active_key_id": record.key_id,
                 "public_key_sha256": record.public_key_sha256,
-                "retention_days": str(self.immutable_store.retention_days),
+                "retention_days": str(store.retention_days),
                 "signing_provider": "CLOUDFLARE_WORKER_ED25519",
                 **storage_probe,
             }
