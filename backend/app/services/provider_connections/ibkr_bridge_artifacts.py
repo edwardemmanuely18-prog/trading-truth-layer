@@ -251,6 +251,9 @@ def build_ibkr_bridge_package(
 ) -> bytes:
     """Create the customer-specific ZIP containing only the executable and config."""
     config = dict(bridge_config)
+    # The installed executable is portable across machines; never transport
+    # a machine-local listener opt-in in a cloud-generated profile.
+    config["local_ipc_enabled"] = False
     token = str(config.get("pairing_token") or "").strip()
     endpoint = str(config.get("bridge_endpoint") or "").strip()
     connection_id = str(config.get("connection_id") or "").strip()
