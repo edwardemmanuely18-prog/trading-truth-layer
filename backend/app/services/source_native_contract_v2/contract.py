@@ -545,6 +545,9 @@ class MappingRule:
     # Exact canonical requirement targets this approved source metric may satisfy.
     # This is per-mapping governance, not a provider-wide or global name allowlist.
     approved_requirement_targets: tuple[str, ...] = ()
+    # Optional exact Provider Evidence Profile identity. This keeps two source
+    # profiles using the same adapter/schema/native key from becoming ambiguous.
+    source_profile_id: str | None = None
 
     def __post_init__(self) -> None:
         # Freeze sequence-valued inputs even when callers pass mutable lists.
@@ -555,6 +558,10 @@ class MappingRule:
         object.__setattr__(self, "approved_requirement_targets", approved_targets)
         object.__setattr__(self, "field_projection", tuple(tuple(pair) for pair in (self.field_projection or ())))
         object.__setattr__(self, "field_dimensions", tuple(tuple(pair) for pair in (self.field_dimensions or ())))
+        source_profile_id = str(self.source_profile_id or "").strip()
+        if self.source_profile_id is not None and not source_profile_id:
+            raise ValueError("source_profile_id must be non-empty when supplied.")
+        object.__setattr__(self, "source_profile_id", source_profile_id or None)
         required = (self.source_adapter_family, self.source_schema_version,
                     self.native_object_kind, self.native_key,
                     self.target_semantic_type, self.mapping_version)
@@ -607,6 +614,12 @@ class MappingRule:
             payload.pop("approved_requirement_targets", None)
         else:
             payload["approved_requirement_targets"] = sorted(_token(v) for v in payload["approved_requirement_targets"])
+        # Preserve fingerprints for all legacy rules; only an explicitly
+        # source-profile-qualified rule adds this selector to its fingerprint.
+        if not payload.get("source_profile_id"):
+            payload.pop("source_profile_id", None)
+        else:
+            payload["source_profile_id"] = str(payload["source_profile_id"]).strip()
         payload["source_adapter_family"] = _token(payload["source_adapter_family"])
         payload["source_schema_version"] = str(payload["source_schema_version"]).strip()
         payload["native_object_kind"] = _token(payload["native_object_kind"])
@@ -799,6 +812,7 @@ def resolve_mapping(
     family = _token(_read_trusted_source_context(obj, "source_adapter_family", "dispatch_family"))
     schema = str(_read_trusted_source_context(obj, "source_schema_version", "institutional_source_schema_version") or "").strip()
     source_system = str(_read_trusted_source_context(obj, "institutional_source_system_id", "source_system_id", "source_system") or "").strip()
+    source_profile_id = str(_read_trusted_source_context(obj, "source_profile_id", "provider_evidence_profile_id") or "").strip()
     kind = _token(object_kind or _read(obj, "evidence_type", "type", "evidence_kind") or "SOURCE_METRIC")
     if kind in {"SOURCE_METRIC", "METRIC"}:
         key = _token(_read_trusted_source_context(obj, "source_metric_key", "metric_key", "source_metric_id", "metric_id", "native_key"))
@@ -815,6 +829,8 @@ def resolve_mapping(
         if _token(rule.native_object_kind) != kind or _token(rule.native_key) != key:
             continue
         if rule.source_system_id is not None and str(rule.source_system_id).strip() != source_system:
+            continue
+        if rule.source_profile_id is not None and str(rule.source_profile_id).strip() != source_profile_id:
             continue
         # Date-only end bounds include the whole declared UTC date; malformed
         # bounds fail closed instead of being compared lexicographically.
