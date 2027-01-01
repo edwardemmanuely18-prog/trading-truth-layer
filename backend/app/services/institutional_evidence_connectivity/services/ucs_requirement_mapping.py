@@ -179,6 +179,7 @@ class UCSRequirementMapping:
     failure_policy: str = "REPORT_LIMITATION"
     source_acquisition_required: bool = True
     source_profile_id: str | None = None
+    source_evidence_profile_version: int | None = None
     source_schema_version: str | None = None
     source_adapter_ref: str | None = None
     uec_contract_name: str = CONTRACT_NAME
@@ -227,6 +228,14 @@ class UCSRequirementMapping:
                 raise UCSRequirementMappingError(
                     f"{name} is required for a source-qualified institutional proof alternative"
                 )
+        if (
+            isinstance(self.source_evidence_profile_version, bool)
+            or not isinstance(self.source_evidence_profile_version, int)
+            or self.source_evidence_profile_version < 1
+        ):
+            raise UCSRequirementMappingError(
+                "source_evidence_profile_version must be a positive integer for an institutional proof alternative"
+            )
         if not 0.0 <= float(self.minimum_coverage_ratio) <= 1.0:
             raise UCSRequirementMappingError("minimum_coverage_ratio must be in [0, 1]")
         if int(self.minimum_independent_sources) < 1:
@@ -324,7 +333,12 @@ class UCSRequirementMapping:
 
     @property
     def source_qualification(self) -> tuple[str | None, str | None, str | None]:
-        return (self.source_profile_id, self.source_schema_version, self.source_adapter_ref)
+        return (
+            self.source_profile_id,
+            self.source_evidence_profile_version,
+            self.source_schema_version,
+            self.source_adapter_ref,
+        )
 
     @property
     def fingerprint(self) -> str:
@@ -379,6 +393,7 @@ class UCSRequirementMapping:
             approval_reference=self.approval_reference or "",
             source_adapter_family=INSTITUTIONAL_SOURCE_ADAPTER,
             source_profile_id=self.source_profile_id,
+            source_evidence_profile_version=self.source_evidence_profile_version,
             source_schema_version=self.source_schema_version,
             source_adapter_ref=self.source_adapter_ref,
             native_record_types=self.record_types,
@@ -435,6 +450,7 @@ class UCSRequirementMapping:
             proof_alternative_group_id=self.proof_alternative_group_id,
             proof_alternative_id=self.proof_alternative_id,
             source_profile_id=self.source_profile_id,
+            source_evidence_profile_version=self.source_evidence_profile_version,
             source_schema_version=self.source_schema_version,
             source_adapter_ref=self.source_adapter_ref,
             metadata={
@@ -453,6 +469,10 @@ class UCSRequirementMapping:
                 "proof_alternative_fingerprint": self.fingerprint,
                 "proof_scope_policy_ref": self.scope_policy_ref,
                 "proof_time_coverage_policy_ref": self.time_coverage_policy_ref,
+                "source_profile_id": self.source_profile_id,
+                "source_evidence_profile_version": self.source_evidence_profile_version,
+                "source_schema_version": self.source_schema_version,
+                "source_adapter_ref": self.source_adapter_ref,
                 "canonical_semantic_evidence_type": self.semantic_evidence_type,
                 "canonical_requirement_level": self.requirement_level,
                 "canonical_source_engines": list(self.source_engines),
