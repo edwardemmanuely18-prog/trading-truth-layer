@@ -43,6 +43,14 @@ def application_data_dir(
             "The LPC desktop runtime currently supports Windows and macOS only."
         )
 
-    if not isinstance(app_name, str) or not app_name.strip() or app_name.strip() in {".", ".."}:
+    if (
+        not isinstance(app_name, str)
+        or not app_name.strip()
+        or app_name.strip() in {".", ".."}
+        or "/" in app_name
+        or "\\" in app_name
+        or "\\x00" in app_name
+        or Path(app_name).name != app_name
+    ):
         raise ValueError("Application data directory name is invalid.")
     return root / APP_VENDOR / app_name.strip()
