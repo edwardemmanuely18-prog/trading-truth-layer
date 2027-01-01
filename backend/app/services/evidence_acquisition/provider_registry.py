@@ -80,6 +80,11 @@ class ProviderRecord:
     # entitlement or workspace connection state.
     provider_id: str | None = None
     engine_id: str | None = None
+    identity_kind: str | None = None
+    transport_id: str | None = None
+    target: bool | None = None
+    maturity: str | None = None
+    pack: str | None = None
 
 
 # ============================================================
