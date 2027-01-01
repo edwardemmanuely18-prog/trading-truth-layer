@@ -164,7 +164,17 @@ def parse_resend_notification_webhook(
     elif event_type == "email.bounced":
         bounce = data.get("bounce")
         bounce_type = str(bounce.get("type") or "").strip().lower() if isinstance(bounce, dict) else ""
-        if bounce_type in {"permanent", "hard"}:
+        bounce_subtype = (
+            str(bounce.get("subType") or bounce.get("sub_type") or "").strip().lower()
+            if isinstance(bounce, dict)
+            else ""
+        )
+        # Resend can report an already-suppressed recipient as a permanent
+        # bounce with subType="Suppressed". Preserve that distinction instead
+        # of recording it as a newly observed hard bounce.
+        if bounce_subtype == "suppressed":
+            suppression_reason = "PROVIDER_SUPPRESSED"
+        elif bounce_type in {"permanent", "hard"}:
             suppression_reason = "HARD_BOUNCE"
 
     return ResendNotificationWebhookEvent(
