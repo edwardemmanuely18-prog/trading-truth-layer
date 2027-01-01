@@ -714,6 +714,7 @@ class ClaimLifecycleGate:
         claim_type: ClaimType,
         missing_required: tuple[Any, ...],
         missing_count: int,
+        excluded_targets: set[str] | None = None,
     ) -> dict[str, Any]:
         """Resolve only materialized, active, source-qualified proof groups.
 
@@ -764,7 +765,9 @@ class ClaimLifecycleGate:
                 if status.get(name) is not None
             )
         }
-        reported_missing = missing_keys | status_missing
+        reported_missing = (missing_keys | status_missing) - {
+            canonical_evidence_type(value) for value in (excluded_targets or set())
+        }
 
         grouped: dict[str, list[tuple[str, Mapping[str, Any]]]] = {}
         rejected: list[str] = []
@@ -858,7 +861,12 @@ class ClaimLifecycleGate:
             if target_states & positive_states:
                 rejected.append(f"{group_id}: target requirement has a positive/conflicting state")
                 continue
-            if target_status.get("conflicts"):
+            conflict_states = {
+                "CONFLICT", "CONFLICTED", "AMBIGUOUS", "UNRESOLVED",
+                "UNKNOWN", "POLICY_CONFLICT", "MAPPING_UNRESOLVED",
+                "UNRESOLVED_MAPPING",
+            }
+            if target_status.get("conflicts") or target_states & conflict_states:
                 rejected.append(f"{group_id}: target requirement has unresolved evidence conflicts")
                 continue
 
@@ -866,7 +874,7 @@ class ClaimLifecycleGate:
                 cls._normalized_token(target_status.get("freshness_status")),
                 cls._normalized_token(target_status.get("freshness")),
                 cls._normalized_token(getattr(evidence, "freshness_status", "")),
-            }
+            } | (target_states & {"STALE", "EXPIRED"})
             if freshness_states & {"STALE", "EXPIRED"}:
                 rejected.append(f"{group_id}: expired or stale evidence cannot satisfy a proof alternative")
                 continue
@@ -1071,6 +1079,7 @@ class ClaimLifecycleGate:
             # metric path must not receive duplicate credit from a second resolver.
             missing_required=metric_alternative_resolution["remaining_missing"],
             missing_count=metric_alternative_resolution["effective_missing_count"],
+            excluded_targets=set(metric_alternative_resolution["resolved_requirements"]),
         )
         resolved_metric_requirements = set(
             metric_alternative_resolution["resolved_requirements"].keys()

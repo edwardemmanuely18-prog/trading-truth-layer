@@ -324,8 +324,20 @@ def _proof_resolution(
         proof_alternative_decisions=groups,
         requirement_status={
             "PORTFOLIO_VALUATION_ESTABLISHED": {
-                "availability_state": "MISSING",
-                "required_missing": True,
+                "availability_state": (
+                    "MISSING"
+                    if "PORTFOLIO_VALUATION_ESTABLISHED" in {
+                        canonical for canonical in (
+                            str(value).strip().upper().replace("-", "_").replace(" ", "_")
+                            for value in missing
+                        )
+                    }
+                    else "SATISFIED"
+                ),
+                "required_missing": "PORTFOLIO_VALUATION_ESTABLISHED" in {
+                    str(value).strip().upper().replace("-", "_").replace(" ", "_")
+                    for value in missing
+                },
                 "freshness_status": freshness_status,
                 "conflicts": conflicts,
             }
