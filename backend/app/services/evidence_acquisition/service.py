@@ -63,6 +63,7 @@ from .provider_identity import (
     normalize_engine_id,
     resolve_provider_identity,
 )
+from .provider_runtime_capability import evaluate_provider_runtime_readiness
 
 
 # ============================================================================
@@ -371,6 +372,76 @@ class EvidenceAcquisitionService:
                 "latest_synchronization": item.get("latest_synchronization"),
                 "latest_connection_record_updated_at": item.get("latest_connection_record_updated_at"),
             })
+
+        # Derive adapter readiness independently from runtime registration,
+        # adapter certification and workspace connection state. This is a
+        # bounded local contract evaluation: no provider is initialized,
+        # contacted, or probed by this read-only projection.
+        normalized_connection_by_key = {
+            (
+                row["engine"],
+                (
+                    f"provider:{row['provider_id']}"
+                    if row.get("provider_id")
+                    else f"transport:{row['transport_id']}"
+                    if row.get("identity_kind") == "transport" and row.get("transport_id")
+                    else canonical_provider_key(row.get("provider"), row["engine"])
+                ),
+            ): row
+            for row in normalized_connections
+        }
+        for definition in provider_registry.values():
+            engine = str(definition.get("engine") or "")
+            name = str(definition.get("name") or "")
+            key = (engine, canonical_provider_key(name, engine))
+            connection = normalized_connection_by_key.get(key, {})
+            connection_state = (
+                "failed" if int(connection.get("failed_connections") or 0) > 0
+                else "connected" if int(connection.get("connected_connections") or 0) > 0
+                else "configured" if int(connection.get("configured_connections") or 0) > 0
+                else "not_configured"
+            )
+            definition["adapter_readiness"] = evaluate_provider_runtime_readiness(
+                name,
+                engine_hint=engine,
+                runtime_registered=bool(definition.get("registry_registered", False)),
+                connection_state=connection_state,
+            )
+            definition["readiness_state"] = definition["adapter_readiness"]["readiness_state"]
+            definition["new_connection_eligible"] = bool(
+                definition["adapter_readiness"]["new_connection_eligible"]
+            )
+            definition["connection_test_eligible"] = bool(
+                definition["adapter_readiness"]["connection_test_eligible"]
+            )
+            definition["can_acquire_evidence"] = bool(
+                definition["adapter_readiness"]["can_acquire_evidence"]
+            )
+
+        for connection in normalized_connections:
+            key = (
+                connection["engine"],
+                (
+                    f"provider:{connection['provider_id']}"
+                    if connection.get("provider_id")
+                    else f"transport:{connection['transport_id']}"
+                    if connection.get("identity_kind") == "transport" and connection.get("transport_id")
+                    else canonical_provider_key(connection.get("provider"), connection["engine"])
+                ),
+            )
+            definition = next(
+                (
+                    item for item in provider_registry.values()
+                    if item["engine"] == key[0]
+                    and canonical_provider_key(item["name"], item["engine"]) == (
+                        key[1].split(":", 1)[1] if key[1].startswith(("provider:", "transport:")) else key[1]
+                    )
+                ),
+                None,
+            )
+            connection["adapter_readiness"] = (
+                definition.get("adapter_readiness") if definition else None
+            )
 
         # The canonical Evidence Registry is a workspace-wide domain summary,
         # separate from the per-engine connection projection. It stays complete
