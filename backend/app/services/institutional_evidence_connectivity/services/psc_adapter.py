@@ -6,7 +6,7 @@ When different existing engines require different adapter bindings, callers shou
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Callable
 
 from ..contracts.capability import CapabilityProfile, SourceMetricCapability
