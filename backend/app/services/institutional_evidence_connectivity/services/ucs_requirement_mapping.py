@@ -315,6 +315,32 @@ class UCSRequirementMapping:
     def source_qualification(self) -> tuple[str | None, str | None, str | None]:
         return (self.source_profile_id, self.source_schema_version, self.source_adapter_ref)
 
+    @property
+    def fingerprint(self) -> str:
+        payload = (
+            self.mapping_id,
+            self.registry_version,
+            self.ucs_methodology_version,
+            self.approval_status,
+            self.approval_reference,
+            self.signature,
+            self.source_qualification,
+            self.record_types,
+            self.required_fields,
+            self.optional_fields,
+            self.source_metric_policy.value,
+            self.accepted_source_metric_keys,
+            self.minimum_coverage_ratio,
+            self.minimum_independent_sources,
+            self.maximum_age_seconds,
+            self.required_authority_bases,
+            self.independence_expectation,
+            self.applicability_rule_ref,
+            self.failure_policy,
+            self.metadata,
+        )
+        return "sha256:" + hashlib.sha256(repr(payload).encode("utf-8")).hexdigest()
+
     def to_iec_requirement(self) -> IECRequirement:
         return IECRequirement(
             requirement_id=f"ucs-map:{self.mapping_id}:{self.registry_version}",
@@ -350,6 +376,14 @@ class UCSRequirementMapping:
                 "ucs_mapping_registry_version": self.registry_version,
                 "ucs_methodology_version": self.ucs_methodology_version,
                 "ucs_mapping_approval_reference": self.approval_reference,
+                "ucs_mapping_approval_status": self.approval_status,
+                "ucs_mapping_fingerprint": self.fingerprint,
+                "proof_alternative_kind": {
+                    MetricPolicy.RAW_EVIDENCE_REQUIRED: "RAW_RECORD",
+                    MetricPolicy.SOURCE_METRIC_ACCEPTABLE: "SOURCE_METRIC",
+                    MetricPolicy.RAW_AND_SOURCE_METRIC: "RAW_AND_SOURCE_METRIC",
+                }[self.source_metric_policy],
+                "proof_alternative_fingerprint": self.fingerprint,
                 "canonical_semantic_evidence_type": self.semantic_evidence_type,
                 "canonical_requirement_level": self.requirement_level,
                 "canonical_source_engines": list(self.source_engines),
@@ -398,11 +432,21 @@ class UCSRequirementMappingRegistry:
             if entry.mapping_id in seen_ids:
                 raise UCSRequirementMappingError("duplicate mapping_id in active requirement registry")
             seen_ids.add(entry.mapping_id)
-            qualification = entry.source_qualification
+            # Different source-native record/field/metric contracts may be
+            # approved for the same source profile and adapter. Reject only an
+            # exact duplicate qualification *and proof shape*.
+            qualification = (
+                entry.source_qualification,
+                entry.source_metric_policy.value,
+                entry.record_types,
+                entry.required_fields,
+                entry.accepted_source_metric_keys,
+                entry.granularity,
+            )
             known = qualifications_by_signature.setdefault(entry.signature, set())
             if qualification in known:
                 raise UCSRequirementMappingError(
-                    "duplicate source-qualified proof alternative for the same requirement signature"
+                    "duplicate active mapping signature/source qualification and proof contract"
                 )
             known.add(qualification)
             grouped.setdefault(entry.signature, []).append(entry)
