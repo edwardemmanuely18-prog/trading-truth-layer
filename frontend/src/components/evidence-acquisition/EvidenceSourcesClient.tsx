@@ -307,7 +307,7 @@ function ProviderCard({
     ? "/workspace/" + workspaceId + "/sources/" + detailRoute + "/" + encodeURIComponent(source.name.toLowerCase())
     : null;
   const readinessState = source.adapter_readiness?.readiness_state ?? source.readiness_state ?? "unknown";
-  const readinessLabel = {
+  const readinessLabels: Record<string, string> = {
     adapter_contract_verified: "Adapter contract verified",
     verification_pending: "Verification pending",
     capability_gap: "Capability gap",
@@ -316,7 +316,8 @@ function ProviderCard({
     compatibility_only: "Compatibility only",
     transport_only: "Transport only",
     unknown: "Readiness unknown",
-  }[readinessState] ?? humanize(readinessState);
+  };
+  const readinessLabel = readinessLabels[readinessState] ?? humanize(readinessState);
   const readinessTone: Tone = readinessState === "adapter_contract_verified"
     ? "success"
     : readinessState === "verification_pending" || readinessState === "capability_gap" || readinessState === "implementation_incomplete"
