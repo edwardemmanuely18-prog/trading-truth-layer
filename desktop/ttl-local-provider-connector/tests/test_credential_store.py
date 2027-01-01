@@ -24,12 +24,12 @@ class FakeKeyring:
         del self.values[(service, username)]
 
 
-class WindowsBackend:
+class WinVaultKeyring:
     __module__ = "keyring.backends.windows"
     priority = 1
 
 
-class MacOSBackend:
+class Keyring:
     __module__ = "keyring.backends.macos"
     priority = 1
 
