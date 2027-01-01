@@ -274,7 +274,12 @@ class TTLIBKRDesktopApp:
             raw = json.loads(source.read_text(encoding="utf-8-sig"))
             if not isinstance(raw, dict):
                 raise BridgeConfigurationError("The selected profile is not a valid TTL connection profile.")
-            parsed = load_config(source)
+            # This endpoint and credential are machine-local. Strip any
+            # imported flag before validating the profile; a different machine
+            # must never silently activate a listener here.
+            sanitized_profile = dict(raw)
+            sanitized_profile["local_ipc_enabled"] = False
+            parsed = load_config(sanitized_profile)
             token = str(parsed["pairing_token"])
             connection_id = str(parsed["connection_id"])
             try:
@@ -287,11 +292,8 @@ class TTLIBKRDesktopApp:
                     "Windows Credential Manager or macOS Keychain is unavailable. The connection credential was not saved."
                 ) from exc
 
-            stored = dict(raw)
+            stored = dict(sanitized_profile)
             stored.pop("pairing_token", None)
-            # Local IPC is machine-specific. Never import an enablement flag
-            # or shared-secret material from a customer connection profile.
-            stored["local_ipc_enabled"] = False
             target = get_profile_path()
             target.parent.mkdir(parents=True, exist_ok=True)
             temporary = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
