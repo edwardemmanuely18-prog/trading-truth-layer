@@ -7,6 +7,7 @@ import logging
 import os
 import queue
 import secrets
+import sys
 import traceback
 import uuid
 import threading
@@ -56,8 +57,8 @@ class TTLIBKRDesktopApp:
     def __init__(self, root: tk.Tk, initial_config: Path | None = None) -> None:
         self.root = root
         self.root.title("TTL IBKR Bridge")
-        self.root.geometry("620x460")
-        self.root.minsize(560, 400)
+        self.root.geometry("640x560")
+        self.root.minsize(580, 500)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.events: queue.Queue[str] = queue.Queue()
         self.bridge: TTLIBKRBridge | None = None
@@ -184,21 +185,24 @@ class TTLIBKRDesktopApp:
             raise RuntimeError("The TTL IBKR connection profile is invalid.")
         raw["local_ipc_enabled"] = bool(enabled)
         profile.parent.mkdir(parents=True, exist_ok=True)
-        temporary = profile.with_name(profile.name + ".tmp")
-        descriptor = os.open(
-            temporary,
-            os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
-            0o600,
-        )
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump(raw, handle, ensure_ascii=False, indent=2)
-            handle.flush()
-            os.fsync(handle.fileno())
+        temporary = profile.with_name(f".{profile.name}.{uuid.uuid4().hex}.tmp")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        descriptor = os.open(temporary, flags, 0o600)
         try:
-            os.chmod(temporary, 0o600)
-        except OSError:
-            pass
-        temporary.replace(profile)
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                json.dump(raw, handle, ensure_ascii=False, indent=2)
+                handle.flush()
+                os.fsync(handle.fileno())
+            if os.name != "nt":
+                os.chmod(temporary, 0o600)
+            temporary.replace(profile)
+        finally:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     def enable_local_connector(self) -> None:
         if self.worker is not None and self.worker.is_alive():
@@ -285,15 +289,31 @@ class TTLIBKRDesktopApp:
 
             stored = dict(raw)
             stored.pop("pairing_token", None)
+            # Local IPC is machine-specific. Never import an enablement flag
+            # or shared-secret material from a customer connection profile.
+            stored["local_ipc_enabled"] = False
             target = get_profile_path()
             target.parent.mkdir(parents=True, exist_ok=True)
-            temporary = target.with_suffix(".tmp")
-            temporary.write_text(json.dumps(stored, ensure_ascii=False, indent=2), encoding="utf-8")
+            temporary = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            if hasattr(os, "O_NOFOLLOW"):
+                flags |= os.O_NOFOLLOW
+            descriptor = os.open(temporary, flags, 0o600)
             try:
-                os.chmod(temporary, 0o600)
-            except OSError:
-                pass
-            temporary.replace(target)
+                with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                    json.dump(stored, handle, ensure_ascii=False, indent=2)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                try:
+                    os.chmod(temporary, 0o600)
+                except OSError:
+                    pass
+                temporary.replace(target)
+            finally:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    pass
             self._refresh_profile_state()
             self.status.set("Connection profile securely imported")
             if not quiet:
