@@ -332,6 +332,38 @@ def _parse_source_metric(
     if item.get("value") is None:
         limitations.append("SOURCE_REPORTED_VALUE_EXPLICIT_NULL")
     source_input_refs = tuple(item.get("source_input_refs") or ())
+    proof_profile_id = requirement.source_profile_id
+    proof_profile_version = requirement.source_evidence_profile_version
+    proof_schema_version = requirement.source_schema_version
+    proof_adapter_ref = requirement.source_adapter_ref
+    proof_group_id = requirement.proof_alternative_group_id
+    proof_alternative_id = requirement.proof_alternative_id
+    proof_alternative_contract = requirement.metadata.get("proof_alternative_contract")
+    proof_contract_payload = None
+    if proof_alternative_id is not None:
+        from app.services.claim_operations_v2.proof_alternative_registry import ProofAlternative
+        try:
+            proof_contract = ProofAlternative.from_payload(proof_alternative_contract or {})
+        except Exception as exc:
+            raise ContractValidationError("Institutional source metric proof contract is missing or invalid") from exc
+        if (
+            proof_contract.alternative_id != proof_alternative_id
+            or proof_contract.group_id != proof_group_id
+            or proof_contract.source_profile_id != proof_profile_id
+            or proof_contract.source_evidence_profile_version != proof_profile_version
+            or proof_contract.source_schema_version != proof_schema_version
+            or proof_contract.source_adapter_ref != proof_adapter_ref
+        ):
+            raise ContractValidationError("Institutional source metric proof contract does not match its selected mapping")
+        proof_contract_payload = proof_contract.to_payload()
+        if str(item.get("source_schema_version") or "") != str(proof_schema_version):
+            raise ContractValidationError(
+                "Institutional source metric schema version does not match the approved proof alternative"
+            )
+        if route.adapter_ref != proof_adapter_ref:
+            raise ContractValidationError(
+                "Institutional source metric route adapter does not match the approved proof alternative"
+            )
     if source_input_refs:
         limitations.append("SOURCE_INPUT_REFERENCES_RETAINED_AS_SOURCE_NATIVE_UNTIL_CANONICAL_RESOLUTION")
     metric_material = {
@@ -347,6 +379,12 @@ def _parse_source_metric(
         "source_environment": source_environment,
         "metric_key": metric_key,
         "source_metric_id": source_metric_id,
+        "source_profile_id": proof_profile_id,
+        "source_evidence_profile_version": proof_profile_version,
+        "source_schema_version": proof_schema_version,
+        "source_adapter_ref": proof_adapter_ref,
+        "proof_alternative_group_id": proof_group_id,
+        "proof_alternative_id": proof_alternative_id,
         "value": item.get("value"),
         "unit": item.get("unit"),
         "currency": item.get("currency"),
@@ -368,7 +406,10 @@ def _parse_source_metric(
         "precision": item.get("precision"),
         "limitations": limitations,
     }
-    digest = hashlib.sha256(json.dumps(metric_material, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()
+    metric_payload_hash = hashlib.sha256(
+        json.dumps(metric_material, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    ).hexdigest()
+    digest = metric_payload_hash
     return SourceMetric(
         metric_id=f"source-metric:{psc_id}:{digest}",
         metric_key=metric_key,
@@ -400,6 +441,15 @@ def _parse_source_metric(
         source_input_refs=source_input_refs,
         source_schema_version=str(item.get("source_schema_version") or "") or None,
         source_system_id=system_key,
+        source_adapter_family="INSTITUTIONAL_SOURCE_ADAPTER",
+        source_profile_id=proof_profile_id,
+        source_evidence_profile_version=proof_profile_version,
+        source_adapter_ref=proof_adapter_ref,
+        proof_alternative_group_id=proof_group_id,
+        proof_alternative_id=proof_alternative_id,
+        source_native_payload_hash=metric_payload_hash,
+        proof_integrity_valid=True,
+        proof_alternative_contract=proof_contract_payload,
         source_native_payload=dict(item.get("source_native_payload") or {}),
         source_environment=source_environment,
         source_environment_label=source_environment_label,
@@ -845,6 +895,12 @@ class InstitutionalSourceAcquisitionHandler:
                 "source_native_family": requirement.evidence_family if requirement.metadata.get("source_native_only") is True else None,
                 "semantic_mapping_status": requirement.metadata.get("semantic_mapping_status"),
                 "capability_snapshot_sha256": requirement.metadata.get("capability_snapshot_sha256"),
+                "source_profile_id": requirement.source_profile_id,
+                "source_evidence_profile_version": requirement.source_evidence_profile_version,
+                "source_adapter_ref": requirement.source_adapter_ref,
+                "proof_alternative_group_id": requirement.proof_alternative_group_id,
+                "proof_alternative_id": requirement.proof_alternative_id,
+                "proof_alternative_contract": requirement.metadata.get("proof_alternative_contract"),
             })
             perf_logger.info(
                 "TTL_PERF event=raw_evidence_adapter_complete request_id=%s route_id=%s elapsed_ms=%.3f source_record_count=%d adapted_evidence_count=%s",
@@ -913,6 +969,27 @@ class InstitutionalSourceAcquisitionHandler:
                     raise ContractValidationError("Institutional RawEvidence adapter must preserve the recoverable source-native payload")
                 if str(native_schema or "") != source_result.schema_version:
                     raise ContractValidationError("Institutional RawEvidence adapter must preserve the source schema version")
+                if requirement.proof_alternative_id is not None:
+                    expected_lineage = {
+                        "source_profile_id": requirement.source_profile_id,
+                        "source_evidence_profile_version": requirement.source_evidence_profile_version,
+                        "source_adapter_ref": requirement.source_adapter_ref,
+                        "proof_alternative_group_id": requirement.proof_alternative_group_id,
+                        "proof_alternative_id": requirement.proof_alternative_id,
+                    }
+                    if source_result.schema_version != requirement.source_schema_version:
+                        raise ContractValidationError(
+                            "Institutional source response schema does not match the approved proof alternative"
+                        )
+                    if route.adapter_ref != requirement.source_adapter_ref:
+                        raise ContractValidationError(
+                            "Institutional acquisition route does not match the approved proof adapter"
+                        )
+                    for key, expected_value in expected_lineage.items():
+                        if custom_fields.get(key) != expected_value:
+                            raise ContractValidationError(
+                                f"Institutional RawEvidence adapter did not preserve approved proof lineage field: {key}"
+                            )
                 if str(custom_fields.get("institutional_source_connection_id", "")) != connection_id:
                     raise ContractValidationError("Institutional RawEvidence adapter must preserve the institutional connection reference")
             if seen_native_pairs != {(item["record_type"], item["source_record_id"]) for item in records}:

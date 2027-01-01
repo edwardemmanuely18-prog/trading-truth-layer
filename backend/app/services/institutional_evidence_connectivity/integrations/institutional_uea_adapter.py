@@ -71,6 +71,12 @@ class InstitutionalRawEvidenceAdapter:
         source_native_family: str | None = None,
         semantic_mapping_status: str | None = None,
         capability_snapshot_sha256: str | None = None,
+        source_profile_id: str | None = None,
+        source_evidence_profile_version: int | None = None,
+        source_adapter_ref: str | None = None,
+        proof_alternative_group_id: str | None = None,
+        proof_alternative_id: str | None = None,
+        proof_alternative_contract: Mapping[str, Any] | None = None,
     ) -> tuple[RawEvidence, ...]:
         if workspace_id <= 0:
             raise ContractValidationError("institutional evidence requires a positive workspace_id")
@@ -78,6 +84,46 @@ class InstitutionalRawEvidenceAdapter:
             raise ContractValidationError("institutional evidence requires complete source/profile/connection lineage")
         if acquired_at.tzinfo is None or acquired_at.utcoffset() is None:
             raise ContractValidationError("acquired_at must be timezone-aware")
+        proof_fields = (
+            source_profile_id,
+            source_evidence_profile_version,
+            source_adapter_ref,
+            proof_alternative_group_id,
+            proof_alternative_id,
+        )
+        if any(value is not None for value in proof_fields):
+            if (
+                not isinstance(source_profile_id, str) or not source_profile_id.strip()
+                or isinstance(source_evidence_profile_version, bool)
+                or not isinstance(source_evidence_profile_version, int)
+                or source_evidence_profile_version < 1
+                or not isinstance(source_adapter_ref, str) or not source_adapter_ref.strip()
+                or not isinstance(proof_alternative_group_id, str) or not proof_alternative_group_id.strip()
+                or not isinstance(proof_alternative_id, str) or not proof_alternative_id.strip()
+            ):
+                raise ContractValidationError(
+                    "source-qualified raw evidence requires a complete approved profile, adapter and alternative identity"
+                )
+        if proof_alternative_id is not None:
+            from app.services.claim_operations_v2.proof_alternative_registry import ProofAlternative
+            try:
+                proof_contract = ProofAlternative.from_payload(proof_alternative_contract or {})
+            except Exception as exc:
+                raise ContractValidationError("institutional raw evidence proof contract is missing or invalid") from exc
+            if (
+                proof_contract.alternative_id != proof_alternative_id
+                or proof_contract.group_id != proof_alternative_group_id
+                or proof_contract.source_profile_id != source_profile_id
+                or proof_contract.source_evidence_profile_version != source_evidence_profile_version
+                or proof_contract.source_adapter_ref != source_adapter_ref
+                or proof_contract.source_adapter_family != self.ADAPTER_FAMILY
+            ):
+                raise ContractValidationError("institutional raw evidence proof contract does not match selected source qualification")
+            proof_contract_payload = proof_contract.to_payload()
+        else:
+            if proof_alternative_contract is not None:
+                raise ContractValidationError("proof contract cannot be supplied without a selected proof alternative")
+            proof_contract_payload = None
         acquired_at = acquired_at.astimezone(timezone.utc)
         canonical_environment, preserved_environment_label = normalize_source_environment(
             source_environment,
@@ -162,6 +208,11 @@ class InstitutionalRawEvidenceAdapter:
                 "institutional_source_raw_payload": raw_doc,
                 "source_native_payload_hash": source_raw_hash,
                 "raw_payload_hash": source_raw_hash,
+                # This flag is written only after TTL canonicalizes and hashes the
+                # exact source payload above. It records intake integrity, not
+                # source authority or independence.
+                "proof_integrity_valid": True,
+                "proof_integrity_basis": "TTL_CANONICAL_SOURCE_PAYLOAD_SHA256_V1",
                 "source_native_observed_at": _iso(observed_at),
                 "source_native_effective_at": _iso(effective_at),
                 "institutional_source_environment": canonical_environment,
@@ -170,6 +221,15 @@ class InstitutionalRawEvidenceAdapter:
                 "origin": "ACQUISITION",
                 "source_system_label": source_system_id,
             }
+            if proof_alternative_id is not None:
+                lineage.update({
+                    "source_profile_id": source_profile_id.strip(),
+                    "source_evidence_profile_version": source_evidence_profile_version,
+                    "source_adapter_ref": source_adapter_ref.strip(),
+                    "proof_alternative_group_id": proof_alternative_group_id.strip(),
+                    "proof_alternative_id": proof_alternative_id.strip(),
+                    "proof_alternative_contract": proof_contract_payload,
+                })
             if source_native_family:
                 lineage["source_native_family"] = str(source_native_family).strip().upper()
             if semantic_mapping_status:
