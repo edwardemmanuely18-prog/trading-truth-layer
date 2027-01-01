@@ -101,11 +101,12 @@ def test_one_semantic_requirement_accepts_raw_or_source_metric_proof():
         claim_type="FINANCIAL",
         target_requirement="PORTFOLIO_VALUATION_ESTABLISHED",
         observed_metric_keys=("fund_nav_total",),
-        observed_source_profile_id="institution-b-profile",
-        observed_source_schema_version="schema-b-v7",
-        observed_source_adapter_ref="adp-b:v1",
         observed_source_adapter_family="INSTITUTIONAL_SOURCE_ADAPTER",
-        **_quality(),
+        **_quality(
+            observed_source_profile_id="institution-b-profile",
+            observed_source_schema_version="schema-b-v7",
+            observed_source_adapter_ref="adp-b:v1",
+        ),
     )
 
     assert decision.eligible is True
@@ -202,11 +203,12 @@ def test_source_profile_schema_and_adapter_are_individually_enforced():
         target_requirement="PORTFOLIO_VALUATION_ESTABLISHED",
         observed_record_types=("PORTFOLIO_VALUATION",),
         observed_fields=("portfolio_id", "valuation_date", "currency", "value"),
-        observed_source_profile_id="profile-expected",
-        observed_source_schema_version="schema-v5",
-        observed_source_adapter_ref="adapter-v3",
         observed_source_adapter_family="INSTITUTIONAL_SOURCE_ADAPTER",
-        **_quality(),
+        **_quality(
+            observed_source_profile_id="profile-expected",
+            observed_source_schema_version="schema-v5",
+            observed_source_adapter_ref="adapter-v3",
+        ),
     )
 
     assert decision.eligible is False
