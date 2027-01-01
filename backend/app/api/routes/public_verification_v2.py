@@ -115,7 +115,9 @@ def get_public_ucs_verification(
     resolve_ms = (perf_counter() - resolve_started) * 1000.0
     payload = asdict(record)
     workspace_locator = verifier._locate_snapshot(certificate_id)
-    if workspace_locator is None:
+    if workspace_locator is None or not workspace_public_trust_preference_enabled_isolated(
+        workspace_id=int(workspace_locator[0]), preference="public_reports_and_certificates"
+    ):
         raise HTTPException(status_code=404, detail="The requested TTL verification record could not be located.")
     public_artifact_proofs_enabled = workspace_public_trust_preference_enabled_isolated(
         workspace_id=int(workspace_locator[0]), preference="public_artifact_verification"
@@ -284,6 +286,11 @@ def get_public_ucs_verification_qr(
     eligibility_started = perf_counter()
     try:
         verifier.validate_public_locator(certificate_id)
+        workspace_locator = verifier._locate_snapshot(certificate_id)
+        if workspace_locator is None or not workspace_public_trust_preference_enabled_isolated(
+            workspace_id=int(workspace_locator[0]), preference="public_reports_and_certificates"
+        ):
+            raise PublicVerificationNotFound("The requested TTL verification record could not be located.")
         eligibility_ms = (perf_counter() - eligibility_started) * 1000.0
         qr_started = perf_counter()
         png = verifier.build_qr_png(certificate_id)
