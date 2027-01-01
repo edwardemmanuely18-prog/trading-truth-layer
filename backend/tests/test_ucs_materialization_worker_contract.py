@@ -73,6 +73,14 @@ class UCSMaterializationWorkerContractTests(unittest.TestCase):
         self.assertIn('event_type="REQUEST_PROGRESS"', repository)
         self.assertIn('event_type == "REQUEST_PROGRESS"', api)
 
+    def test_post_commit_temporal_trust_progress_is_not_lease_persisted(self) -> None:
+        api = read("backend/app/api/routes/claim_operations_v2.py")
+        self.assertIn('and progress_phase != "temporal_trust"', api)
+        self.assertIn(
+            "lease-fenced progress to the already-COMPLETED durable request",
+            api,
+        )
+
     def test_1152_registry_detail_objects_are_released_without_changing_decisions(self) -> None:
         from app.services.claim_operations_v2.evidence_eligibility import (
             ClaimEvidenceEligibilityResult,
