@@ -353,6 +353,7 @@ class UCSRequirementMapping:
     def to_proof_alternative(self):
         """Project the approved IEC mapping into the shared claim proof contract."""
         from app.services.claim_operations_v2.proof_alternative_registry import (
+            DEFAULT_PROOF_ALTERNATIVE_REGISTRY_VERSION,
             PROOF_KIND_RAW_AND_SOURCE_METRIC,
             PROOF_KIND_RAW_RECORD,
             PROOF_KIND_SOURCE_METRIC,
@@ -367,7 +368,7 @@ class UCSRequirementMapping:
         return ProofAlternative(
             alternative_id=self.proof_alternative_id,
             group_id=self.proof_alternative_group_id,
-            registry_version=self.registry_version,
+            registry_version=DEFAULT_PROOF_ALTERNATIVE_REGISTRY_VERSION,
             claim_type=self.claim_type,
             target_requirement=self.semantic_evidence_type,
             proof_kind=proof_kind,
@@ -531,7 +532,12 @@ class UCSRequirementMappingRegistry:
             ProofAlternativeRegistry,
         )
         self._proof_alternative_registry = ProofAlternativeRegistry(
-            registry_version=self.registry_version,
+            registry_version=(
+                __import__(
+                    "app.services.claim_operations_v2.proof_alternative_registry",
+                    fromlist=["DEFAULT_PROOF_ALTERNATIVE_REGISTRY_VERSION"],
+                ).DEFAULT_PROOF_ALTERNATIVE_REGISTRY_VERSION
+            ),
             alternatives=tuple(entry.to_proof_alternative() for entry in entries),
         )
 
