@@ -330,6 +330,21 @@ def _validate_new_provider_identity(provider: str, *, engine_key: str) -> None:
                 "message": "The selected provider does not belong to the requested acquisition engine.",
             },
         )
+    if identity.provider_id in {
+        "ibkr_desktop_legacy",
+        "trading_technologies_desktop_legacy",
+        "bank",
+    }:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "provider_legacy_identity_not_enrollable",
+                "message": (
+                    f"{identity.display_name} is retained for historical identity compatibility "
+                    "and cannot be used to create a new provider connection."
+                ),
+            },
+        )
     if identity.maturity == "planned":
         raise HTTPException(
             status_code=409,
