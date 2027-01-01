@@ -14,6 +14,22 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+# Source/dev and source-package entry points use the shared LPC package.
+for _candidate in (
+    Path(__file__).resolve().parent / "vendor",
+    Path(__file__).resolve().parent.parent / "ttl-local-provider-connector" / "src",
+):
+    if (_candidate / "ttl_local_provider_connector" / "runtime" / "local_ipc.py").is_file():
+        candidate_text = str(_candidate)
+        if candidate_text not in sys.path:
+            sys.path.insert(0, candidate_text)
+        break
+
+from ttl_local_provider_connector.runtime.local_ipc import (
+    LocalIPCError,
+    load_local_ipc_secret,
+    provision_local_ipc_secret,
+)
 from ttl_ibkr_bridge_paths import find_ibkr_python_client, get_profile_path
 from ttl_ibkr_bridge_security import get_secure_keyring
 
@@ -53,6 +69,7 @@ class TTLIBKRDesktopApp:
         self.profile_label = tk.StringVar(value="Import the connection profile supplied by TTL.")
         self.gateway_label = tk.StringVar(value="Official IBKR Python API: not checked")
         self.sdk_path = tk.StringVar(value="")
+        self.local_ipc_status = tk.StringVar(value="Local provider connector: disabled")
         self._build_ui()
         self._refresh_profile_state()
         if initial_config is not None:
@@ -82,6 +99,29 @@ class TTLIBKRDesktopApp:
         self.stop_button = ttk.Button(actions, text="Stop bridge", command=self.stop_bridge, state="disabled")
         self.stop_button.pack(side="left", padx=(8, 0))
 
+        local_frame = ttk.LabelFrame(outer, text="Local Provider Connector", padding=10)
+        local_frame.pack(fill="x", pady=(0, 12))
+        ttk.Label(
+            local_frame,
+            text="Optional authenticated, encrypted read-only access for the TTL local connector. Disabled by default; the secret is stored only in Windows Credential Manager or macOS Keychain.",
+            wraplength=540,
+        ).pack(anchor="w")
+        ttk.Label(local_frame, textvariable=self.local_ipc_status).pack(anchor="w", pady=(5, 5))
+        local_buttons = ttk.Frame(local_frame)
+        local_buttons.pack(fill="x")
+        self.enable_local_ipc_button = ttk.Button(
+            local_buttons,
+            text="Provision and enable",
+            command=self.enable_local_connector,
+        )
+        self.enable_local_ipc_button.pack(side="left")
+        self.disable_local_ipc_button = ttk.Button(
+            local_buttons,
+            text="Disable",
+            command=self.disable_local_connector,
+        )
+        self.disable_local_ipc_button.pack(side="left", padx=(8, 0))
+
         advanced = ttk.LabelFrame(outer, text="Advanced: IBKR API SDK location", padding=10)
         advanced.pack(fill="x", pady=(0, 12))
         ttk.Label(
@@ -110,13 +150,102 @@ class TTLIBKRDesktopApp:
         profile = get_profile_path()
         if profile.is_file():
             try:
+                raw = json.loads(profile.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    self._set_local_ipc_ui_state(raw.get("local_ipc_enabled") is True)
                 config = load_config(profile)
                 self.profile_label.set(f"Profile: {config['connection_name']}  ·  {config['environment'].upper()}")
                 self.status.set("Ready to start")
-            except BridgeConfigurationError as exc:
+            except (BridgeConfigurationError, OSError, json.JSONDecodeError) as exc:
                 self.profile_label.set(str(exc))
                 self.status.set("Profile needs attention")
         self._refresh_sdk_state()
+
+    def _set_local_ipc_ui_state(self, enabled: bool) -> None:
+        if enabled:
+            try:
+                load_local_ipc_secret()
+                self.local_ipc_status.set("Local provider connector: enabled · credential available")
+            except LocalIPCError:
+                self.local_ipc_status.set("Local provider connector: enabled · credential unavailable")
+        else:
+            self.local_ipc_status.set("Local provider connector: disabled")
+        running = self.worker is not None and self.worker.is_alive()
+        self.enable_local_ipc_button.configure(state="disabled" if running or enabled else "normal")
+        self.disable_local_ipc_button.configure(state="disabled" if running or not enabled else "normal")
+
+    def _write_profile_ipc_setting(self, enabled: bool) -> None:
+        profile = get_profile_path()
+        try:
+            raw = json.loads(profile.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise RuntimeError("Import a valid TTL IBKR connection profile before changing local connector settings.") from exc
+        if not isinstance(raw, dict):
+            raise RuntimeError("The TTL IBKR connection profile is invalid.")
+        raw["local_ipc_enabled"] = bool(enabled)
+        profile.parent.mkdir(parents=True, exist_ok=True)
+        temporary = profile.with_name(profile.name + ".tmp")
+        descriptor = os.open(
+            temporary,
+            os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+            0o600,
+        )
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump(raw, handle, ensure_ascii=False, indent=2)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.chmod(temporary, 0o600)
+        except OSError:
+            pass
+        temporary.replace(profile)
+
+    def enable_local_connector(self) -> None:
+        if self.worker is not None and self.worker.is_alive():
+            messagebox.showwarning(
+                "Stop the Bridge first",
+                "Stop the IBKR Bridge before changing local connector settings.",
+                parent=self.root,
+            )
+            return
+        try:
+            try:
+                provision_local_ipc_secret()
+            except LocalIPCError as exc:
+                if exc.code != "ipc_credential_already_provisioned":
+                    raise
+                # Reuse a previously provisioned key; never rotate or overwrite
+                # it automatically because another same-user component may use it.
+                load_local_ipc_secret()
+            self._write_profile_ipc_setting(True)
+            self._refresh_profile_state()
+            self.status.set("Local provider connector enabled · restart the Bridge to publish its authenticated endpoint")
+        except Exception as exc:
+            self.local_ipc_status.set("Local provider connector: not enabled")
+            messagebox.showerror(
+                "Could not enable local connector",
+                str(exc) if isinstance(exc, RuntimeError) else "The OS credential store is unavailable or the credential could not be provisioned.",
+                parent=self.root,
+            )
+
+    def disable_local_connector(self) -> None:
+        if self.worker is not None and self.worker.is_alive():
+            messagebox.showwarning(
+                "Stop the Bridge first",
+                "Stop the IBKR Bridge before changing local connector settings.",
+                parent=self.root,
+            )
+            return
+        try:
+            self._write_profile_ipc_setting(False)
+            self._refresh_profile_state()
+            self.status.set("Local provider connector disabled · the OS credential is retained")
+        except Exception as exc:
+            messagebox.showerror(
+                "Could not disable local connector",
+                str(exc) if isinstance(exc, RuntimeError) else "The profile setting could not be saved.",
+                parent=self.root,
+            )
 
     def _refresh_sdk_state(self) -> None:
         configured = self.sdk_path.get().strip() or None
@@ -214,6 +343,7 @@ class TTLIBKRDesktopApp:
             self.status.set("Bridge running · waiting for TTL verification and commands")
             self.start_button.configure(state="disabled")
             self.stop_button.configure(state="normal")
+            self._set_local_ipc_ui_state(config.get("local_ipc_enabled") is True)
         except BridgeConfigurationError as exc:
             messagebox.showerror("Bridge prerequisites", str(exc), parent=self.root)
             self.status.set("Setup required")
@@ -243,6 +373,11 @@ class TTLIBKRDesktopApp:
         if self.worker is not None and not self.worker.is_alive():
             self.start_button.configure(state="normal")
             self.stop_button.configure(state="disabled")
+            try:
+                raw = json.loads(get_profile_path().read_text(encoding="utf-8"))
+                self._set_local_ipc_ui_state(isinstance(raw, dict) and raw.get("local_ipc_enabled") is True)
+            except (OSError, json.JSONDecodeError):
+                self._set_local_ipc_ui_state(False)
             if self.status.get().startswith(("Bridge running", "Stopping bridge")):
                 self.status.set("Bridge stopped")
         self.root.after(150, self._drain_events)
