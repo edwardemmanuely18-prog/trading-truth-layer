@@ -353,6 +353,67 @@ class TTLIBKRBridge:
 
         raise RuntimeError("TTL requested an unsupported IBKR bridge command.")
 
+    def execute_local_operation(
+        self,
+        operation: str,
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Expose a narrow in-process read-only summary port for LPC.
+
+        The Bridge remains the owner of its OS-backed connection credential,
+        local TWS/Gateway session and canonical Gateway adapter. Raw local
+        account identifiers and provider-native snapshots never cross this
+        public integration boundary.
+        """
+        allowed = {
+            "health",
+            "connect",
+            "discover_accounts",
+            "acquire",
+            "disconnect",
+        }
+        name = str(operation or "").strip().lower()
+        if name not in allowed:
+            raise RuntimeError("Unsupported local IBKR bridge operation.")
+        if payload is not None and (not isinstance(payload, dict) or payload):
+            raise RuntimeError("Local IBKR bridge operation payload is not supported.")
+
+        result = self._execute({"operation": name, "payload": {}})
+        if not isinstance(result, dict):
+            raise RuntimeError("The local IBKR bridge returned an invalid result.")
+
+        if name == "health":
+            return {
+                "connected": self._gateway_connected(),
+                "account_count": len(self.account_ids),
+            }
+        if name == "connect":
+            return {"connected": bool(result.get("connected"))}
+        if name == "discover_accounts":
+            account_ids = result.get("account_ids")
+            if not isinstance(account_ids, list):
+                raise RuntimeError("The local IBKR account discovery result is invalid.")
+            return {"account_count": len(account_ids)}
+        if name == "acquire":
+            snapshot = result.get("snapshot")
+            if not isinstance(snapshot, dict):
+                raise RuntimeError("The local IBKR acquisition snapshot is invalid.")
+            collection_names = (
+                "accounts", "balances", "equities", "margins", "positions",
+                "orders", "executions", "trades", "quotes", "market_data",
+            )
+            counts: dict[str, int] = {}
+            for key in collection_names:
+                value = snapshot.get(key)
+                if isinstance(value, list):
+                    counts[key] = len(value)
+                elif value is not None:
+                    raise RuntimeError("The local IBKR acquisition summary is invalid.")
+            return {"collection_counts": counts}
+        if name == "disconnect":
+            return {"connected": False}
+        raise RuntimeError("Unsupported local IBKR bridge operation.")
+
     def _send_command_response(self, command: dict[str, Any], result: dict[str, Any] | None, error: Exception | None) -> None:
         command_id = str(command.get("request_id") or "")
         operation = str(command.get("operation") or "")
