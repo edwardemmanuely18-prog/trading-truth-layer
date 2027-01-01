@@ -12,7 +12,6 @@ import asyncio
 import concurrent.futures
 import threading
 from collections.abc import Callable, Mapping, MutableMapping
-from dataclasses import dataclass
 from typing import Any, Protocol
 
 from ttl_local_provider_connector.contracts.worker_protocol import (
@@ -202,7 +201,17 @@ class AgentProviderConnectorExecutor:
                 raise RuntimeIntegrationError("agent_request_factory_returned_invalid_request")
             if request.provider_id != self.provider_id:
                 raise RuntimeIntegrationError("agent_request_provider_mismatch")
+            if request.request_id != command["command_id"]:
+                raise RuntimeIntegrationError("agent_request_command_correlation_mismatch")
             response = self.worker_runner.execute(request)
+            if not isinstance(response, WorkerResponse):
+                raise RuntimeIntegrationError("agent_worker_response_invalid")
+            if (
+                response.request_id != request.request_id
+                or response.provider_id != self.provider_id
+                or response.operation != request.operation
+            ):
+                raise RuntimeIntegrationError("agent_worker_response_correlation_mismatch")
         except (RuntimeIntegrationError, WorkerExecutionError) as exc:
             code = str(getattr(exc, "code", "agent_worker_execution_failed"))[:96]
             return {"success": False, "verified": False, "error_code": code}
@@ -291,16 +300,15 @@ class IBKRBridgeRuntimeAdapter:
     ) -> dict[str, Any]:
         if operation not in self._OPERATIONS:
             raise RuntimeIntegrationError("ibkr_bridge_operation_not_supported")
-        if payload is not None and not isinstance(payload, Mapping):
-            raise RuntimeIntegrationError("ibkr_bridge_payload_invalid")
-        # The Bridge currently owns connection/account scope in its imported
-        # profile and canonical adapter. No caller-supplied local account ID or
-        # credential is forwarded through this compatibility boundary.
+        if payload is not None and (not isinstance(payload, Mapping) or payload):
+            # Connection profile, account scope and credential are owned by the
+            # existing Bridge process. Never forward caller-selected local IDs.
+            raise RuntimeIntegrationError("ibkr_bridge_payload_not_supported")
         try:
             result = await asyncio.to_thread(
                 self.bridge.execute_local_operation,
                 self._OPERATIONS[operation],
-                {},
+                None,
             )
         except RuntimeIntegrationError:
             raise
@@ -308,4 +316,40 @@ class IBKRBridgeRuntimeAdapter:
             raise RuntimeIntegrationError("ibkr_bridge_operation_failed") from exc
         if not isinstance(result, Mapping):
             raise RuntimeIntegrationError("ibkr_bridge_result_invalid")
-        return dict(result)
+
+        safe = dict(result)
+        if operation == "health_check":
+            connected = safe.get("connected")
+            account_count = safe.get("account_count")
+            if not isinstance(connected, bool) or (
+                isinstance(account_count, bool)
+                or not isinstance(account_count, int)
+                or account_count < 0
+            ):
+                raise RuntimeIntegrationError("ibkr_bridge_health_result_invalid")
+            return {"connected": connected, "account_count": account_count}
+        if operation == "connect":
+            if not isinstance(safe.get("connected"), bool):
+                raise RuntimeIntegrationError("ibkr_bridge_connect_result_invalid")
+            return {"connected": safe["connected"]}
+        if operation == "discover":
+            count = safe.get("account_count")
+            if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+                raise RuntimeIntegrationError("ibkr_bridge_discovery_result_invalid")
+            return {"account_count": count}
+        if operation == "acquire":
+            counts = safe.get("collection_counts")
+            if not isinstance(counts, Mapping):
+                raise RuntimeIntegrationError("ibkr_bridge_acquisition_summary_invalid")
+            allowed = {"accounts", "balances", "equities", "margins", "positions", "orders", "executions", "trades", "quotes", "market_data"}
+            normalized: dict[str, int] = {}
+            for key, value in counts.items():
+                if key not in allowed or isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                    raise RuntimeIntegrationError("ibkr_bridge_acquisition_summary_invalid")
+                normalized[str(key)] = value
+            return {"collection_counts": normalized}
+        if operation == "disconnect":
+            if safe.get("connected") is not False:
+                raise RuntimeIntegrationError("ibkr_bridge_disconnect_result_invalid")
+            return {"connected": False}
+        raise RuntimeIntegrationError("ibkr_bridge_operation_not_supported")
