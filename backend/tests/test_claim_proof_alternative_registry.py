@@ -42,6 +42,7 @@ def _alternative(
         "source_profile_id": source_profile_id or "fixture-source-profile-v1",
         "source_schema_version": source_schema_version or "fixture-schema-v1",
         "source_adapter_ref": source_adapter_ref or "fixture-adapter:v1",
+        "source_evidence_profile_version": 1,
         "native_record_types": native_record_types,
         "required_fields": required_fields,
         "accepted_metric_keys": accepted_metric_keys,
@@ -61,6 +62,7 @@ def _quality(**overrides):
     values = {
         "independent_source_count": 1,
         "independence_valid": True,
+        "observed_source_evidence_profile_version": 1,
         "coverage_ratio": 1.0,
         "scope_valid": True,
         "time_coverage_valid": True,
