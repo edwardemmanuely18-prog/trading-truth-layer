@@ -2865,6 +2865,7 @@ class ClaimMaterializationService:
         proof_alternative_decisions = self._evaluate_proof_alternative_evidence(
             claim_type=resolved_claim_type,
             eligibility=eligibility,
+            evidence_reasoning_context=evidence_reasoning_context,
         )
 
         observed_scope = self._build_observed_evidence_scope(
@@ -5575,6 +5576,7 @@ class ClaimMaterializationService:
         *,
         claim_type: ClaimType,
         eligibility: Any,
+        evidence_reasoning_context: Any | None = None,
     ) -> dict[str, dict[str, Any]]:
         """Evaluate approved source-native alternatives against claim-scoped evidence.
 
@@ -5584,9 +5586,61 @@ class ClaimMaterializationService:
         qualification, provenance, authority, freshness, independence and
         integrity controls remain fail-closed.
         """
+        records = tuple(getattr(eligibility, "records", ()) or ())
         registry = self.proof_alternative_registry
         if registry is None:
-            return {}
+            # Background materialization runs in a different worker/process from
+            # the IEC request. Rebuild only from fingerprint-verified contracts
+            # persisted in trusted Registry source-native descriptors.
+            from app.services.claim_operations_v2.proof_alternative_registry import (
+                ProofAlternative,
+                ProofAlternativeRegistry,
+                ProofAlternativeRegistryError,
+            )
+            by_id: dict[str, ProofAlternative] = {}
+            versions: set[str] = set()
+            for record in records:
+                record_metadata = getattr(record, "metadata", {}) or {}
+                descriptor = (
+                    record_metadata.get("source_native_descriptor")
+                    if isinstance(record_metadata, Mapping) else None
+                )
+                if not isinstance(descriptor, Mapping):
+                    continue
+                payload = descriptor.get("proof_alternative_contract")
+                if payload is None:
+                    continue
+                alternative = ProofAlternative.from_payload(payload)
+                if (
+                    alternative.alternative_id != str(descriptor.get("proof_alternative_id") or "")
+                    or alternative.group_id != str(descriptor.get("proof_alternative_group_id") or "")
+                    or alternative.source_profile_id != descriptor.get("source_profile_id")
+                    or alternative.source_evidence_profile_version != descriptor.get("source_evidence_profile_version")
+                    or alternative.source_schema_version != descriptor.get("source_schema_version")
+                    or alternative.source_adapter_ref != descriptor.get("source_adapter_ref")
+                    or alternative.source_adapter_family != _token_value(descriptor.get("source_adapter_family"))
+                ):
+                    raise ProofAlternativeRegistryError(
+                        "persisted proof contract does not match its trusted source-native descriptor"
+                    )
+                previous = by_id.get(alternative.alternative_id)
+                if previous is not None and previous.fingerprint != alternative.fingerprint:
+                    raise ProofAlternativeRegistryError(
+                        "conflicting persisted contracts share one proof alternative ID"
+                    )
+                by_id[alternative.alternative_id] = alternative
+                versions.add(alternative.registry_version)
+            if not by_id:
+                return {}
+            if len(versions) != 1:
+                raise ProofAlternativeRegistryError(
+                    "one claim snapshot cannot combine proof alternative registry versions"
+                )
+            registry_version = next(iter(versions))
+            registry = ProofAlternativeRegistry(
+                registry_version=registry_version,
+                alternatives=tuple(by_id[key] for key in sorted(by_id)),
+            )
         alternatives = tuple(getattr(registry, "alternatives", ()) or ())
         claim_token = str(getattr(claim_type, "value", claim_type) or "").strip().upper()
         alternatives = tuple(
@@ -5596,10 +5650,12 @@ class ClaimMaterializationService:
         if not alternatives:
             return {}
 
-        records = tuple(getattr(eligibility, "records", ()) or ())
         results: dict[str, dict[str, Any]] = {}
 
         def _token(value: Any) -> str:
+            return str(getattr(value, "value", value) or "").strip().upper().replace("-", "_")
+
+        def _token_value(value: Any) -> str:
             return str(getattr(value, "value", value) or "").strip().upper().replace("-", "_")
 
         def _single(values: Sequence[Any]) -> Any:
@@ -5609,6 +5665,57 @@ class ClaimMaterializationService:
         def _is_sha256(value: Any) -> bool:
             token = str(value or "").strip()
             return len(token) == 64 and all(char in "0123456789abcdefABCDEF" for char in token)
+
+        reasoning_independence = getattr(evidence_reasoning_context, "independence_context", None)
+        independence_count = getattr(reasoning_independence, "independent_source_anchor_count", None)
+        independence_status = _token(getattr(reasoning_independence, "status", None))
+        independence_validated = (
+            not isinstance(independence_count, bool)
+            and isinstance(independence_count, int)
+            and independence_count >= 1
+            and independence_status in {"OBSERVED", "VALIDATED", "VERIFIED"}
+        )
+        reasoning_authority = getattr(evidence_reasoning_context, "authority_context", None)
+        authority_bases = tuple(getattr(reasoning_authority, "authority_bases", ()) or ())
+        declared_authority_ids = {
+            str(item.get("basis_id") or item.get("authority_basis_id") or item.get("id") or "").strip()
+            for item in authority_bases if isinstance(item, Mapping)
+        }
+        declared_authority_ids.discard("")
+
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc)
+
+        def _freshness_valid(descriptors: Sequence[Mapping[str, Any]], policy_ref: str | None) -> bool:
+            if not policy_ref:
+                return True
+            policy = str(policy_ref).strip()
+            if policy.startswith("MAX_AGE_SECONDS:"):
+                try:
+                    maximum_age = int(policy.split(":", 1)[1])
+                except (TypeError, ValueError):
+                    return False
+                if maximum_age < 0:
+                    return False
+                for item in descriptors:
+                    raw = (
+                        item.get("observed_at")
+                        or item.get("reported_at")
+                        or item.get("period_end")
+                    )
+                    if not raw:
+                        return False
+                    try:
+                        observed = raw if isinstance(raw, datetime) else datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+                        if observed.tzinfo is None or observed.utcoffset() is None:
+                            return False
+                        age = (now - observed.astimezone(timezone.utc)).total_seconds()
+                    except (TypeError, ValueError, OverflowError):
+                        return False
+                    if age < 0 or age > maximum_age:
+                        return False
+                return bool(descriptors)
+            return bool(descriptors) and all(item.get("proof_freshness_valid") is True for item in descriptors)
 
         for alternative in alternatives:
             group_id = str(alternative.group_id)
@@ -5707,22 +5814,14 @@ class ClaimMaterializationService:
                 for item in descriptors
                 if str(item.get("source_system_id") or "").strip()
             }
-            independent_counts = [
-                item.get("proof_independent_source_count")
-                for item in descriptors
-                if item.get("proof_independent_source_count") is not None
-            ]
-            valid_independent_counts = [
-                int(value) for value in independent_counts
-                if not isinstance(value, bool) and str(value).isdigit()
-            ]
-            # Ordinary distinct source IDs are not an independence determination.
-            # Evidence Reasoning must explicitly validate independence before a
-            # multi-source proof can satisfy a minimum-independent-source policy.
-            independent_count = min(valid_independent_counts) if valid_independent_counts else 0
-            independence_valid = bool(descriptors) and all(
-                item.get("proof_independence_valid") is True for item in descriptors
+            # Evidence Reasoning is the sole owner of source independence.
+            # Source IDs or descriptor assertions cannot self-certify independence.
+            effective_independent_count = (
+                int(independence_count)
+                if not isinstance(independence_count, bool) and isinstance(independence_count, int)
+                else 0
             )
+            independence_valid = independence_validated
             hashes = [item.get("source_payload_hash") for item in descriptors]
             integrity_valid = bool(hashes) and all(
                 _is_sha256(value)
@@ -5737,8 +5836,20 @@ class ClaimMaterializationService:
 
             scope_valid = all(metadata.get("proof_scope_valid") is True for _, metadata, _ in selected)
             time_coverage_valid = all(metadata.get("proof_time_coverage_valid") is True for _, metadata, _ in selected)
-            freshness_valid = all(item.get("proof_freshness_valid") is True for item in descriptors)
-            authority_valid = all(item.get("proof_authority_valid") is True for item in descriptors)
+            freshness_valid = _freshness_valid(descriptors, alternative.freshness_policy_ref)
+            authority_policy_ids = {
+                value.strip()
+                for value in str(alternative.authority_policy_ref or "").split(",")
+                if value.strip()
+            }
+            authority_valid = (
+                not authority_policy_ids
+                or bool(declared_authority_ids.intersection(authority_policy_ids))
+            )
+            if not authority_policy_ids:
+                authority_valid = bool(authority_bases) or all(
+                    item.get("proof_authority_valid") is True for item in descriptors
+                )
 
             if profile_version is not None:
                 try:
@@ -5752,7 +5863,7 @@ class ClaimMaterializationService:
                 observed_record_types=record_types,
                 observed_fields=observed_fields,
                 observed_metric_keys=metric_keys,
-                independent_source_count=independent_count,
+                independent_source_count=effective_independent_count,
                 coverage_ratio=coverage_ratio,
                 independence_valid=independence_valid,
                 scope_valid=scope_valid,
