@@ -235,7 +235,7 @@ def validate_staging_activation(
     return max_age
 
 
-def _build_staging_deal_mapping_registry() -> UCSRequirementMappingRegistry:
+def _build_staging_deal_mapping_registry(*, source_evidence_profile: Any | None = None) -> UCSRequirementMappingRegistry:
     """Build one fixture-only mapping from the installed canonical UCS matrix.
 
     It is instantiated only after the staging activation gate passes; it is not
@@ -289,6 +289,22 @@ def _build_staging_deal_mapping_registry() -> UCSRequirementMappingRegistry:
         minimum_independent_sources=1,
         source_metric_policy=MetricPolicy.RAW_EVIDENCE_REQUIRED,
         accepted_source_metric_keys=(),
+        source_profile_id=(
+            str(source_evidence_profile.profile_id)
+            if source_evidence_profile is not None else None
+        ),
+        source_evidence_profile_version=(
+            int(source_evidence_profile.version)
+            if source_evidence_profile is not None else None
+        ),
+        source_schema_version=(
+            str(source_evidence_profile.schema_identity)
+            if source_evidence_profile is not None else None
+        ),
+        source_adapter_ref=(
+            "institutional-https-json-v1"
+            if source_evidence_profile is not None else None
+        ),
         metadata={
             "deployment_tier": "STAGING_ONLY",
             "fixture_marker": _STAGING_FIXTURE_MARKER,
@@ -301,7 +317,7 @@ def _build_staging_deal_mapping_registry() -> UCSRequirementMappingRegistry:
     )
 
 
-def _build_staging_risk_mapping_registry() -> UCSRequirementMappingRegistry:
+def _build_staging_risk_mapping_registry(*, source_evidence_profile: Any | None = None) -> UCSRequirementMappingRegistry:
     """Build the exact staging-only RISK_SNAPSHOT + var_99_1d composite mapping."""
     from app.services.claim_operations_v2.models import (
         CANONICAL_EVIDENCE_CONTRACT_VERSION,
@@ -351,6 +367,22 @@ def _build_staging_risk_mapping_registry() -> UCSRequirementMappingRegistry:
         minimum_independent_sources=1,
         source_metric_policy=MetricPolicy.RAW_AND_SOURCE_METRIC,
         accepted_source_metric_keys=("var_99_1d",),
+        source_profile_id=(
+            str(source_evidence_profile.profile_id)
+            if source_evidence_profile is not None else None
+        ),
+        source_evidence_profile_version=(
+            int(source_evidence_profile.version)
+            if source_evidence_profile is not None else None
+        ),
+        source_schema_version=(
+            str(source_evidence_profile.schema_identity)
+            if source_evidence_profile is not None else None
+        ),
+        source_adapter_ref=(
+            "institutional-https-json-v1"
+            if source_evidence_profile is not None else None
+        ),
         metadata={
             "deployment_tier": "STAGING_ONLY",
             "fixture_marker": _STAGING_FIXTURE_MARKER,
@@ -367,6 +399,8 @@ def _build_staging_risk_mapping_registry() -> UCSRequirementMappingRegistry:
 def _staging_mapping_binding(
     system_key: str,
     expected_schema_version: str | None,
+    *,
+    source_evidence_profile: Any | None = None,
 ) -> tuple[str, UCSRequirementMappingRegistry, tuple[str, ...]]:
     """Select only one exact, server-defined staging fixture contract."""
     key = str(system_key or "").strip().casefold()
@@ -374,13 +408,13 @@ def _staging_mapping_binding(
     if key == _STAGING_DEAL_SYSTEM_ID.casefold() and schema == _STAGING_DEAL_SCHEMA_VERSION:
         return (
             "TRADING_ACTIVITY",
-            _build_staging_deal_mapping_registry(),
+            _build_staging_deal_mapping_registry(source_evidence_profile=source_evidence_profile),
             (_STAGING_MAPPING_ID,),
         )
     if key == _STAGING_RISK_SYSTEM_ID and schema == _STAGING_RISK_SCHEMA_VERSION:
         return (
             "RISK_POSITION",
-            _build_staging_risk_mapping_registry(),
+            _build_staging_risk_mapping_registry(source_evidence_profile=source_evidence_profile),
             (_STAGING_RISK_MAPPING_ID,),
         )
     raise HTTPException(
@@ -628,7 +662,7 @@ def acquire_staging_claim_evidence(
     if source_environment != "TEST":
         raise HTTPException(status_code=403, detail="This acquisition endpoint accepts only institutional connections classified TEST.")
     _validate_staging_fixture_connection_contract(row)
-    expected_evidence_family, mapping_registry, selected_mapping_ids = _staging_mapping_binding(
+    expected_evidence_family, _legacy_mapping_registry, _legacy_selected_mapping_ids = _staging_mapping_binding(
         str(getattr(row, "system_key", "") or ""),
         str(getattr(row, "expected_schema_version", "") or ""),
     )
@@ -673,8 +707,48 @@ def acquire_staging_claim_evidence(
             workspace_id=workspace_id,
             psc_id=row.psc_id,
         )
+        persisted_evidence_profiles = provider_source_context_service.evidence_profiles(
+            workspace_id=workspace_id,
+            psc_id=row.psc_id,
+        )
     except KeyError as exc:
-        raise HTTPException(status_code=409, detail="Canonical PSC capability context is unavailable.") from exc
+        raise HTTPException(status_code=409, detail="Canonical PSC capability/evidence-profile context is unavailable.") from exc
+
+    expected_schema_version = str(getattr(row, "expected_schema_version", "") or "").strip()
+    matching_profiles = tuple(
+        item for item in persisted_evidence_profiles
+        if getattr(item, "workspace_id", None) == workspace_id
+        and str(getattr(item, "psc_id", "") or "") == str(row.psc_id)
+        and getattr(item, "active", False) is True
+        and str(getattr(item, "schema_identity", "") or "").strip() == expected_schema_version
+    )
+    if len(matching_profiles) != 1:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "IEC_SOURCE_EVIDENCE_PROFILE_NOT_UNIQUE",
+                "message": "Exactly one active persisted ProviderEvidenceProfile with the configured schema identity is required for this source connection.",
+            },
+        )
+    source_evidence_profile = matching_profiles[0]
+    if (
+        not str(getattr(source_evidence_profile, "profile_id", "") or "").strip()
+        or isinstance(getattr(source_evidence_profile, "version", None), bool)
+        or not isinstance(getattr(source_evidence_profile, "version", None), int)
+        or source_evidence_profile.version < 1
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Persisted ProviderEvidenceProfile identity/version is incomplete.",
+        )
+    try:
+        expected_evidence_family, mapping_registry, selected_mapping_ids = _staging_mapping_binding(
+            str(getattr(row, "system_key", "") or ""),
+            expected_schema_version,
+            source_evidence_profile=source_evidence_profile,
+        )
+    except (ValueError, UCSRequirementMappingError) as exc:
+        raise HTTPException(status_code=409, detail="Persisted ProviderEvidenceProfile cannot qualify this proof mapping.") from exc
 
     # Only family-scoped capability declarations created for this exact connection are projected.
     capabilities = []
@@ -695,6 +769,7 @@ def acquire_staging_claim_evidence(
             source_capability,
             source_node=node,
             adapter_ref_resolver=lambda _engine: None,
+            source_evidence_profile=source_evidence_profile,
         )
         capabilities.extend(projected)
     if not capabilities:
