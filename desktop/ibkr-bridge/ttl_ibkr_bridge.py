@@ -44,7 +44,6 @@ for _candidate in (
 from ttl_local_provider_connector.runtime.local_ipc import (  # noqa: E402
     IBKRLocalIPCService,
     LocalIPCError,
-    load_local_ipc_secret,
 )
 from ttl_ibkr_bridge_paths import find_ibkr_python_client, get_profile_path
 from ttl_ibkr_bridge_security import get_secure_keyring
@@ -193,15 +192,6 @@ def load_config(path: Path | dict[str, Any] | None = None) -> dict[str, Any]:
     local_ipc_enabled = data.get("local_ipc_enabled", False)
     if not isinstance(local_ipc_enabled, bool):
         raise BridgeConfigurationError("The local connector IPC setting must be a boolean.")
-    if local_ipc_enabled:
-        try:
-            load_local_ipc_secret()
-        except LocalIPCError as exc:
-            raise BridgeConfigurationError(
-                "Authenticated local connector access is enabled but its OS credential is unavailable. "
-                "Open Bridge settings and provision the local connector credential."
-            ) from exc
-
     return {
         "bridge_endpoint": endpoint,
         "pairing_token": token,
