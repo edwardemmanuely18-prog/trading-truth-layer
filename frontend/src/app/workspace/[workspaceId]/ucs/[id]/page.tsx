@@ -951,87 +951,36 @@ export default function InternalClaimViewPage() {
   }, [workspaceId, claimId, requestedType, requestedVersion]);
 
 
-  const materializeClaim = useCallback(async () => {
-    if (materializationInFlightRef.current) return;
-
-    if (
-      !Number.isInteger(workspaceId) ||
-      workspaceId < 1 ||
-      !Number.isInteger(claimId) ||
-      claimId < 1
-    ) {
-      setMaterializationError(
-        "The canonical claim identifiers are required before materialization.",
-      );
+  const monitorMaterialization = useCallback(async (
+    initial: UCSClaimMaterializationResponse,
+    claimType: UCSClaimResponse["claim"]["claim_type"],
+    versionNumber: number,
+    lockAlreadyHeld = false,
+  ): Promise<void> => {
+    if (!initial.operation_id) {
+      setMaterializationError("The durable materialization response did not include an operation identifier.");
+      setMaterializationProgress({
+        ...initial,
+        status: "FAILED",
+        stage: "Unable to monitor materialization",
+        message: "No operation identifier was returned. The request was not resubmitted.",
+      });
       return;
     }
 
-    const canonicalClaimType =
-      response?.claim?.claim_type ??
-      response?.definition?.claim_type ??
-      requestedType;
-
-    if (!canonicalClaimType) {
-      setMaterializationError(
-        "The canonical persisted claim type is unavailable.",
-      );
-      return;
+    if (!lockAlreadyHeld) {
+      if (materializationInFlightRef.current) return;
+      materializationInFlightRef.current = true;
+      setMaterializing(true);
     }
 
-    const canonicalVersion =
-      response?.claim?.version_number ?? requestedVersion ?? 1;
-
-    // Commit visible feedback locally before waiting for the materialization
-    // endpoint. This is an acknowledgement of submission, not server-reported
-    // progress; the accepted operation response replaces it below.
-    materializationInFlightRef.current = true;
-    setMaterializing(true);
-    setMaterializationError("");
-    const optimisticProgress = createImmediateUcsMaterializationProgress({
-      workspaceId,
-      claimId,
-      versionNumber: canonicalVersion,
-      claimType: canonicalClaimType,
-    });
-    setMaterializationProgress(optimisticProgress);
-
-    // A single animation-frame callback still runs before paint. Cross two
-    // frames so the browser can present the optimistic banner before the POST.
-    await waitForBrowserPaint((callback) =>
-      window.requestAnimationFrame(callback),
-    );
+    let operationId = initial.operation_id;
+    let expiredLeaseRecoveries = 0;
+    let consecutiveStatusFetchFailures = 0;
+    const maximumExpiredLeaseRecoveries = 2;
+    const maximumStatusFetchFailures = 12;
 
     try {
-      const idempotencyKey = materializationIdempotencyKeyRef.current ?? globalThis.crypto.randomUUID();
-      materializationIdempotencyKeyRef.current = idempotencyKey;
-      const queued = await api.materializeUcsV2Claim(
-        workspaceId,
-        claimId,
-        canonicalClaimType,
-        canonicalVersion,
-        true,
-        idempotencyKey,
-      );
-
-      // Replace only the optimistic acknowledgement with authoritative server
-      // fields while retaining the validated canonical request identity.
-      setMaterializationProgress({
-        ...optimisticProgress,
-        ...queued,
-        status: String(queued.status ?? "QUEUED").toUpperCase(),
-      });
-
-      let operationId = queued.operation_id;
-      let expiredLeaseRecoveries = 0;
-      const maximumExpiredLeaseRecoveries = 2;
-      let consecutiveStatusFetchFailures = 0;
-      const maximumStatusFetchFailures = 12;
-      if (!operationId) {
-        throw new Error(
-          "Materialization was accepted but no operation identifier was returned.",
-        );
-      }
-
       while (true) {
         let status: UCSClaimMaterializationResponse;
         try {
@@ -1039,15 +988,29 @@ export default function InternalClaimViewPage() {
             workspaceId,
             claimId,
             operationId,
-            canonicalVersion,
+            versionNumber,
           );
           consecutiveStatusFetchFailures = 0;
         } catch (statusError) {
-          if (
-            !isRetryableMaterializationStatusError(statusError) ||
-            consecutiveStatusFetchFailures >= maximumStatusFetchFailures
-          ) {
+          if (!isRetryableMaterializationStatusError(statusError)) {
             throw statusError;
+          }
+          if (consecutiveStatusFetchFailures >= maximumStatusFetchFailures) {
+            setMaterializationError(
+              "The materialization status service is still unreachable. The existing durable request was not resubmitted; refresh the page to reconcile its current state.",
+            );
+            setMaterializationProgress((current) =>
+              current
+                ? {
+                    ...current,
+                    status: "RUNNING",
+                    stage: "Reconnecting to materialization",
+                    message:
+                      "Progress polling is temporarily unavailable. The same operation remains authoritative; no duplicate materialization was submitted.",
+                  }
+                : current,
+            );
+            return;
           }
 
           consecutiveStatusFetchFailures += 1;
@@ -1070,10 +1033,7 @@ export default function InternalClaimViewPage() {
           continue;
         }
 
-        setMaterializationProgress(status);
-
         const normalizedStatus = String(status.status ?? "").toUpperCase();
-
         const statusMetadata = status.metadata && typeof status.metadata === "object"
           ? status.metadata as Record<string, unknown>
           : null;
@@ -1083,57 +1043,180 @@ export default function InternalClaimViewPage() {
 
         if (expiredLease && expiredLeaseRecoveries < maximumExpiredLeaseRecoveries) {
           expiredLeaseRecoveries += 1;
-          const recoveryKey: string =
-            materializationIdempotencyKeyRef.current ?? globalThis.crypto.randomUUID();
-          materializationIdempotencyKeyRef.current = recoveryKey;
+          const recoveryKey =
+            materializationRecoveryKeyRef.current ?? globalThis.crypto.randomUUID();
+          materializationRecoveryKeyRef.current = recoveryKey;
           setMaterializationProgress({
             ...status,
-            message: "The previous materialization process stopped. Recovering the existing request safely.",
+            message: "The previous worker lease expired. Recovering the existing durable request safely.",
           });
           const recovered = await api.materializeUcsV2Claim(
             workspaceId,
             claimId,
-            canonicalClaimType,
-            canonicalVersion,
+            claimType,
+            versionNumber,
             true,
             recoveryKey,
           );
-          setMaterializationProgress(recovered);
-          if (recovered.operation_id) {
-            operationId = recovered.operation_id;
+          if (!recovered.operation_id) {
+            throw new Error("The durable materialization request could not be safely recovered.");
           }
+          operationId = recovered.operation_id;
+          setMaterializationProgress(recovered);
           continue;
         }
 
         if (expiredLease && expiredLeaseRecoveries >= maximumExpiredLeaseRecoveries) {
-          throw new Error(
-            "The materialization worker stopped repeatedly. The durable request and previous snapshot were preserved; inspect Render logs before another retry.",
+          setMaterializationError(
+            "The materialization worker lease expired repeatedly. The durable request and previous snapshot were preserved; inspect server logs before any further recovery.",
           );
+          setMaterializationProgress({
+            ...status,
+            status: "RUNNING",
+            stage: "Recovery requires investigation",
+            message: "The existing durable request was preserved and no new materialization was created.",
+          });
+          return;
         }
 
         if (normalizedStatus === "COMPLETED" || normalizedStatus === "COMPLETED_WITH_WARNINGS") {
-          // Do not hydrate the newly persisted large snapshot while the
-          // materialization worker still holds its working set. Refresh only
-          // after the durable request ledger reports a terminal success.
-          await refreshAfterAction();
-          materializationIdempotencyKeyRef.current = null;
-          setMaterializationProgress(null);
-          break;
+          const completed: UCSClaimMaterializationResponse = {
+            ...status,
+            status: normalizedStatus,
+            progress_percent: 100,
+            stage: normalizedStatus === "COMPLETED_WITH_WARNINGS"
+              ? "Materialization complete with warnings"
+              : "Materialization complete",
+            stage_index: 13,
+            stage_count: 13,
+            message: status.message ?? "The immutable snapshot revision is committed. Refreshing the current claim state.",
+          };
+          setMaterializationProgress(completed);
+          setMaterializationError("");
+
+          // Keep the terminal 100% state visible until the new compact snapshot
+          // is successfully loaded. The previous snapshot remains visible if
+          // a read retry is needed; the immutable revision is never rewritten.
+          let refreshed = false;
+          for (let attempt = 0; attempt < 3 && !refreshed; attempt += 1) {
+            refreshed = await refreshAfterAction();
+            if (!refreshed && attempt < 2) {
+              await new Promise((resolve) => setTimeout(resolve, 750 * (attempt + 1)));
+            }
+          }
+          if (refreshed) {
+            materializationIdempotencyKeyRef.current = null;
+            materializationRecoveryKeyRef.current = null;
+            await new Promise((resolve) => setTimeout(resolve, 700));
+            setMaterializationProgress(null);
+            setMaterializationError("");
+          } else {
+            setMaterializationError(
+              "Materialization completed and reached 100%, but the compact claim snapshot could not be refreshed yet. The committed revision is preserved; refresh the page to retry the read.",
+            );
+            setMaterializationProgress({
+              ...completed,
+              message: "Materialization completed and the immutable snapshot is committed. The page is retaining the 100% completion state until the current snapshot can be loaded.",
+            });
+          }
+          return;
         }
 
         if (normalizedStatus === "FAILED") {
-          throw new Error(
-            status.error ??
-              status.message ??
-              "Materialization failed before the new institutional snapshot was persisted.",
-          );
+          const message = status.error ?? status.message ?? "Materialization failed. The previous immutable snapshot remains unchanged.";
+          setMaterializationError(message);
+          setMaterializationProgress({
+            ...status,
+            status: "FAILED",
+            stage: "Materialization failed",
+            message,
+          });
+          return;
         }
 
+        setMaterializationProgress(status);
         await new Promise((resolve) => setTimeout(resolve, 1000));
       }
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : String(error);
+      const message = error instanceof Error ? error.message : String(error);
+      setMaterializationError(message);
+      setMaterializationProgress((current) =>
+        current
+          ? {
+              ...current,
+              status: "FAILED",
+              stage: "Unable to reconcile materialization",
+              message,
+            }
+          : current,
+      );
+    } finally {
+      if (!lockAlreadyHeld) {
+        materializationInFlightRef.current = false;
+        setMaterializing(false);
+      }
+    }
+  }, [workspaceId, claimId, refreshAfterAction]);
+
+  const materializeClaim = useCallback(async () => {
+    if (materializationInFlightRef.current) return;
+
+    if (
+      !Number.isInteger(workspaceId) ||
+      workspaceId < 1 ||
+      !Number.isInteger(claimId) ||
+      claimId < 1
+    ) {
+      setMaterializationError("The canonical claim identifiers are required before materialization.");
+      return;
+    }
+
+    const canonicalClaimType =
+      response?.claim?.claim_type ??
+      response?.definition?.claim_type ??
+      requestedType;
+
+    if (!canonicalClaimType) {
+      setMaterializationError("The canonical persisted claim type is unavailable.");
+      return;
+    }
+
+    const canonicalVersion = response?.claim?.version_number ?? requestedVersion ?? 1;
+    materializationInFlightRef.current = true;
+    setMaterializing(true);
+    setMaterializationError("");
+    const optimisticProgress = createImmediateUcsMaterializationProgress({
+      workspaceId,
+      claimId,
+      versionNumber: canonicalVersion,
+      claimType: canonicalClaimType,
+    });
+    setMaterializationProgress(optimisticProgress);
+
+    await waitForBrowserPaint((callback) =>
+      window.requestAnimationFrame(callback),
+    );
+
+    try {
+      const idempotencyKey =
+        materializationIdempotencyKeyRef.current ?? globalThis.crypto.randomUUID();
+      materializationIdempotencyKeyRef.current = idempotencyKey;
+      const queued = await api.materializeUcsV2Claim(
+        workspaceId,
+        claimId,
+        canonicalClaimType,
+        canonicalVersion,
+        true,
+        idempotencyKey,
+      );
+      setMaterializationProgress({
+        ...optimisticProgress,
+        ...queued,
+        status: String(queued.status ?? "QUEUED").toUpperCase(),
+      });
+      await monitorMaterialization(queued, canonicalClaimType, canonicalVersion, true);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
       setMaterializationError(message);
       setMaterializationProgress((current) =>
         current
@@ -1155,7 +1238,7 @@ export default function InternalClaimViewPage() {
     requestedType,
     requestedVersion,
     response,
-    refreshAfterAction,
+    monitorMaterialization,
   ]);
 
   useEffect(() => {
