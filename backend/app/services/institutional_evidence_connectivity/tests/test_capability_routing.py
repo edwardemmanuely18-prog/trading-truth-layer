@@ -112,6 +112,59 @@ class CapabilityRoutingTests(unittest.TestCase):
         self.assertTrue(partial.eligible)
         self.assertTrue(any("SOURCE_HISTORY_STARTS_AFTER_REQUESTED_PERIOD" in lim for lim in partial.limitations))
 
+    def test_source_qualified_profile_revision_matches_as_an_integer_and_fails_closed(self):
+        source = make_source()
+        requirement = make_requirement(
+            source_profile_id="psc-profile-risk-v2",
+            source_evidence_profile_version=2,
+            source_schema_version="risk-schema-v4",
+            source_adapter_ref="institutional-risk-adapter:v2",
+        )
+        matching = make_capability(
+            source,
+            dispatch_family="INSTITUTIONAL_SOURCE_ADAPTER",
+            acquisition_engines=(),
+            metadata={
+                "adapter_ref": "institutional-risk-adapter:v2",
+                "source_profile_id": "psc-profile-risk-v2",
+                "source_evidence_profile_version": 2,
+                "source_schema_version": "risk-schema-v4",
+            },
+        )
+        resolver = CapabilityResolver(clock=lambda: NOW)
+        accepted = resolver.evaluate(requirement, matching)
+        self.assertTrue(accepted.eligible, accepted.reason_codes)
+
+        wrong_revision = make_capability(
+            source,
+            dispatch_family="INSTITUTIONAL_SOURCE_ADAPTER",
+            acquisition_engines=(),
+            metadata={
+                "adapter_ref": "institutional-risk-adapter:v2",
+                "source_profile_id": "psc-profile-risk-v2",
+                "source_evidence_profile_version": 1,
+                "source_schema_version": "risk-schema-v4",
+            },
+        )
+        rejected = resolver.evaluate(requirement, wrong_revision)
+        self.assertFalse(rejected.eligible)
+        self.assertIn("SOURCE_EVIDENCE_PROFILE_VERSION_MISMATCH", rejected.reason_codes)
+
+        string_revision = make_capability(
+            source,
+            dispatch_family="INSTITUTIONAL_SOURCE_ADAPTER",
+            acquisition_engines=(),
+            metadata={
+                "adapter_ref": "institutional-risk-adapter:v2",
+                "source_profile_id": "psc-profile-risk-v2",
+                "source_evidence_profile_version": "2",
+                "source_schema_version": "risk-schema-v4",
+            },
+        )
+        rejected_string = resolver.evaluate(requirement, string_revision)
+        self.assertFalse(rejected_string.eligible)
+        self.assertIn("SOURCE_EVIDENCE_PROFILE_VERSION_MISMATCH", rejected_string.reason_codes)
+
     def test_route_selection_is_deterministic_and_preference_explained(self):
         source_a = make_source("source-a", "psc-a")
         source_b = make_source("source-b", "psc-b")
