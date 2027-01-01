@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feat/lpc-03-shared-connector-core-20270101
+      - feat/lpc-03b-supervised-worker-host-20270101
     paths:
       - "desktop/ttl-local-provider-connector/**"
       - ".github/workflows/lpc-core-regression.yml"
@@ -20,11 +21,12 @@ permissions:
 
 jobs:
   shared-core:
-    name: LPC shared core (Python ${{ matrix.python-version }})
-    runs-on: ubuntu-latest
+    name: LPC shared core (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.11", "3.12"]
     defaults:
       run:
