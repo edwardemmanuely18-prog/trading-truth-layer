@@ -248,6 +248,21 @@ def decode_frame(frame: bytes) -> dict[str, Any]:
     if value.get("message_type") not in {"worker.request", "worker.response"}:
         raise WorkerProtocolError("Worker frame message_type is unsupported.")
     _reject_secret_fields(value, location="frame")
+    request_fields = {
+        "schema_version", "message_type", "request_id", "provider_id", "operation",
+        "connection_ref", "environment", "credential_refs", "account_ref",
+        "evidence_categories", "parameters",
+    }
+    response_fields = {
+        "schema_version", "message_type", "request_id", "provider_id", "operation",
+        "outcome", "completed_at", "verified", "evidence_refs", "error_code", "result",
+    }
+    allowed_fields = request_fields if value["message_type"] == "worker.request" else response_fields
+    unknown_fields = set(value) - allowed_fields
+    if unknown_fields:
+        raise WorkerProtocolError(
+            f"Worker frame contains unsupported fields: {sorted(unknown_fields)}"
+        )
     if value["message_type"] == "worker.request":
         credentials = value.get("credential_refs", [])
         categories = value.get("evidence_categories", [])
