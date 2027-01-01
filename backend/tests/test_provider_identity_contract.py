@@ -380,3 +380,13 @@ def test_new_provider_connection_boundary_rejects_transport_and_planned_provider
         _validate_new_provider_identity("MT4", engine_key="gateway")
     assert wrong_engine.value.status_code == 422
     assert wrong_engine.value.detail["code"] == "provider_engine_mismatch"
+
+    with pytest.raises(HTTPException) as legacy:
+        _validate_new_provider_identity("IBKR Desktop", engine_key="desktop_trading")
+    assert legacy.value.status_code == 409
+    assert legacy.value.detail["code"] == "provider_legacy_identity_not_enrollable"
+
+    with pytest.raises(HTTPException) as bank_placeholder:
+        _validate_new_provider_identity("Bank", engine_key="financial")
+    assert bank_placeholder.value.status_code == 409
+    assert bank_placeholder.value.detail["code"] == "provider_legacy_identity_not_enrollable"
