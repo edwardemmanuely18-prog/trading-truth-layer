@@ -430,3 +430,8 @@ __all__ += [
 # Durable ECB currency synchronization audit ledger.
 from app.models.currency_sync_run import CurrencySyncRun
 __all__.append("CurrencySyncRun")
+
+
+# Workspace Public Trust & Verification Preferences V2.
+from app.models.workspace_public_trust_preferences_v2 import WorkspacePublicTrustPreferencesV2
+__all__ += ["WorkspacePublicTrustPreferencesV2"]

@@ -183,3 +183,39 @@ class WorkspaceInstitutionalProfileUpdate(BaseModel):
             raise ValueError("A change reason of at least five non-whitespace characters is required.")
         return self
 
+
+
+
+class WorkspacePublicTrustPreferencesUpdate(BaseModel):
+    """Partial update for the four workspace-wide Public Trust & Verification gates."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int = Field(ge=0)
+    change_reason: str = Field(min_length=5, max_length=500)
+    public_profile_publication: bool | None = Field(default=None, strict=True)
+    public_reports_and_certificates: bool | None = Field(default=None, strict=True)
+    registered_recipient_file_distribution: bool | None = Field(default=None, strict=True)
+    public_artifact_verification: bool | None = Field(default=None, strict=True)
+
+    @field_validator("change_reason", mode="before")
+    @classmethod
+    def normalize_public_trust_change_reason(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def validate_public_trust_update(self):
+        fields = {
+            "public_profile_publication",
+            "public_reports_and_certificates",
+            "registered_recipient_file_distribution",
+            "public_artifact_verification",
+        }
+        supplied = self.model_fields_set.intersection(fields)
+        if not supplied:
+            raise ValueError("At least one Public Trust & Verification preference must be supplied.")
+        if any(getattr(self, field) is None for field in supplied):
+            raise ValueError("Supplied Public Trust & Verification preferences cannot be null.")
+        if len(self.change_reason.strip()) < 5:
+            raise ValueError("A substantive change reason of at least five non-whitespace characters is required.")
+        return self
