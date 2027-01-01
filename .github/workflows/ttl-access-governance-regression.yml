@@ -95,12 +95,16 @@ jobs:
             tests/test_founder_bootstrap_catalog_v3.py \
             tests/test_platform_owner_control_v1_contract.py
 
-      - name: Compile and run Data Governance DG-03 through DG-08 acceptance regressions
+      - name: Compile and run Data Governance DG-03 through DG-09 acceptance regressions
         run: |
           python -m compileall -q \
             app/services/data_governance_v2 \
             app/services/workspace_settings_v2 \
-            app/services/provider_reporting_engine/artifact_integrity_bridge.py
+            app/services/provider_reporting_engine/artifact_integrity_bridge.py \
+            app/services/artifact_integrity_v2/request_bootstrap.py \
+            app/services/artifact_integrity_v2/b2_cloudflare_provider_factory.py \
+            app/api/routes/workspace_settings_v2.py \
+            app/schemas/data_governance_v2.py
           python -m pytest -q --ignore=tests/test_route_inventory_reconciliation.py \
             tests/data_governance_v2/test_dg01b_adapter_contract_registry.py \
             tests/data_governance_v2/test_dg01d_authorization_route_acceptance.py \
@@ -113,6 +117,9 @@ jobs:
             tests/workspace_lifecycle_v2/test_dg06_retention_authority_integration.py \
             tests/data_governance_v2/test_dg07_record_level_retention_evaluation.py \
             tests/data_governance_v2/test_dg08_legal_hold_governance.py \
+            tests/data_governance_v2/test_dg09_record_level_archival.py \
+            tests/artifact_integrity_v2/test_request_bootstrap.py \
+            tests/artifact_integrity_v2/test_b2_cloudflare_provider_factory.py \
             tests/test_workspace_settings_v2_contract.py
 
   frontend-access-governance:

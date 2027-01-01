@@ -225,3 +225,34 @@ class LegalHoldAcknowledgementCreate(BaseModel):
     @classmethod
     def trim_acknowledgement(cls, value):
         return value.strip() if isinstance(value, str) else value
+
+
+class RecordArchiveCreate(BaseModel):
+    """Explicit, actor-authorized source-record to immutable AIV2 binding."""
+    model_config = ConfigDict(extra="forbid")
+
+    record_type_code: str = Field(min_length=3, max_length=64, pattern=r"^[A-Z][A-Z0-9_]{2,63}$")
+    source_relation: str = Field(min_length=1, max_length=128)
+    source_record_key: str = Field(min_length=1, max_length=512)
+    evaluation_id: UUID
+    source_artifact_id: UUID
+    source_artifact_version: int = Field(ge=1)
+    binding_reason: str = Field(min_length=10, max_length=1000)
+
+    @field_validator("record_type_code", mode="before")
+    @classmethod
+    def normalize_archive_record_code(cls, value):
+        return value.strip().upper() if isinstance(value, str) else value
+
+    @field_validator("source_relation", "source_record_key", "binding_reason", mode="before")
+    @classmethod
+    def trim_archive_binding_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def validate_archive_binding_text(self):
+        if not self.source_relation or not self.source_record_key or len(self.binding_reason) < 10:
+            raise ValueError("A source relation, source record key and substantive binding reason are required.")
+        if "\x00" in self.source_relation or "\x00" in self.source_record_key or "\x00" in self.binding_reason:
+            raise ValueError("Archive binding values must not contain NUL characters.")
+        return self

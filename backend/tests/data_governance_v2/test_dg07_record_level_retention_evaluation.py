@@ -418,8 +418,8 @@ def test_dg07_route_inventory_has_three_additive_routes_without_new_router_or_ca
     rows = {(item["method"], item["path"]): item for item in inventory["routes"]}
     assert expected.issubset(rows)
     assert inventory["router_registration_count"] == 66
-    assert inventory["route_registration_count"] == 800 == len(inventory["routes"])
-    assert inventory["unique_method_path_count"] == 796
+    assert inventory["route_registration_count"] == 803 == len(inventory["routes"])
+    assert inventory["unique_method_path_count"] == 799
     for key in expected:
         row = rows[key]
         assert row["policy_id"] is None

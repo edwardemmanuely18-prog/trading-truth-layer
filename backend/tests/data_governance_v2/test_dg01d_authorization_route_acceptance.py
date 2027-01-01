@@ -65,6 +65,12 @@ EXPECTED_DG_ROUTES = {
         ("release_workspace_legal_hold", "DATA_GOVERNANCE_RETENTION_MANAGE", "_legal_hold_transition"),
     ("POST", "/workspaces/{workspace_id}/settings/v2/data-governance/legal-holds/{hold_id}/acknowledgements"):
         ("acknowledge_workspace_legal_hold", "DATA_GOVERNANCE_RETENTION_MANAGE", "acknowledge_legal_hold"),
+    ("GET", "/workspaces/{workspace_id}/settings/v2/data-governance/archives"):
+        ("read_workspace_record_archives", "DATA_GOVERNANCE_READ", "list_record_archives"),
+    ("GET", "/workspaces/{workspace_id}/settings/v2/data-governance/archives/{archive_id}"):
+        ("read_workspace_record_archive", "DATA_GOVERNANCE_READ", "get_record_archive"),
+    ("POST", "/workspaces/{workspace_id}/settings/v2/data-governance/archives"):
+        ("post_workspace_record_archive", "DATA_GOVERNANCE_RETENTION_MANAGE", "create_record_archive"),
 }
 
 EXPECTED_RECORD_TYPES = {
@@ -173,7 +179,7 @@ def _source_segment(path: Path, node: ast.AST) -> str:
 def test_dg_routes_are_exactly_the_approved_workspace_settings_endpoints():
     inventory = _route_inventory(_parse(ROUTE_PATH))
     assert set(inventory) == set(EXPECTED_DG_ROUTES)
-    assert len(inventory) == 21
+    assert len(inventory) == 24
 
 
 def test_every_dg_route_uses_its_required_capability_and_optional_mapped_entitlement():
@@ -210,7 +216,7 @@ def test_dg_route_handlers_pass_path_workspace_and_authorized_actor_to_services(
             assert call.args and isinstance(call.args[0], ast.Name) and call.args[0].id == "workspace_id"
         else:
             assert isinstance(workspace_kw, ast.Name) and workspace_kw.id == "workspace_id"
-        if service_name not in {"get_data_governance_overview", "get_workspace_source_record_page", "get_workspace_source_support_record_page", "get_workspace_retention_evaluation_page", "get_workspace_retention_evaluation_history_page", "list_legal_holds", "get_legal_hold", "_legal_hold_transition"}:
+        if service_name not in {"get_data_governance_overview", "get_workspace_source_record_page", "get_workspace_source_support_record_page", "get_workspace_retention_evaluation_page", "get_workspace_retention_evaluation_history_page", "list_legal_holds", "get_legal_hold", "list_record_archives", "get_record_archive", "_legal_hold_transition"}:
             actor_kw = _keyword_value(call, "actor_user_id")
             assert isinstance(actor_kw, ast.Attribute) and actor_kw.attr == "user_id"
             assert isinstance(actor_kw.value, ast.Name) and actor_kw.value.id == "access"
