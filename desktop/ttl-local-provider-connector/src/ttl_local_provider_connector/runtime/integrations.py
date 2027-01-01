@@ -36,31 +36,61 @@ CanonicalEngineResolver = Callable[[str], str | None]
 AgentRequestFactory = Callable[[Mapping[str, Any], Any], WorkerRequest]
 AgentExecutorMap = MutableMapping[str, Callable[[dict[str, Any], Any], dict[str, Any]]]
 
-_SECRET_RESULT_PARTS = (
-    "password", "passwd", "secret", "token", "apikey", "authorization",
-    "cookie", "privatekey", "mf acode", "otpcode", "totpcode",
-)
-_LOCAL_ID_RESULT_KEYS = frozenset({
-    "accountid", "accountnumber", "brokeraccountid", "accountname",
-    "login", "username", "userid", "orderid", "executionid", "conid",
-    "positionid", "processid", "pid", "path", "filepath", "terminalpath",
-    "installationpath", "executablepath", "datapath", "configpath",
+_SAFE_WORKER_RESULT_COUNTS = frozenset({
+    "record_count",
+    "evidence_count",
+    "account_count",
+    "warnings_count",
+    "skipped_count",
+    "rejected_count",
+})
+_SAFE_WORKER_COLLECTIONS = frozenset({
+    "accounts", "balances", "equities", "margins", "positions",
+    "orders", "executions", "trades", "quotes", "market_data",
 })
 
 
 def _validate_worker_result_projection(value: Any) -> None:
-    """Reject provider-local identities, filesystem details and credential data."""
-    if isinstance(value, Mapping):
-        for raw_key, child in value.items():
-            normalized = "".join(char for char in str(raw_key).casefold() if char.isalnum())
-            if normalized in _LOCAL_ID_RESULT_KEYS or any(
-                part.replace(" ", "") in normalized for part in _SECRET_RESULT_PARTS
+    """Permit only aggregate result metadata, never provider-native records."""
+    if not isinstance(value, Mapping):
+        raise RuntimeIntegrationError("agent_worker_result_summary_invalid")
+    for raw_key, child in value.items():
+        key = str(raw_key)
+        if key in _SAFE_WORKER_RESULT_COUNTS:
+            if isinstance(child, bool) or not isinstance(child, int) or not 0 <= child <= 10_000_000:
+                raise RuntimeIntegrationError("agent_worker_result_summary_invalid")
+            continue
+        if key == "connected":
+            if not isinstance(child, bool):
+                raise RuntimeIntegrationError("agent_worker_result_summary_invalid")
+            continue
+        if key == "status":
+            if not isinstance(child, str) or child not in {
+                "ready", "connected", "disconnected", "degraded",
+                "unsupported", "authorization_required", "failed",
+            }:
+                raise RuntimeIntegrationError("agent_worker_result_summary_invalid")
+            continue
+        if key == "environment":
+            if child not in {"demo", "live"}:
+                raise RuntimeIntegrationError("agent_worker_result_summary_invalid")
+            continue
+        if key == "collection_counts":
+            if not isinstance(child, Mapping) or set(child) - _SAFE_WORKER_COLLECTIONS:
+                raise RuntimeIntegrationError("agent_worker_result_summary_invalid")
+            for name, count in child.items():
+                if isinstance(count, bool) or not isinstance(count, int) or not 0 <= count <= 10_000_000:
+                    raise RuntimeIntegrationError("agent_worker_result_summary_invalid")
+            continue
+        if key == "evidence_categories":
+            if (
+                not isinstance(child, (tuple, list))
+                or len(child) > 32
+                or any(not isinstance(item, str) or not item.isidentifier() for item in child)
             ):
-                raise RuntimeIntegrationError("agent_worker_result_contains_local_or_secret_data")
-            _validate_worker_result_projection(child)
-    elif isinstance(value, (list, tuple)):
-        for child in value:
-            _validate_worker_result_projection(child)
+                raise RuntimeIntegrationError("agent_worker_result_summary_invalid")
+            continue
+        raise RuntimeIntegrationError("agent_worker_result_contains_unapproved_field")
 
 
 def _require_canonical_engine(
