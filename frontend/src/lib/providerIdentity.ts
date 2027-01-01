@@ -40,6 +40,13 @@ export type ResolvedProviderIdentity =
   | (CanonicalProviderRecord & { kind: "provider" })
   | (TransportRecord & { kind: "transport" });
 
+export class ProviderTransportIdentityError extends Error {
+  constructor(provider: string, transportId: string) {
+    super("Gateway transport identity " + provider + " (" + transportId + ") is not a provider identity.");
+    this.name = "ProviderTransportIdentityError";
+  }
+}
+
 export class UnknownProviderIdentityError extends Error {
   constructor(provider: string) {
     super(`Unknown TTL provider or transport identity: ${provider}`);
