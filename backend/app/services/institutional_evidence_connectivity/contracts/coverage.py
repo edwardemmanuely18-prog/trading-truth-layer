@@ -109,30 +109,63 @@ class CoverageSnapshot:
             return any(predicate(item) for item in values)
 
         def alternative_registered(values: list[CoverageItem]) -> bool:
-            # This is acquisition coverage, not proof sufficiency. Still require
-            # every component declared by the alternative to have been returned
-            # and registered: RAW_AND_SOURCE_METRIC is an AND contract.
-            def components_registered(item: CoverageItem) -> bool:
+            # Acquisition coverage, not claim sufficiency. Combine raw/metric
+            # components only within the same source node (or the same route
+            # when legacy projections do not carry a source node).
+            by_source: dict[str, list[CoverageItem]] = {}
+            for index, item in enumerate(values):
                 if not item.registered:
+                    continue
+                source_key = (
+                    f"source:{item.source_node_id}"
+                    if item.source_node_id
+                    else f"route:{item.route_id}"
+                    if item.route_id
+                    else f"unattributed:{index}"
+                )
+                by_source.setdefault(source_key, []).append(item)
+
+            def source_has_components(source_items: list[CoverageItem]) -> bool:
+                registered_items = [item for item in source_items if item.registered]
+                if not registered_items:
                     return False
-                has_raw = bool(
-                    item.registered_evidence_refs
+                raw_complete = any(
+                    bool(item.registered_evidence_refs)
                     and set(item.expected_record_types).issubset(set(item.observed_record_types))
                     and set(item.expected_fields).issubset(set(item.observed_fields))
+                    for item in registered_items
                 )
-                has_metrics = bool(
-                    item.registered_source_metric_refs
+                metric_complete = any(
+                    bool(item.registered_source_metric_refs)
                     and set(item.required_source_metric_keys).issubset(
                         {str(key).strip().lower() for key in item.source_metric_keys}
                     )
+                    for item in registered_items
                 )
-                if item.source_metric_policy == "RAW_EVIDENCE_REQUIRED":
-                    return has_raw
-                if item.source_metric_policy == "SOURCE_METRIC_ACCEPTABLE":
-                    return has_metrics
-                return has_raw and has_metrics
+                policies = {item.source_metric_policy for item in registered_items}
+                if "RAW_AND_SOURCE_METRIC" in policies:
+                    return raw_complete and metric_complete
+                if "SOURCE_METRIC_ACCEPTABLE" in policies:
+                    return metric_complete
+                return raw_complete
 
-            return any(components_registered(item) for item in values)
+            complete_sources = {
+                source_key
+                for source_key, source_items in by_source.items()
+                if source_has_components(source_items)
+            }
+            minimum = max(item.minimum_independent_sources for item in values)
+            # This count is a route/source-count threshold only. It does not
+            # assert independence; downstream claim eligibility evaluates source
+            # lineage and dependency relationships separately.
+            known_source_nodes = {
+                item.source_node_id
+                for item in values
+                if item.source_node_id and f"source:{item.source_node_id}" in complete_sources
+            }
+            if minimum <= 1:
+                return bool(complete_sources)
+            return len(known_source_nodes) >= minimum
 
         def count_if(predicate) -> int:
             return sum(
