@@ -603,6 +603,71 @@ class UCSRequirementMappingRegistry:
         """The provider-neutral registry of source-qualified proof alternatives."""
         return self._proof_alternative_registry
 
+
+    def _proof_registry_payloads_for_profile(
+        self,
+        *,
+        claim_type: str,
+        requirement_profile: Any,
+    ) -> tuple[dict[str, Any], ...]:
+        """Return every qualified approved proof alternative for this canonical profile.
+
+        The registry is persisted with each source observation so background
+        materialization can account for mandatory groups whose selected source
+        returned no record. This is proof metadata only; it does not schedule
+        additional routes or broaden the selected acquisition subset.
+        """
+        version = _profile_version(requirement_profile)
+        signatures = {
+            _requirement_signature(claim_type, requirement)
+            for requirement in _profile_requirements(requirement_profile)
+        }
+        payloads = []
+        for signature in sorted(signatures, key=repr):
+            for entry in self._mappings_by_signature.get(signature, ()):
+                if (
+                    entry.ucs_methodology_version != version
+                    or not entry.has_source_qualification
+                    or not self._metric_policy_compatible(
+                        next(
+                            requirement for requirement in _profile_requirements(requirement_profile)
+                            if _requirement_signature(claim_type, requirement) == signature
+                        ),
+                        entry,
+                    )
+                ):
+                    continue
+                payloads.append(entry.to_proof_alternative().to_payload())
+        payloads.sort(key=lambda item: str(item.get("alternative_id") or ""))
+        if len(payloads) > 500:
+            raise UCSRequirementMappingError(
+                "approved proof registry for one claim profile exceeds the 500-alternative persistence limit"
+            )
+        ids = [str(item.get("alternative_id") or "") for item in payloads]
+        if len(ids) != len(set(ids)):
+            raise UCSRequirementMappingError(
+                "approved proof registry contains duplicate alternative identifiers"
+            )
+        return tuple(payloads)
+
+    @staticmethod
+    def _attach_proof_registry_payloads(
+        requirements: tuple[IECRequirement, ...],
+        payloads: tuple[dict[str, Any], ...],
+    ) -> tuple[IECRequirement, ...]:
+        if not payloads:
+            return requirements
+        return tuple(
+            replace(
+                requirement,
+                metadata={
+                    **dict(requirement.metadata or {}),
+                    "proof_alternative_registry_contracts": payloads,
+                },
+            )
+            for requirement in requirements
+        )
+
     def coverage(
         self,
         *,
@@ -714,7 +779,11 @@ class UCSRequirementMappingRegistry:
             raise UCSRequirementMappingError("resolved UEC requirement IDs must be unique")
         if any(not item.source_acquisition_required for item in output):
             raise UCSRequirementMappingError("derived UCS requirements cannot enter the IEC acquisition request")
-        return output
+        proof_payloads = self._proof_registry_payloads_for_profile(
+            claim_type=claim_type,
+            requirement_profile=requirement_profile,
+        )
+        return self._attach_proof_registry_payloads(output, proof_payloads)
 
     def resolve_selected(
         self,
@@ -818,13 +887,21 @@ class UCSRequirementMappingRegistry:
             ))
 
         # Preserve the canonical profile's order rather than the caller's order.
-        return tuple(
+        output = tuple(
             alternative
             for requirement in acquisition_requirements
             for alternative in resolved_by_signature.get(
                 _requirement_signature(claim_type, requirement), ()
             )
         )
+        # Persist every approved proof alternative for this profile, including
+        # alternatives not selected as transport routes in this bounded call.
+        # Verify uses this list to keep unobserved mandatory groups visible.
+        proof_payloads = self._proof_registry_payloads_for_profile(
+            claim_type=claim_type,
+            requirement_profile=requirement_profile,
+        )
+        return self._attach_proof_registry_payloads(output, proof_payloads)
 
     def __call__(self, *, canonical_claim: Any, requirement_profile: Any) -> tuple[IECRequirement, ...]:
         return self.resolve(canonical_claim=canonical_claim, requirement_profile=requirement_profile)
