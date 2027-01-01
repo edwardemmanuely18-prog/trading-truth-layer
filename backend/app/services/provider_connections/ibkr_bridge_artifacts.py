@@ -251,6 +251,9 @@ def build_ibkr_bridge_package(
 ) -> bytes:
     """Create the customer-specific ZIP containing only the executable and config."""
     config = dict(bridge_config)
+    # The listener is machine-local and must never travel in a cloud-issued
+    # customer profile or portable package, even when the build input has it.
+    config["local_ipc_enabled"] = False
     token = str(config.get("pairing_token") or "").strip()
     endpoint = str(config.get("bridge_endpoint") or "").strip()
     connection_id = str(config.get("connection_id") or "").strip()
@@ -358,6 +361,42 @@ def _load_source_package_files(repository_root: Path) -> dict[str, bytes]:
         if len(content) > _SOURCE_PACKAGE_MAX_FILE_BYTES:
             raise IBKRBridgeArtifactError(f"The source package source file exceeds the permitted size: {relative}")
         source_files[relative] = content
+
+    # Vendor the exact, reviewed shared runtime into the portable source
+    # archive. The existing SHA-256 source manifest covers these files too.
+    shared_root = (
+        Path(repository_root) / "desktop" / "ttl-local-provider-connector"
+        / "src" / "ttl_local_provider_connector"
+    )
+    required_shared = (
+        shared_root / "__init__.py",
+        shared_root / "runtime" / "__init__.py",
+        shared_root / "runtime" / "local_ipc.py",
+    )
+    if shared_root.is_symlink() or not shared_root.is_dir() or any(
+        item.is_symlink() or not item.is_file() for item in required_shared
+    ):
+        raise IBKRBridgeArtifactError("The shared Local Provider Connector IPC runtime is missing.")
+    shared_files = sorted(
+        path for path in shared_root.rglob("*.py")
+        if "__pycache__" not in path.parts
+    )
+    if not shared_files:
+        raise IBKRBridgeArtifactError("The shared Local Provider Connector package is empty.")
+    for path in shared_files:
+        if path.is_symlink() or not path.is_file():
+            raise IBKRBridgeArtifactError("The shared Local Provider Connector package contains an unsupported file.")
+        try:
+            relative = path.relative_to(shared_root).as_posix()
+        except ValueError as exc:
+            raise IBKRBridgeArtifactError("The shared Local Provider Connector package contains an unsafe path.") from exc
+        if relative.startswith("/") or ".." in Path(relative).parts:
+            raise IBKRBridgeArtifactError("The shared Local Provider Connector package contains an unsafe path.")
+        content = path.read_bytes()
+        if not content or len(content) > _SOURCE_PACKAGE_MAX_FILE_BYTES:
+            raise IBKRBridgeArtifactError(f"The shared Local Provider Connector file is empty or too large: {relative}")
+        source_files[f"vendor/ttl_local_provider_connector/{relative}"] = content
+
     if sum(len(content) for content in source_files.values()) > _SOURCE_PACKAGE_MAX_TOTAL_BYTES:
         raise IBKRBridgeArtifactError("The source package exceeds its permitted total size.")
     return source_files
@@ -368,6 +407,9 @@ def build_ibkr_bridge_source_package(
 ) -> bytes:
     """Build a connection-scoped PowerShell/Python source package without an executable."""
     config = dict(bridge_config)
+    # The listener is machine-local and must never travel in a cloud-issued
+    # customer profile or portable package, even when the build input has it.
+    config["local_ipc_enabled"] = False
     token = str(config.get("pairing_token") or "").strip()
     endpoint = str(config.get("bridge_endpoint") or "").strip()
     connection_id = str(config.get("connection_id") or "").strip()
