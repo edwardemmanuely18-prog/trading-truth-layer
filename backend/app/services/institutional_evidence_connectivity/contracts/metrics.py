@@ -84,6 +84,7 @@ class SourceMetric:
     # TTL-derived result and is stored separately from normalized metric fields.
     source_schema_version: str | None = None
     source_system_id: str | None = None
+    source_adapter_family: str | None = None
     source_profile_id: str | None = None
     source_evidence_profile_version: int | None = None
     source_adapter_ref: str | None = None
@@ -146,7 +147,7 @@ class SourceMetric:
             raise ContractValidationError("source metric native payload must be finite JSON data") from exc
         if self.source_schema_version is not None and (not isinstance(self.source_schema_version, str) or len(self.source_schema_version) > 256):
             raise ContractValidationError("source metric schema version must be a string of at most 256 characters")
-        for name in ("source_profile_id", "source_adapter_ref"):
+        for name in ("source_profile_id", "source_adapter_ref", "source_adapter_family"):
             value = getattr(self, name)
             if value is not None and (not isinstance(value, str) or not value.strip()):
                 raise ContractValidationError(f"{name} must be a non-empty string when supplied")
@@ -163,6 +164,10 @@ class SourceMetric:
             object.__setattr__(self, "source_native_payload_hash", digest.lower())
         if not isinstance(self.proof_integrity_valid, bool):
             raise ContractValidationError("source metric proof_integrity_valid must be a boolean")
+        if self.proof_integrity_valid is True and self.source_native_payload_hash is None:
+            raise ContractValidationError("source metric proof integrity cannot be valid without a server-computed payload hash")
+        if self.proof_alternative_id is not None and self.proof_alternative_contract is None:
+            raise ContractValidationError("source-qualified source metrics require a fingerprinted proof alternative contract")
         if self.proof_alternative_contract is not None:
             if not isinstance(self.proof_alternative_contract, dict):
                 raise ContractValidationError("source metric proof alternative contract must be an object")
