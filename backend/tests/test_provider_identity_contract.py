@@ -379,4 +379,4 @@ def test_new_provider_connection_boundary_rejects_transport_and_planned_provider
     with pytest.raises(HTTPException) as wrong_engine:
         _validate_new_provider_identity("MT4", engine_key="gateway")
     assert wrong_engine.value.status_code == 422
-    assert wrong_engine.value.detail["code"] == "provider_identity_unknown"
+    assert wrong_engine.value.detail["code"] == "provider_engine_mismatch"
