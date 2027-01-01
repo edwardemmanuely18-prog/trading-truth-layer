@@ -497,3 +497,55 @@ def test_proof_group_cannot_resolve_a_requirement_that_is_not_explicitly_missing
     assert result["effective_missing_count"] == 0
     assert any("not explicitly missing" in item for item in result["rejected_candidates"])
 
+
+def test_malformed_active_sibling_group_cannot_be_ignored_beside_a_satisfied_group():
+    result = _proof_resolution(
+        {
+            "group-a-valid": _proof_group("group-a-valid"),
+            "group-b-wrong-role": _proof_group(
+                "group-b-wrong-role",
+                requirement_role="SUPPORTING",
+            ),
+        },
+        missing_count=1,
+    )
+
+    assert result["resolved_count"] == 0
+    assert result["effective_missing_count"] == 1
+    assert any("does not uniquely match" in item for item in result["rejected_candidates"])
+
+
+def test_one_proof_group_cannot_ambiguously_bind_multiple_active_canonical_requirements():
+    requirement = SimpleNamespace(
+        evidence_type="portfolio_valuation_established",
+        level="REQUIRED",
+        role="PRIMARY",
+        conditional_required=False,
+        lifecycle_enforcement="REQUIRED",
+        origin="REGISTRY_DERIVED",
+    )
+    profile = SimpleNamespace(requirements=(requirement, requirement))
+    decisions = evaluate_requirement_profile(profile, activations={})
+    evidence = SimpleNamespace(
+        proof_alternative_decisions={"group-a": _proof_group("group-a")},
+        requirement_status={
+            "PORTFOLIO_VALUATION_ESTABLISHED": {
+                "availability_state": "MISSING",
+                "required_missing": True,
+            }
+        },
+    )
+
+    result = ClaimLifecycleGate._resolve_required_proof_alternatives(
+        evidence=evidence,
+        requirement_profile=profile,
+        requirement_decisions=decisions,
+        claim_type=ClaimType.FINANCIAL,
+        missing_required=("PORTFOLIO_VALUATION_ESTABLISHED",),
+        missing_count=1,
+    )
+
+    assert result["resolved_count"] == 0
+    assert result["effective_missing_count"] == 1
+    assert any("matches multiple active canonical obligations" in item for item in result["rejected_candidates"])
+
