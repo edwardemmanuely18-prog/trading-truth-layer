@@ -172,6 +172,7 @@ class WorkerProcessHost:
         self._definitions = MappingProxyType(normalized)
         self._limit = max_concurrency
         self._semaphore = asyncio.Semaphore(max_concurrency)
+        self._lifecycle_lock = asyncio.Lock()
         self._processes: set[asyncio.subprocess.Process] = set()
         self._closed = False
         self._queued = 0
@@ -213,9 +214,11 @@ class WorkerProcessHost:
             raise WorkerExecutionError("operation_not_enabled")
 
         self._queued += 1
+        queued = True
         try:
             async with self._semaphore:
                 self._queued -= 1
+                queued = False
                 if self._closed:
                     raise WorkerExecutionError("worker_host_closed")
                 self._last_started = _timestamp()
@@ -244,8 +247,7 @@ class WorkerProcessHost:
             self._last_completed = _timestamp()
             raise WorkerExecutionError("worker_runtime_error") from exc
         finally:
-            if self._queued > 0:
-                # The request was cancelled while it was still waiting for a slot.
+            if queued:
                 self._queued -= 1
 
     def _record_failure(self, code: str) -> None:
@@ -273,20 +275,24 @@ class WorkerProcessHost:
             creation_options["start_new_session"] = True
 
         try:
-            process = await asyncio.create_subprocess_exec(
-                *command,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                cwd=str(package_root),
-                env=environment,
-                limit=MAX_FRAME_BYTES,
-                **creation_options,
-            )
+            async with self._lifecycle_lock:
+                if self._closed:
+                    raise WorkerExecutionError("worker_host_closed")
+                process = await asyncio.create_subprocess_exec(
+                    *command,
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    cwd=str(package_root),
+                    env=environment,
+                    limit=MAX_FRAME_BYTES,
+                    **creation_options,
+                )
+                self._processes.add(process)
+        except WorkerExecutionError:
+            raise
         except (OSError, ValueError) as exc:
             raise WorkerExecutionError("worker_spawn_failed") from exc
-
-        self._processes.add(process)
         stdout_task = asyncio.create_task(self._read_response(process))
         stderr_task = asyncio.create_task(self._drain_stderr(process))
         wait_task = asyncio.create_task(process.wait())
@@ -433,6 +439,7 @@ class WorkerProcessHost:
 
     async def close(self) -> None:
         """Stop accepting requests and terminate any active worker processes."""
-        self._closed = True
-        processes = tuple(self._processes)
+        async with self._lifecycle_lock:
+            self._closed = True
+            processes = tuple(self._processes)
         await asyncio.gather(*(self._terminate(process) for process in processes))
