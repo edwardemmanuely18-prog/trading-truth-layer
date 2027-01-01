@@ -212,6 +212,31 @@ def test_source_profile_schema_and_adapter_are_individually_enforced():
     )
 
 
+
+def test_multiple_source_requirement_requires_validated_independence():
+    strict = _alternative(
+        "multi-source-raw",
+        minimum_independent_sources=2,
+    )
+    registry = ProofAlternativeRegistry(alternatives=(strict,))
+    decision = registry.evaluate(
+        claim_type="FINANCIAL",
+        target_requirement="PORTFOLIO_VALUATION_ESTABLISHED",
+        observed_record_types=("PORTFOLIO_VALUATION",),
+        observed_fields=("portfolio_id", "valuation_date", "currency", "value"),
+        observed_source_profile_id="fixture-source-profile-v1",
+        observed_source_evidence_profile_version=1,
+        observed_source_schema_version="fixture-schema-v1",
+        observed_source_adapter_ref="fixture-adapter:v1",
+        observed_source_adapter_family="INSTITUTIONAL_SOURCE_ADAPTER",
+        **_quality(independent_source_count=2, independence_valid=False),
+    )
+    assert decision.eligible is False
+    assert decision.rejected_alternatives["multi-source-raw"] == (
+        "INDEPENDENCE_NOT_VALIDATED",
+    )
+
+
 def test_source_qualified_registry_rejects_duplicate_proof_contracts():
     first = _alternative("first", source_profile_id="same-profile")
     duplicate = _alternative("duplicate", source_profile_id="same-profile")
