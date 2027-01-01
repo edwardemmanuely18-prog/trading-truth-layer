@@ -37,8 +37,8 @@ class Keyring:
 @pytest.mark.parametrize(
     ("system", "backend"),
     [
-        ("Windows", WindowsBackend()),
-        ("Darwin", MacOSBackend()),
+        ("Windows", WinVaultKeyring()),
+        ("Darwin", Keyring()),
     ],
 )
 def test_credential_store_uses_only_explicit_os_backends(system, backend):
