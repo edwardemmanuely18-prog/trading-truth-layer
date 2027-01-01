@@ -482,6 +482,20 @@ class UCSRequirementMappingRegistryTests(unittest.TestCase):
             {item.source_profile_id for item in resolved},
             {"institution-a-profile", "institution-b-profile"},
         )
+        shared_proofs = registry.proof_alternative_registry.alternatives_for(
+            "RISK",
+            "risk_snapshot",
+            group_id=first.proof_alternative_group_id,
+        )
+        self.assertEqual(len(shared_proofs), 2)
+        self.assertEqual(
+            {item.alternative_id for item in shared_proofs},
+            {first.mapping_id, second.mapping_id},
+        )
+        self.assertEqual(
+            {item.source_profile_id for item in shared_proofs},
+            {"institution-a-profile", "institution-b-profile"},
+        )
 
     def test_duplicate_source_qualification_and_proof_shape_are_rejected(self):
         first = self._mapping(mapping_id="same-source-a")
