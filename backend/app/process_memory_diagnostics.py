@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import time
 from typing import Any
 
 
@@ -78,3 +79,74 @@ def emit_process_memory_snapshot(stage: str) -> dict[str, Any]:
     )
     print("[PROCESS_MEMORY][STARTUP] " + " ".join(fields), flush=True)
     return {"stage": stage_name, "memory": memory, "modules": modules}
+
+
+
+class ProcessMemoryRequestTelemetryMiddleware:
+    """Report route-level resident-memory deltas when they may explain OOM risk.
+
+    This is observability only: it does not change request admission, response
+    bytes, cache contents, or application data. Route templates are logged
+    instead of concrete paths so workspace and claim identifiers are omitted.
+    """
+
+    def __init__(
+        self,
+        app: Any,
+        *,
+        min_delta_mib: float = 4.0,
+        high_rss_mib: float = 380.0,
+    ) -> None:
+        self.app = app
+        self.min_delta_mib = float(min_delta_mib)
+        self.high_rss_mib = float(high_rss_mib)
+        if self.min_delta_mib < 0 or self.high_rss_mib <= 0:
+            raise ValueError("Request memory telemetry thresholds are invalid.")
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        started_at = time.perf_counter()
+        memory_before = process_memory_snapshot()
+        status_code: int | None = None
+
+        async def capture_status(message: dict[str, Any]) -> None:
+            nonlocal status_code
+            if message.get("type") == "http.response.start":
+                try:
+                    status_code = int(message.get("status", 0))
+                except (TypeError, ValueError):
+                    status_code = None
+            await send(message)
+
+        await self.app(scope, receive, capture_status)
+
+        memory_after = process_memory_snapshot()
+        if memory_before is None or memory_after is None:
+            return
+
+        rss_before = memory_before.get("rss_mib")
+        rss_after = memory_after.get("rss_mib")
+        if rss_before is None or rss_after is None:
+            return
+
+        rss_delta = round(rss_after - rss_before, 2)
+        if rss_delta < self.min_delta_mib and rss_after < self.high_rss_mib:
+            return
+
+        route = scope.get("route")
+        route_template = getattr(route, "path", None) or "unmatched"
+        route_template = str(route_template)[:160]
+        method = str(scope.get("method") or "UNKNOWN").upper()[:12]
+        duration_ms = round((time.perf_counter() - started_at) * 1000.0, 2)
+        peak_rss = memory_after.get("peak_rss_mib", "unavailable")
+        print(
+            "[PROCESS_MEMORY][REQUEST] "
+            f"method={method} route={route_template} status={status_code or 'unknown'} "
+            f"rss_before_mib={rss_before} rss_after_mib={rss_after} "
+            f"rss_delta_mib={rss_delta} peak_rss_mib={peak_rss} "
+            f"duration_ms={duration_ms}",
+            flush=True,
+        )
