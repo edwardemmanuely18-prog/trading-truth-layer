@@ -18,6 +18,7 @@ import socket
 import socketserver
 import stat
 import subprocess
+import time
 import struct
 import threading
 import uuid
@@ -519,11 +520,13 @@ class LocalIPCServer:
         self._lock_file = self.endpoint_file.with_suffix(self.endpoint_file.suffix + ".lock")
         self._lock_owned = False
         self._closed = False
+        self._closing = False
+        self._shutdown_started = False
 
     @property
     def is_running(self) -> bool:
         with self._lock:
-            return self._server is not None and not self._closed
+            return self._server is not None and not self._closed and not self._closing
 
     def _handler_started(self) -> None:
         with self._handler_condition:
@@ -536,10 +539,10 @@ class LocalIPCServer:
 
     def _wait_for_handlers(self, timeout_seconds: float = 50.0) -> bool:
         deadline = threading.Event()
-        end = __import__("time").monotonic() + timeout_seconds
+        end = time.monotonic() + timeout_seconds
         with self._handler_condition:
             while self._active_handlers:
-                remaining = end - __import__("time").monotonic()
+                remaining = end - time.monotonic()
                 if remaining <= 0:
                     return False
                 self._handler_condition.wait(timeout=min(remaining, 0.5))
@@ -604,7 +607,7 @@ class LocalIPCServer:
 
     def start(self) -> dict[str, Any]:
         with self._lock:
-            if self._closed:
+            if self._closed or self._closing:
                 raise LocalIPCError("ipc_server_closed")
             if self._server is not None:
                 raise LocalIPCError("ipc_server_already_running")
@@ -747,27 +750,36 @@ class LocalIPCServer:
         )
         _send_packet(connection, encrypted, limit=IPC_MAX_FRAME_BYTES)
 
-    def close(self) -> None:
+    def close(self, *, drain_timeout_seconds: float = 50.0) -> None:
+        if (
+            isinstance(drain_timeout_seconds, bool)
+            or not isinstance(drain_timeout_seconds, (int, float))
+            or not 1.0 <= float(drain_timeout_seconds) <= 180.0
+        ):
+            raise ValueError("IPC drain timeout must be between 1 and 180 seconds.")
         with self._lock:
             if self._closed:
                 return
-            self._closed = True
+            self._closing = True
             server = self._server
             thread = self._thread
-            self._server = None
-            self._thread = None
-        if server is not None:
-            # Stop accepting new sessions before waiting for already-authenticated
-            # diagnostic operations to finish. The Bridge closes its IBKR adapter
-            # only after this bounded drain returns.
+            shutdown_needed = server is not None and not self._shutdown_started
+            if shutdown_needed:
+                self._shutdown_started = True
+        if shutdown_needed and server is not None:
             server.shutdown()
             server.server_close()
+            with self._lock:
+                self._server = None
+                self._thread = None
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=3.0)
-        if not self._wait_for_handlers():
-            # Keep the endpoint and instance lock so another Bridge process
-            # cannot take ownership while an old handler may still be active.
+
+        if not self._wait_for_handlers(float(drain_timeout_seconds)):
+            # Leave the endpoint and lock file in place. A retry may finish the
+            # drain; a new instance must never take ownership while handlers run.
             raise LocalIPCError("ipc_shutdown_active_requests")
+
         try:
             record = read_verified_endpoint(self.endpoint_file, secret=self._secret)
             if record.get("instance_id") == self._instance_id:
@@ -775,6 +787,9 @@ class LocalIPCServer:
         except LocalIPCError:
             pass
         self._release_instance_lock()
+        with self._lock:
+            self._closed = True
+            self._closing = False
 
     def __enter__(self) -> "LocalIPCServer":
         self.start()
@@ -998,8 +1013,8 @@ class IBKRLocalIPCService:
     def close(self) -> None:
         if self._closed:
             return
-        self._closed = True
         self._server.close()
+        self._closed = True
         self._endpoint = None
 
     def __enter__(self) -> "IBKRLocalIPCService":
