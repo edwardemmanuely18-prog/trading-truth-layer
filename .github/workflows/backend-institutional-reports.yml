@@ -8,6 +8,11 @@ on:
       - "backend/app/services/pdf/common/**"
       - "backend/app/api/routes/reports.py"
       - "backend/app/api/routes/claim_schemas.py"
+      - "backend/app/api/routes/public_trust_layer_v2.py"
+      - "backend/app/api/routes/ptl_recipient_access_v2.py"
+      - "backend/app/services/public_trust_layer_v2/services/__init__.py"
+      - "backend/app/services/public_trust_layer_v2/services/artifact_errors.py"
+      - "backend/tests/test_ptl_artifact_service_lazy_import.py"
       - "backend/app/services/reports/due_diligence_report_service.py"
       - "backend/app/services/reports/verification_report_service.py"
       - "backend/tests/test_reports_lazy_pdf_imports.py"
@@ -75,6 +80,11 @@ jobs:
           python -m compileall -q \
             app/api/routes/reports.py \
             app/api/routes/claim_schemas.py \
+            app/api/routes/public_trust_layer_v2.py \
+            app/api/routes/ptl_recipient_access_v2.py \
+            app/services/public_trust_layer_v2/services/__init__.py \
+            app/services/public_trust_layer_v2/services/artifact_errors.py \
+            tests/test_ptl_artifact_service_lazy_import.py \
             app/services/reports/due_diligence_report_service.py \
             app/services/reports/verification_report_service.py \
             tests/test_reports_lazy_pdf_imports.py \
@@ -158,6 +168,37 @@ jobs:
               for route in claim_schemas.router.routes
           ), "Legacy claim PDF route was not registered"
           print("CLAIM_PDF_LAZY_IMPORTS=PASS")
+          PY
+
+      - name: Confirm PTL routes defer the artifact PDF service
+        run: |
+          python - <<'PY'
+          import sys
+
+          from app.api.routes import public_trust_layer_v2, ptl_recipient_access_v2
+
+          forbidden = sorted(
+              name
+              for name in sys.modules
+              if name == "reportlab"
+              or name.startswith("reportlab.")
+              or name == "app.services.public_trust_layer_v2.services.artifact_service"
+              or name.startswith("app.services.reporting_v2.renderers.")
+          )
+          assert not forbidden, (
+              "PTL route registration imported the PDF-heavy artifact service: "
+              f"{forbidden[:30]}"
+          )
+          assert any(
+              getattr(route, "path", "").endswith("/artifacts")
+              and "GET" in getattr(route, "methods", set())
+              for route in public_trust_layer_v2.router.routes
+          ), "PTL artifact listing route was not registered"
+          assert any(
+              getattr(route, "path", "").endswith("/public-trust-layer/recipient-file")
+              for route in ptl_recipient_access_v2.router.routes
+          ), "PTL recipient-file route was not registered"
+          print("PTL_ARTIFACT_SERVICE_LAZY_IMPORTS=PASS")
           PY
 
       - name: Run shared report framework and renderer regressions

@@ -103,23 +103,38 @@ __all__ += [
     "get_ptl_iis_disclosure_handoff",
 ]
 
-from .artifact_service import (
-    PTLArtifactNotFound,
-    PTLArtifactConflict,
-    PTLArtifactValidationError,
-    PTLArtifactSourceUnavailable,
-    list_artifacts,
-    get_artifact,
-    load_artifact_bytes,
-    load_recipient_artifact_bytes,
-    create_artifact,
-)
+# Artifact generation imports the full reporting/PDF stack. Keep the public
+# package exports compatible, but resolve those names only when a caller
+# explicitly requests an artifact operation.
+_ARTIFACT_SERVICE_EXPORTS = frozenset({
+    "PTLArtifactNotFound",
+    "PTLArtifactConflict",
+    "PTLArtifactValidationError",
+    "PTLArtifactSourceUnavailable",
+    "list_artifacts",
+    "get_artifact",
+    "load_artifact_bytes",
+    "load_recipient_artifact_bytes",
+    "create_artifact",
+})
 
-__all__ += [
-    "PTLArtifactNotFound", "PTLArtifactConflict", "PTLArtifactValidationError",
-    "PTLArtifactSourceUnavailable", "list_artifacts", "get_artifact",
-    "load_artifact_bytes", "load_recipient_artifact_bytes", "create_artifact",
-]
+__all__ += sorted(_ARTIFACT_SERVICE_EXPORTS)
+
+
+def __getattr__(name: str):
+    if name not in _ARTIFACT_SERVICE_EXPORTS:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+    from importlib import import_module
+
+    artifact_module = import_module(".artifact_service", __name__)
+    value = getattr(artifact_module, name)
+    globals()[name] = value
+    return value
+
+
+def __dir__():
+    return sorted(set(globals()) | _ARTIFACT_SERVICE_EXPORTS)
 
 
 from .publication_governance_service import (

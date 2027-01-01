@@ -20,7 +20,12 @@ from app.services.public_report_verification_v2.report_publication_approval impo
     _load_review,
     _status_from_events,
 )
-from app.services.public_trust_layer_v2.services.artifact_service import load_recipient_artifact_bytes, PTLArtifactNotFound, PTLArtifactSourceUnavailable, PTLArtifactConflict, PTLArtifactValidationError
+from app.services.public_trust_layer_v2.services.artifact_errors import (
+    PTLArtifactNotFound,
+    PTLArtifactSourceUnavailable,
+    PTLArtifactConflict,
+    PTLArtifactValidationError,
+)
 
 
 router = APIRouter(tags=["Public Trust Layer Recipient Access"])
@@ -193,6 +198,8 @@ def get_ptl_recipient_file(
         )
         immutable_store = getattr(provider_factory, "immutable_store", None)
         stage = "PRIVATE_OBJECT_READ"
+        from app.services.public_trust_layer_v2.services.artifact_service import load_recipient_artifact_bytes
+
         metadata, content = load_recipient_artifact_bytes(
             db,
             workspace_id=int(grant["workspace_id"]),

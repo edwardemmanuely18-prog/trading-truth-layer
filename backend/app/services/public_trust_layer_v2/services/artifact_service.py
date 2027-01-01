@@ -5,6 +5,13 @@ from app.services.public_trust_layer_v2.commercial_entitlements import (
     ptl_features_required,
 )
 
+from .artifact_errors import (
+    PTLArtifactConflict,
+    PTLArtifactNotFound,
+    PTLArtifactSourceUnavailable,
+    PTLArtifactValidationError,
+)
+
 import ctypes
 import gc
 import hashlib
@@ -108,13 +115,6 @@ from app.services.public_trust_layer_v2.services.historical_profile_intelligence
 _logger = logging.getLogger(__name__)
 
 
-class PTLArtifactNotFound(LookupError):
-    pass
-
-
-class PTLArtifactConflict(RuntimeError):
-    pass
-
 
 def _classify_ptl_artifact_integrity_error(exc: IntegrityError) -> PTLArtifactConflict | None:
     """Map only known PTL reference/version uniqueness collisions to HTTP 409."""
@@ -133,13 +133,6 @@ def _classify_ptl_artifact_integrity_error(exc: IntegrityError) -> PTLArtifactCo
         )
     return None
 
-
-class PTLArtifactValidationError(ValueError):
-    pass
-
-
-class PTLArtifactSourceUnavailable(RuntimeError):
-    pass
 
 
 def _use_native_ptl_pdf_renderer(artifact_type: str) -> bool:
