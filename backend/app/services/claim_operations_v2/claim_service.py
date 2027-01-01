@@ -2180,6 +2180,16 @@ class ClaimOperationsPersistencePort(Protocol):
     ) -> Mapping[str, Any] | None:
         ...
 
+    def get_compact_claim_page_snapshot_bundle(
+        self,
+        *,
+        workspace_id: int,
+        claim_id: int,
+        version_number: int | None,
+    ) -> CanonicalSnapshotBundle | None:
+        """Read the bounded claim-page preview without hydrating archival detail graphs."""
+        ...
+
     def get_snapshot_bundle(
         self,
         *,
@@ -8088,7 +8098,6 @@ class ClaimOperationsService:
                 "total_seconds": round(perf_counter() - started, 6),
                 "path": read_path,
                 "compact_snapshot": compact_snapshot,
-                "cache_admitted": cache_admission is SnapshotAvailability.HIT,
             },
             flush=True,
         )
