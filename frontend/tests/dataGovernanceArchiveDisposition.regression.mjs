@@ -37,10 +37,10 @@ for (const routeName of [
 
 assert.match(panel, /<DataGovernanceArchiveDispositionPanel workspaceId=\{workspaceId\} permissions=\{data\.permissions\} \/>/);
 assert.match(operations, /workspace_id !== workspaceId/);
-assert.match(operations, /activeWorkspaceId\\.current !== workspaceId/);
-assert.match(operations, /archivePage\\.next_offset/);
-assert.match(operations, /dispositionPage\\.next_offset/);
-assert.match(api, /page_size: String\\(pageSize\\)/);
+assert.match(operations, /activeWorkspaceId\.current !== workspaceId/);
+assert.match(operations, /archivePage\.next_offset/);
+assert.match(operations, /dispositionPage\.next_offset/);
+assert.match(api, /page_size: String\(pageSize\)/);
 assert.match(operations, /source_record_key_sha256/);
 assert.doesNotMatch(operations, /source_record_key\s*:/);
 assert.match(operations, /Immutable archive event history/);
