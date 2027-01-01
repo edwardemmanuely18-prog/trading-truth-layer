@@ -10,6 +10,7 @@ indicative IEC pillar crosswalk or from a source's own declarations.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+import hashlib
 from typing import Any, Iterable
 
 from ..contracts.common import (
@@ -171,6 +172,12 @@ class UCSRequirementMapping:
     applicability_rule_ref: str | None = None
     failure_policy: str = "REPORT_LIMITATION"
     source_acquisition_required: bool = True
+    source_profile_id: str | None = None
+    source_evidence_profile_version: int | None = None
+    source_schema_version: str | None = None
+    source_adapter_ref: str | None = None
+    scope_policy_ref: str = "CANONICAL_CLAIM_SCOPE_V1"
+    time_coverage_policy_ref: str = "CANONICAL_CLAIM_PERIOD_V1"
     uec_contract_name: str = CONTRACT_NAME
     uec_contract_version: str = CONTRACT_VERSION
     metadata: dict[str, Any] = field(default_factory=dict)
@@ -211,6 +218,28 @@ class UCSRequirementMapping:
             raise UCSRequirementMappingError("mapping pillar_refs must be explicit and non-empty")
         if not self.source_acquisition_required:
             raise UCSRequirementMappingError("UCS acquisition mapping cannot represent a derived/non-acquisition requirement")
+        selectors = (
+            self.source_profile_id,
+            self.source_evidence_profile_version,
+            self.source_schema_version,
+            self.source_adapter_ref,
+        )
+        if any(value is not None for value in selectors):
+            if (
+                any(value is None or not str(value).strip() for value in (
+                    self.source_profile_id,
+                    self.source_schema_version,
+                    self.source_adapter_ref,
+                ))
+                or isinstance(self.source_evidence_profile_version, bool)
+                or not isinstance(self.source_evidence_profile_version, int)
+                or self.source_evidence_profile_version < 1
+            ):
+                raise UCSRequirementMappingError(
+                    "source-qualified proof mappings require profile ID, positive profile version, schema version and adapter reference"
+                )
+        if not str(self.scope_policy_ref or "").strip() or not str(self.time_coverage_policy_ref or "").strip():
+            raise UCSRequirementMappingError("scope and time-coverage policy references are required")
         if not 0.0 <= float(self.minimum_coverage_ratio) <= 1.0:
             raise UCSRequirementMappingError("minimum_coverage_ratio must be in [0, 1]")
         if int(self.minimum_independent_sources) < 1:
@@ -293,6 +322,120 @@ class UCSRequirementMapping:
             bool(self.conditional_required),
         )
 
+    @property
+    def semantic_requirement_signature(self) -> tuple[Any, ...]:
+        """Identity of the mandatory fact, excluding source-specific routing choices."""
+        return (
+            _token(self.claim_type),
+            _semantic(self.semantic_evidence_type),
+            _token(self.requirement_level),
+            _token(self.requirement_role),
+            _token(self.claim_family),
+            tuple(sorted(_token(pillar) for pillar in self.pillar_refs)),
+            bool(self.conditional_required),
+        )
+
+    @property
+    def proof_alternative_group_id(self) -> str:
+        digest = hashlib.sha256(
+            repr(self.semantic_requirement_signature).encode("utf-8")
+        ).hexdigest()[:24]
+        return f"ucs-proof:{self.claim_type.lower()}:{digest}"
+
+    @property
+    def proof_alternative_id(self) -> str:
+        return self.mapping_id
+
+    @property
+    def has_source_qualification(self) -> bool:
+        return all((
+            self.source_profile_id,
+            self.source_evidence_profile_version,
+            self.source_schema_version,
+            self.source_adapter_ref,
+        ))
+
+    @property
+    def source_qualification(self) -> tuple[str | None, int | None, str | None, str | None]:
+        return (
+            self.source_profile_id,
+            self.source_evidence_profile_version,
+            self.source_schema_version,
+            self.source_adapter_ref,
+        )
+
+    @property
+    def fingerprint(self) -> str:
+        payload = (
+            self.mapping_id, self.registry_version, self.ucs_methodology_version,
+            self.approval_status, self.approval_reference, self.signature,
+            self.source_qualification, self.record_types, self.required_fields,
+            self.optional_fields, self.source_metric_policy.value,
+            self.accepted_source_metric_keys, self.minimum_coverage_ratio,
+            self.minimum_independent_sources, self.maximum_age_seconds,
+            self.scope_policy_ref, self.time_coverage_policy_ref,
+            self.required_authority_bases, self.independence_expectation,
+            self.applicability_rule_ref, self.failure_policy, self.metadata,
+        )
+        return "sha256:" + hashlib.sha256(repr(payload).encode("utf-8")).hexdigest()
+
+    def to_proof_alternative(self):
+        if not self.has_source_qualification:
+            raise UCSRequirementMappingError(
+                "unqualified legacy mappings cannot be projected as source-qualified proof alternatives"
+            )
+        from app.services.claim_operations_v2.proof_alternative_registry import (
+            PROOF_KIND_RAW_AND_SOURCE_METRIC,
+            PROOF_KIND_RAW_RECORD,
+            PROOF_KIND_SOURCE_METRIC,
+            ProofAlternative,
+        )
+        proof_kind = {
+            MetricPolicy.RAW_EVIDENCE_REQUIRED: PROOF_KIND_RAW_RECORD,
+            MetricPolicy.SOURCE_METRIC_ACCEPTABLE: PROOF_KIND_SOURCE_METRIC,
+            MetricPolicy.RAW_AND_SOURCE_METRIC: PROOF_KIND_RAW_AND_SOURCE_METRIC,
+        }[self.source_metric_policy]
+        return ProofAlternative(
+            alternative_id=self.proof_alternative_id,
+            group_id=self.proof_alternative_group_id,
+            registry_version="TTL-PROOF-ALTERNATIVES-V1",
+            claim_type=self.claim_type,
+            target_requirement=self.semantic_evidence_type,
+            proof_kind=proof_kind,
+            approval_status=self.approval_status,
+            approval_reference=self.approval_reference or "",
+            source_adapter_family=INSTITUTIONAL_SOURCE_ADAPTER,
+            source_profile_id=self.source_profile_id,
+            source_evidence_profile_version=self.source_evidence_profile_version,
+            source_schema_version=self.source_schema_version,
+            source_adapter_ref=self.source_adapter_ref,
+            native_record_types=self.record_types,
+            required_fields=self.required_fields,
+            accepted_metric_keys=self.accepted_source_metric_keys,
+            minimum_coverage_ratio=self.minimum_coverage_ratio,
+            minimum_independent_sources=self.minimum_independent_sources,
+            scope_policy_ref=self.scope_policy_ref,
+            time_coverage_policy_ref=self.time_coverage_policy_ref,
+            freshness_policy_ref=(
+                f"MAX_AGE_SECONDS:{self.maximum_age_seconds}"
+                if self.maximum_age_seconds is not None else None
+            ),
+            authority_policy_ref=",".join(self.required_authority_bases) if self.required_authority_bases else None,
+            independence_policy_ref=self.independence_expectation,
+            metadata={
+                **self.metadata,
+                "mapping_id": self.mapping_id,
+                "mapping_registry_version": self.registry_version,
+                "ucs_methodology_version": self.ucs_methodology_version,
+                "mapping_fingerprint": self.fingerprint,
+                "claim_family": self.claim_family,
+                "pillar_refs": tuple(_token(pillar) for pillar in self.pillar_refs),
+                "conditional_required": bool(self.conditional_required),
+                "applicability_rule_ref": self.applicability_rule_ref,
+                "failure_policy": self.failure_policy,
+            },
+        )
+
     def to_iec_requirement(self) -> IECRequirement:
         return IECRequirement(
             requirement_id=f"ucs-map:{self.mapping_id}:{self.registry_version}",
@@ -317,12 +460,32 @@ class UCSRequirementMapping:
             applicability_rule_ref=self.applicability_rule_ref,
             failure_policy=self.failure_policy,
             source_acquisition_required=True,
+            proof_alternative_group_id=(self.proof_alternative_group_id if self.has_source_qualification else None),
+            proof_alternative_id=(self.proof_alternative_id if self.has_source_qualification else None),
+            source_profile_id=self.source_profile_id,
+            source_evidence_profile_version=self.source_evidence_profile_version,
+            source_schema_version=self.source_schema_version,
+            source_adapter_ref=self.source_adapter_ref,
             metadata={
                 **self.metadata,
                 "ucs_mapping_id": self.mapping_id,
                 "ucs_mapping_registry_version": self.registry_version,
                 "ucs_methodology_version": self.ucs_methodology_version,
                 "ucs_mapping_approval_reference": self.approval_reference,
+                "ucs_mapping_approval_status": self.approval_status,
+                "ucs_mapping_fingerprint": self.fingerprint,
+                "proof_alternative_kind": {
+                    MetricPolicy.RAW_EVIDENCE_REQUIRED: "RAW_RECORD",
+                    MetricPolicy.SOURCE_METRIC_ACCEPTABLE: "SOURCE_METRIC",
+                    MetricPolicy.RAW_AND_SOURCE_METRIC: "RAW_AND_SOURCE_METRIC",
+                }[self.source_metric_policy],
+                "proof_alternative_fingerprint": self.fingerprint,
+                "proof_scope_policy_ref": self.scope_policy_ref,
+                "proof_time_coverage_policy_ref": self.time_coverage_policy_ref,
+                "source_profile_id": self.source_profile_id,
+                "source_evidence_profile_version": self.source_evidence_profile_version,
+                "source_schema_version": self.source_schema_version,
+                "source_adapter_ref": self.source_adapter_ref,
                 "canonical_semantic_evidence_type": self.semantic_evidence_type,
                 "canonical_requirement_level": self.requirement_level,
                 "canonical_source_engines": list(self.source_engines),
@@ -344,6 +507,7 @@ class RequirementMappingCoverage:
     mapping_scope: str = "INSTITUTIONAL_SOURCE_SUPPORT_ONLY"
     canonical_acquisition_requirement_count: int = 0
     excluded_non_institutional_acquisition_requirement_count: int = 0
+    proof_alternative_count: int = 0
 
 
 class UCSRequirementMappingRegistry:
@@ -359,21 +523,79 @@ class UCSRequirementMappingRegistry:
         if not self.registry_version:
             raise UCSRequirementMappingError("registry_version is required")
         entries = tuple(mappings)
-        seen: set[tuple[Any, ...]] = set()
         seen_ids: set[str] = set()
+        qualifications_by_signature: dict[tuple[Any, ...], set[tuple[Any, ...]]] = {}
+        grouped: dict[tuple[Any, ...], list[UCSRequirementMapping]] = {}
         for entry in entries:
             if entry.registry_version != self.registry_version:
                 raise UCSRequirementMappingError(
                     f"mapping {entry.mapping_id} registry version differs from the active registry"
                 )
-            if entry.signature in seen:
-                raise UCSRequirementMappingError("duplicate active mapping signature; resolve the conflict before deployment")
             if entry.mapping_id in seen_ids:
                 raise UCSRequirementMappingError("duplicate mapping_id in active requirement registry")
-            seen.add(entry.signature)
             seen_ids.add(entry.mapping_id)
-        self._mappings = {entry.signature: entry for entry in entries}
+            qualification = (
+                entry.source_qualification,
+                entry.source_metric_policy.value,
+                entry.record_types,
+                entry.required_fields,
+                entry.optional_fields,
+                entry.accepted_source_metric_keys,
+                entry.granularity,
+                float(entry.minimum_coverage_ratio),
+                int(entry.minimum_independent_sources),
+                entry.maximum_age_seconds,
+                entry.scope_policy_ref,
+                entry.time_coverage_policy_ref,
+                entry.required_authority_bases,
+                entry.independence_expectation,
+                entry.applicability_rule_ref,
+                entry.failure_policy,
+            )
+            known = qualifications_by_signature.setdefault(entry.signature, set())
+            existing = grouped.setdefault(entry.signature, [])
+            if not entry.has_source_qualification and existing:
+                if all(not item.has_source_qualification for item in existing):
+                    raise UCSRequirementMappingError(
+                        "duplicate active mapping signature; resolve the conflict before deployment"
+                    )
+                raise UCSRequirementMappingError(
+                    "source-qualified alternatives cannot be mixed with an unqualified legacy mapping"
+                )
+            if entry.has_source_qualification and any(not item.has_source_qualification for item in existing):
+                raise UCSRequirementMappingError(
+                    "source-qualified alternatives cannot be mixed with an unqualified legacy mapping"
+                )
+            if qualification in known:
+                raise UCSRequirementMappingError(
+                    "duplicate active mapping signature: identical source qualification and proof contract"
+                )
+            known.add(qualification)
+            existing.append(entry)
+        self._mappings_by_signature = {
+            signature: tuple(sorted(values, key=lambda item: item.mapping_id))
+            for signature, values in grouped.items()
+        }
+        # Compatibility view for legacy callers. New resolution paths retain all alternatives.
+        self._mappings = {
+            signature: values[0]
+            for signature, values in self._mappings_by_signature.items()
+        }
         self._mappings_by_id = {entry.mapping_id: entry for entry in entries}
+        from app.services.claim_operations_v2.proof_alternative_registry import (
+            DEFAULT_PROOF_ALTERNATIVE_REGISTRY_VERSION,
+            ProofAlternativeRegistry,
+        )
+        qualified_entries = tuple(entry for entry in entries if entry.has_source_qualification)
+        self._proof_alternative_registry = ProofAlternativeRegistry(
+            registry_version=DEFAULT_PROOF_ALTERNATIVE_REGISTRY_VERSION,
+            alternatives=tuple(entry.to_proof_alternative() for entry in qualified_entries),
+        )
+
+    @property
+    def proof_alternative_registry(self):
+        """The provider-neutral registry of source-qualified proof alternatives."""
+        return self._proof_alternative_registry
 
     def coverage(
         self,
@@ -397,6 +619,7 @@ class UCSRequirementMappingRegistry:
         requirements = _profile_requirements(requirement_profile)
         unresolved: list[str] = []
         resolved = 0
+        proof_alternative_count = 0
         for requirement in requirements:
             signature = _requirement_signature(claim_type, requirement)
             label = (
@@ -404,21 +627,27 @@ class UCSRequirementMappingRegistry:
                 f"{_token(getattr(requirement, 'level', ''))}:"
                 f"{_tuple_tokens(getattr(requirement, 'source_metric_keys', ()), lower=True)}"
             )
-            entry = self._mappings.get(signature)
-            if entry is None:
+            entries = self._mappings_by_signature.get(signature, ())
+            if not entries:
                 unresolved.append(f"{label}=MISSING_APPROVED_MAPPING")
                 continue
-            if entry.ucs_methodology_version != version:
-                unresolved.append(f"{label}=UCS_METHODOLOGY_VERSION_MISMATCH")
-                continue
             canonical_metrics = _tuple_tokens(getattr(requirement, "source_metric_keys", ()), lower=True)
-            if entry.source_metric_keys != canonical_metrics:
-                unresolved.append(f"{label}=CANONICAL_METRIC_KEY_SET_MISMATCH")
-                continue
-            if not self._metric_policy_compatible(requirement, entry):
-                unresolved.append(f"{label}=METRIC_POLICY_NOT_SUPPORTED_BY_CANONICAL_REQUIREMENT")
+            valid_entries = tuple(
+                entry for entry in entries
+                if entry.ucs_methodology_version == version
+                and entry.source_metric_keys == canonical_metrics
+                and self._metric_policy_compatible(requirement, entry)
+            )
+            if not valid_entries:
+                if any(entry.ucs_methodology_version != version for entry in entries):
+                    unresolved.append(f"{label}=UCS_METHODOLOGY_VERSION_MISMATCH")
+                elif any(entry.source_metric_keys != canonical_metrics for entry in entries):
+                    unresolved.append(f"{label}=CANONICAL_METRIC_KEY_SET_MISMATCH")
+                else:
+                    unresolved.append(f"{label}=METRIC_POLICY_NOT_SUPPORTED_BY_CANONICAL_REQUIREMENT")
                 continue
             resolved += 1
+            proof_alternative_count += sum(1 for entry in valid_entries if entry.has_source_qualification)
         return RequirementMappingCoverage(
             ready=(resolved == len(requirements) and not unresolved),
             requirement_count=len(requirements),
@@ -431,6 +660,7 @@ class UCSRequirementMappingRegistry:
             excluded_non_institutional_acquisition_requirement_count=(
                 len(canonical_acquisition) - len(requirements)
             ),
+            proof_alternative_count=proof_alternative_count,
         )
 
     @staticmethod
@@ -466,8 +696,12 @@ class UCSRequirementMappingRegistry:
         claim_type = _token(getattr(getattr(canonical_claim, "specification", None), "claim_type", None))
         requirements = _profile_requirements(requirement_profile)
         output = tuple(
-            self._mappings[_requirement_signature(claim_type, requirement)].to_iec_requirement()
+            entry.to_iec_requirement()
             for requirement in requirements
+            for entry in self._mappings_by_signature[_requirement_signature(claim_type, requirement)]
+            if entry.ucs_methodology_version == _profile_version(requirement_profile)
+            and entry.source_metric_keys == _tuple_tokens(getattr(requirement, "source_metric_keys", ()), lower=True)
+            and self._metric_policy_compatible(requirement, entry)
         )
         ids = [item.requirement_id for item in output]
         if len(ids) != len(set(ids)):
@@ -546,7 +780,7 @@ class UCSRequirementMappingRegistry:
                 _requirement_signature(claim_type, requirement), []
             ).append(requirement)
 
-        resolved_by_signature: dict[tuple[Any, ...], IECRequirement] = {}
+        resolved_by_signature: dict[tuple[Any, ...], list[IECRequirement]] = {}
         for entry in selected_entries:
             matches = requirement_by_signature.get(entry.signature, [])
             if len(matches) != 1:
@@ -567,7 +801,7 @@ class UCSRequirementMappingRegistry:
                     f"selected mapping {entry.mapping_id} metric policy is incompatible with the canonical requirement"
                 )
             resolved = entry.to_iec_requirement()
-            resolved_by_signature[entry.signature] = replace(
+            resolved_by_signature.setdefault(entry.signature, []).append(replace(
                 resolved,
                 metadata={
                     **resolved.metadata,
@@ -575,13 +809,15 @@ class UCSRequirementMappingRegistry:
                     "ucs_mapping_subset_complete_for_claim_profile": False,
                     "ucs_mapping_subset_does_not_establish_claim_sufficiency": True,
                 },
-            )
+            ))
 
         # Preserve the canonical profile's order rather than the caller's order.
         return tuple(
-            resolved_by_signature[_requirement_signature(claim_type, requirement)]
+            alternative
             for requirement in acquisition_requirements
-            if _requirement_signature(claim_type, requirement) in resolved_by_signature
+            for alternative in resolved_by_signature.get(
+                _requirement_signature(claim_type, requirement), ()
+            )
         )
 
     def __call__(self, *, canonical_claim: Any, requirement_profile: Any) -> tuple[IECRequirement, ...]:
