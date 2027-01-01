@@ -56,7 +56,7 @@ interface ProviderRuntimeCapabilityCatalogue {
   }>;
 }
 
-const catalogue = capabilityCatalogue as ProviderRuntimeCapabilityCatalogue;
+const catalogue = capabilityCatalogue as unknown as ProviderRuntimeCapabilityCatalogue;
 const VERIFIED_TEST_STATES = new Set(["contract_tested", "offline_pipeline_tested"]);
 const CONNECTION_MATURITIES = new Set([
   "validated_existing",
