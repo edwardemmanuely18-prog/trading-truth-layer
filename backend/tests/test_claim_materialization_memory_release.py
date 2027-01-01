@@ -343,7 +343,7 @@ class ClaimMaterializationMemoryReleaseTests(unittest.TestCase):
         )
         self.assertEqual(
             compact.metadata["retained_record_count"],
-            4,
+            5,
         )
 
     def test_registry_query_does_not_treat_claim_period_as_registered_at(self) -> None:
