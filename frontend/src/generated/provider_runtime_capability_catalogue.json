@@ -38,7 +38,7 @@
       "required_capabilities": [
         "connect",
         "disconnect",
-        "health_check",
+        "connection_state",
         "acquire_evidence",
         "canonical_normalization"
       ]
@@ -49,7 +49,7 @@
         "connect",
         "disconnect",
         "close",
-        "health_check",
+        "connection_state",
         "acquire_evidence",
         "canonical_normalization"
       ]
@@ -77,10 +77,10 @@
       "capabilities": {
         "connect": "implemented",
         "disconnect": "implemented",
-        "health_check": "implemented",
         "acquire_evidence": "implemented",
         "canonical_normalization": "implemented",
-        "verification_snapshot": "implemented"
+        "verification_snapshot": "implemented",
+        "connection_state": "implemented"
       },
       "authentication": {
         "status": "implemented",
@@ -123,10 +123,10 @@
       "capabilities": {
         "connect": "implemented",
         "disconnect": "implemented",
-        "health_check": "implemented",
         "acquire_evidence": "implemented",
         "canonical_normalization": "implemented",
-        "verification_snapshot": "implemented"
+        "verification_snapshot": "implemented",
+        "connection_state": "implemented"
       },
       "authentication": {
         "status": "implemented",
@@ -171,10 +171,10 @@
       "capabilities": {
         "connect": "implemented",
         "disconnect": "implemented",
-        "health_check": "implemented",
         "acquire_evidence": "implemented",
         "canonical_normalization": "implemented",
-        "verification_snapshot": "implemented"
+        "verification_snapshot": "implemented",
+        "connection_state": "implemented"
       },
       "authentication": {
         "status": "implemented",
@@ -217,9 +217,9 @@
       "capabilities": {
         "connect": "unknown",
         "disconnect": "unknown",
-        "health_check": "unknown",
         "acquire_evidence": "unknown",
-        "canonical_normalization": "unknown"
+        "canonical_normalization": "unknown",
+        "connection_state": "unknown"
       },
       "authentication": {
         "status": "unknown",
@@ -257,9 +257,9 @@
       "capabilities": {
         "connect": "unknown",
         "disconnect": "unknown",
-        "health_check": "unknown",
         "acquire_evidence": "unknown",
-        "canonical_normalization": "unknown"
+        "canonical_normalization": "unknown",
+        "connection_state": "unknown"
       },
       "authentication": {
         "status": "unknown",
@@ -294,9 +294,9 @@
       "capabilities": {
         "connect": "unknown",
         "disconnect": "unknown",
-        "health_check": "unknown",
         "acquire_evidence": "unknown",
-        "canonical_normalization": "unknown"
+        "canonical_normalization": "unknown",
+        "connection_state": "unknown"
       },
       "authentication": {
         "status": "unknown",
@@ -331,9 +331,9 @@
       "capabilities": {
         "connect": "unknown",
         "disconnect": "unknown",
-        "health_check": "unknown",
         "acquire_evidence": "unknown",
-        "canonical_normalization": "unknown"
+        "canonical_normalization": "unknown",
+        "connection_state": "unknown"
       },
       "authentication": {
         "status": "unknown",
@@ -368,9 +368,9 @@
       "capabilities": {
         "connect": "unknown",
         "disconnect": "unknown",
-        "health_check": "unknown",
         "acquire_evidence": "unknown",
-        "canonical_normalization": "unknown"
+        "canonical_normalization": "unknown",
+        "connection_state": "unknown"
       },
       "authentication": {
         "status": "unknown",
@@ -405,9 +405,9 @@
       "capabilities": {
         "connect": "unknown",
         "disconnect": "unknown",
-        "health_check": "unknown",
         "acquire_evidence": "unknown",
-        "canonical_normalization": "unknown"
+        "canonical_normalization": "unknown",
+        "connection_state": "unknown"
       },
       "authentication": {
         "status": "unknown",
@@ -442,9 +442,9 @@
       "capabilities": {
         "connect": "unknown",
         "disconnect": "unknown",
-        "health_check": "unknown",
         "acquire_evidence": "unknown",
-        "canonical_normalization": "unknown"
+        "canonical_normalization": "unknown",
+        "connection_state": "unknown"
       },
       "authentication": {
         "status": "unknown",
@@ -481,9 +481,9 @@
       "capabilities": {
         "connect": "unknown",
         "disconnect": "unknown",
-        "health_check": "unknown",
         "acquire_evidence": "unknown",
-        "canonical_normalization": "unknown"
+        "canonical_normalization": "unknown",
+        "connection_state": "unknown"
       },
       "authentication": {
         "status": "unknown",
@@ -520,9 +520,9 @@
         "connect": "implemented",
         "disconnect": "implemented",
         "close": "implemented",
-        "health_check": "implemented",
         "acquire_evidence": "implemented",
-        "canonical_normalization": "implemented"
+        "canonical_normalization": "implemented",
+        "connection_state": "implemented"
       },
       "authentication": {
         "status": "implemented",
@@ -570,9 +570,9 @@
         "connect": "not_implemented",
         "disconnect": "not_implemented",
         "close": "not_implemented",
-        "health_check": "not_implemented",
         "acquire_evidence": "not_implemented",
-        "canonical_normalization": "not_implemented"
+        "canonical_normalization": "not_implemented",
+        "connection_state": "not_implemented"
       },
       "authentication": {
         "status": "not_implemented",
@@ -599,9 +599,9 @@
         "connect": "not_implemented",
         "disconnect": "not_implemented",
         "close": "not_implemented",
-        "health_check": "not_implemented",
         "acquire_evidence": "not_implemented",
-        "canonical_normalization": "not_implemented"
+        "canonical_normalization": "not_implemented",
+        "connection_state": "not_implemented"
       },
       "authentication": {
         "status": "not_implemented",
@@ -628,9 +628,9 @@
         "connect": "not_implemented",
         "disconnect": "not_implemented",
         "close": "not_implemented",
-        "health_check": "not_implemented",
         "acquire_evidence": "not_implemented",
-        "canonical_normalization": "not_implemented"
+        "canonical_normalization": "not_implemented",
+        "connection_state": "not_implemented"
       },
       "authentication": {
         "status": "not_implemented",
@@ -657,9 +657,9 @@
         "connect": "not_implemented",
         "disconnect": "not_implemented",
         "close": "not_implemented",
-        "health_check": "not_implemented",
         "acquire_evidence": "not_implemented",
-        "canonical_normalization": "not_implemented"
+        "canonical_normalization": "not_implemented",
+        "connection_state": "not_implemented"
       },
       "authentication": {
         "status": "not_implemented",
@@ -686,9 +686,9 @@
         "connect": "not_implemented",
         "disconnect": "not_implemented",
         "close": "not_implemented",
-        "health_check": "not_implemented",
         "acquire_evidence": "not_implemented",
-        "canonical_normalization": "not_implemented"
+        "canonical_normalization": "not_implemented",
+        "connection_state": "not_implemented"
       },
       "authentication": {
         "status": "not_implemented",
@@ -715,9 +715,9 @@
         "connect": "unknown",
         "disconnect": "unknown",
         "close": "unknown",
-        "health_check": "unknown",
         "acquire_evidence": "unknown",
-        "canonical_normalization": "unknown"
+        "canonical_normalization": "unknown",
+        "connection_state": "unknown"
       },
       "authentication": {
         "status": "unknown",
@@ -755,9 +755,9 @@
         "connect": "unknown",
         "disconnect": "unknown",
         "close": "unknown",
-        "health_check": "unknown",
         "acquire_evidence": "unknown",
-        "canonical_normalization": "unknown"
+        "canonical_normalization": "unknown",
+        "connection_state": "unknown"
       },
       "authentication": {
         "status": "unknown",
@@ -795,9 +795,9 @@
         "connect": "unknown",
         "disconnect": "unknown",
         "close": "unknown",
-        "health_check": "unknown",
         "acquire_evidence": "unknown",
-        "canonical_normalization": "unknown"
+        "canonical_normalization": "unknown",
+        "connection_state": "unknown"
       },
       "authentication": {
         "status": "unknown",
@@ -828,16 +828,16 @@
       "adapter": {
         "status": "present_unverified",
         "module": "app/services/evidence_acquisition/gateway_engine/adapters/tradestation_adapter.py",
-        "entrypoint": "TradeStationGatewayAdapter"
+        "entrypoint": "TradeStationAdapter"
       },
       "capabilities": {
         "initialize": "unknown",
         "connect": "unknown",
         "disconnect": "unknown",
         "close": "unknown",
-        "health_check": "unknown",
         "acquire_evidence": "unknown",
-        "canonical_normalization": "unknown"
+        "canonical_normalization": "unknown",
+        "connection_state": "unknown"
       },
       "authentication": {
         "status": "unknown",
