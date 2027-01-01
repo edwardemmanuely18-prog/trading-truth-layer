@@ -367,9 +367,30 @@ def sources(
         name = str(definition.get("name") or "").strip()
         if not name:
             continue
+        definition_provider_id = str(definition.get("provider_id") or "").strip()
+        definition_transport_id = str(definition.get("transport_id") or "").strip()
+        definition_kind = definition.get("identity_kind")
+        if not definition_provider_id and not definition_transport_id:
+            try:
+                definition_identity = resolve_provider_identity(
+                    name,
+                    engine_hint=engine,
+                )
+            except ValueError:
+                definition_identity = None
+            if definition_identity is not None:
+                if isinstance(definition_identity, TransportIdentity):
+                    definition_kind = "transport"
+                    definition_transport_id = definition_identity.transport_id
+                else:
+                    definition_kind = "provider"
+                    definition_provider_id = definition_identity.provider_id
+
         identity_key = (
-            ("provider_id", engine, str(definition.get("provider_id")))
-            if definition.get("provider_id")
+            ("transport_id", engine, definition_transport_id)
+            if definition_kind == "transport" and definition_transport_id
+            else ("provider_id", engine, definition_provider_id)
+            if definition_provider_id
             else ("legacy_name", engine, normalized_provider(name))
         )
         aggregate = connection_by_key.get(identity_key, {})
