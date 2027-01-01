@@ -20,6 +20,7 @@ from app.services.claim_operations_v2.snapshot_revision_repository import (
     record_lifecycle_transition,
     load_snapshot_request,
     _latest_snapshot_revision_identity,
+    _revision_resolution,
 )
 
 
@@ -214,7 +215,8 @@ def test_current_resolver_returns_latest_revision_when_its_claim_hash_matches():
 # The repository execution tests use a minimal in-memory SQLite schema. They do
 # not contact Neon or create the full application schema. The production path
 # remains PostgreSQL with RLS, append-only triggers and advisory locks from V1.3.
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, text, inspect as sa_inspect
+from sqlalchemy.orm import defer
 from sqlalchemy.orm import Session
 
 from app.services.claim_operations_v2.snapshot_revision_repository import (
@@ -399,6 +401,54 @@ def test_request_state_transitions_are_audited_and_completion_is_revision_gated(
         db.close()
         engine.dispose()
 
+
+def test_append_revision_compact_result_preserves_full_immutable_bundle():
+    engine, db = _snapshot_revision_test_session()
+    try:
+        reservation = _reserve_test_request(db, key="materialize-compact-write-0001")
+        transition_snapshot_request(
+            db, workspace_id=7, request_id=reservation.request_id,
+            target_status="RUNNING", actor_user_id=501,
+        )
+        canonical_bundle = {
+            "bundle_version": 3,
+            "claim": {"id": 101, "scope": {"period": "2026-10"}},
+            "claim_intelligence": {
+                "claim_evidence_intelligence": [
+                    {"evidence_id": f"evidence-{index}", "detail": "x" * 128}
+                    for index in range(128)
+                ]
+            },
+        }
+        written = append_snapshot_revision(
+            db, workspace_id=7, request_id=reservation.request_id,
+            source_claim_hash="a" * 64, bundle_json=canonical_bundle,
+            actor_user_id=501, include_bundle_json=False,
+        )
+        assert written.snapshot_revision_id == reservation.deterministic_revision_id
+        assert written.materialization_revision == 1
+        assert written.bundle_json == {}
+        row = (
+            db.query(UCSClaimSnapshotRevision)
+            .options(defer(UCSClaimSnapshotRevision.bundle_json))
+            .filter(UCSClaimSnapshotRevision.snapshot_revision_id == written.snapshot_revision_id)
+            .one()
+        )
+        assert "bundle_json" in sa_inspect(row).unloaded
+        assert row.bundle_json == canonical_bundle
+        # The default read resolution still returns the entire immutable JSON.
+        resolved = _revision_resolution(row, current_claim_hash="a" * 64)
+        assert resolved.bundle_json == canonical_bundle
+        replay = append_snapshot_revision(
+            db, workspace_id=7, request_id=reservation.request_id,
+            source_claim_hash="a" * 64, bundle_json={"bundle_version": "ignored"},
+            actor_user_id=501, include_bundle_json=False,
+        )
+        assert replay.snapshot_revision_id == written.snapshot_revision_id
+        assert replay.bundle_json == {}
+    finally:
+        db.close()
+        engine.dispose()
 
 def test_append_revision_is_idempotent_monotonic_and_preserves_legacy_snapshot():
     engine, db = _snapshot_revision_test_session()
