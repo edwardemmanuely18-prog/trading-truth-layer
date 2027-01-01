@@ -20,6 +20,7 @@ def submit_notification_email(
     template_key: str,
     title_text: str,
     summary_text: str,
+    delivery_id: str,
 ) -> ProviderSubmission:
     """Use the existing Resend transport without changing Authentication semantics."""
     try:
@@ -37,6 +38,10 @@ def submit_notification_email(
         recipient_email,
         rendered.subject,
         rendered.html_body,
+        tags=[{
+            "name": "ttl_notification_delivery_id",
+            "value": str(delivery_id),
+        }],
     )
     status_code = result.provider_status_code
     if not isinstance(status_code, int) or isinstance(status_code, bool) or not 100 <= status_code <= 599:
