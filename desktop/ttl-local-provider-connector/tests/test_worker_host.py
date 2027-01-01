@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import shutil
 import sys
@@ -241,6 +242,8 @@ def test_worker_launch_spec_rejects_unsafe_entrypoint_and_flags(tmp_path):
     }
     with pytest.raises(ValueError, match="safe relative"):
         WorkerLaunchSpec(entrypoint="../escape.py", **common)
+    with pytest.raises(ValueError, match="safe relative"):
+        WorkerLaunchSpec(entrypoint=r"\\\\host\\share\\escape.py", **common)
     with pytest.raises(ValueError, match="unsupported option"):
         WorkerLaunchSpec(entrypoint="worker.py", interpreter_flags=("-c",), **common)
 
@@ -278,3 +281,37 @@ async def test_worker_host_cancellation_terminates_active_worker(tmp_path):
         await task
     assert host.health().active_processes == 0
     assert host.health().last_error_code == "worker_request_cancelled"
+
+
+@pytest.mark.asyncio
+async def test_worker_host_close_terminates_active_worker(tmp_path):
+    host = make_host(tmp_path)
+    task = asyncio.create_task(
+        host.execute(make_request(parameters={"mode": "sleep", "seconds": 5}))
+    )
+    for _ in range(50):
+        if host.health().active_processes:
+            break
+        await asyncio.sleep(0.02)
+    assert host.health().active_processes == 1
+
+    await host.close()
+    with pytest.raises(WorkerExecutionError, match="worker_exit_nonzero|worker_no_response|worker_pipe_failure"):
+        await task
+
+    assert host.health().closed is True
+    assert host.health().active_processes == 0
+
+
+def test_runtime_exports_worker_host_contract():
+    from ttl_local_provider_connector.runtime import (
+        WorkerExecutionError as ExportedWorkerExecutionError,
+        WorkerHostHealth,
+        WorkerLaunchSpec as ExportedWorkerLaunchSpec,
+        WorkerProcessHost as ExportedWorkerProcessHost,
+    )
+
+    assert ExportedWorkerExecutionError is WorkerExecutionError
+    assert ExportedWorkerLaunchSpec is WorkerLaunchSpec
+    assert ExportedWorkerProcessHost is WorkerProcessHost
+    assert WorkerHostHealth.__name__ == "WorkerHostHealth"
