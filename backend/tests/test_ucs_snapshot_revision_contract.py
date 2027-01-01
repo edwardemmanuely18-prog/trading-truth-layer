@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import json
+from types import SimpleNamespace
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from app.core.db import Base
 from app.models.ucs_claim_snapshot_revision import (
@@ -21,7 +24,105 @@ from app.services.claim_operations_v2.snapshot_revision_repository import (
     load_snapshot_request,
     _latest_snapshot_revision_identity,
     _revision_resolution,
+    _orjson_jsonb_dumps,
+    _jsonb_insert_parameter,
+    _insert_snapshot_revision_postgresql,
 )
+
+
+
+
+def test_revision_jsonb_encoder_preserves_production_sized_canonical_bundle():
+    # Match the observed 11.23 MB Claim 51 revision payload size. Reuse the
+    # source string to keep the fixture itself compact while serialization
+    # still has to emit every record and every repeated canonical value.
+    repeated_payload = "canonical-evidence-" + ("x" * 16_384)
+    bundle = {
+        "bundle_version": 2,
+        "components": [
+            {
+                "component": f"evidence-{index}",
+                "canonical_payload": {
+                    "source_record": repeated_payload,
+                    "record_index": index,
+                    "metadata": {"complete": True, "source": "EVIDENCE_REGISTRY_V2"},
+                },
+            }
+            for index in range(720)
+        ],
+    }
+
+    encoded = _orjson_jsonb_dumps(bundle)
+    assert len(encoded.encode("utf-8")) >= 11 * 1024 * 1024
+    assert json.loads(encoded) == bundle
+
+
+def test_revision_postgresql_insert_uses_per_value_jsonb_serialization():
+    recorded_at = datetime(2027, 1, 1, tzinfo=timezone.utc)
+    bundle = {"evidence": [{"canonical_evidence_id": "ev-1", "value": "complete"}]}
+    trust_projection = {"analytics": {"available": True}, "projection_version": 13}
+    governance_context = {"lifecycle": "DRAFT", "lineage": {"root_claim_id": 101}}
+    revision = SimpleNamespace(
+        snapshot_revision_id="revision-id",
+        workspace_id=7,
+        claim_id=101,
+        version_number=3,
+        revision_number=4,
+        request_id="request-id",
+        operation_id="operation-id",
+        composite_snapshot_id="composite-id",
+        source_claim_hash="a" * 64,
+        supersedes_snapshot_revision_id="previous-revision-id",
+        supersedes_composite_snapshot_id="previous-composite-id",
+        evidence_snapshot_id="evidence-id",
+        performance_snapshot_id="performance-id",
+        verification_snapshot_id="verification-id",
+        generated_at=recorded_at,
+        bundle_json=bundle,
+        trust_projection_json=trust_projection,
+        public_claim_directory_projection_json=None,
+        data_governance_context_json=governance_context,
+        recorded_at=None,
+    )
+
+    class FakeResult:
+        def scalar_one(self):
+            return recorded_at
+
+    class FakeDB:
+        def __init__(self):
+            self.flush_count = 0
+            self.statement = None
+            self.parameters = None
+
+        def flush(self):
+            self.flush_count += 1
+
+        def execute(self, statement, parameters):
+            self.statement = str(statement)
+            self.parameters = parameters
+            return FakeResult()
+
+    db = FakeDB()
+    _insert_snapshot_revision_postgresql(db, revision)
+
+    assert db.flush_count == 1
+    assert "INSERT INTO public.ucs_claim_snapshot_revisions" in db.statement
+    assert "RETURNING recorded_at" in db.statement
+    assert revision.recorded_at == recorded_at
+
+    for field, expected in (
+        ("bundle_json", bundle),
+        ("trust_projection_json", trust_projection),
+        ("data_governance_context_json", governance_context),
+    ):
+        value = db.parameters[field]
+        assert isinstance(value, Jsonb)
+        assert value.obj is expected
+        assert json.loads(_orjson_jsonb_dumps(value.obj)) == expected
+
+    assert db.parameters["public_claim_directory_projection_json"] is None
+    assert _jsonb_insert_parameter(None) is None
 
 
 def test_revision_request_and_event_models_register_on_the_shared_base():
