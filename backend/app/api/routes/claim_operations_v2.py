@@ -3920,7 +3920,6 @@ def get_latest_ucs_claim_materialization_status(
             UCSClaimSnapshotRequest.operation_code == "MATERIALIZE",
         )
         .order_by(
-            UCSClaimSnapshotRequest.updated_at.desc(),
             UCSClaimSnapshotRequest.requested_at.desc(),
             UCSClaimSnapshotRequest.id.desc(),
         )
