@@ -212,6 +212,104 @@ class CapabilityRoutingTests(unittest.TestCase):
         self.assertEqual(plan.unrouteable_requirement_ids, ("trading-records",))
         self.assertTrue(any("MINIMUM_REQUIRED_ROUTE_COUNT_NOT_MET" in reason for item in plan.rejections for reason in item.reason_codes))
 
+    def test_one_source_qualified_alternative_route_satisfies_semantic_or_group(self):
+        source_b = make_source("source-b", "psc-b")
+        alternative_a = make_requirement(
+            requirement_id="portfolio-valuation-institution-a",
+            proof_alternative_group_id="financial:portfolio-valuation",
+            proof_alternative_id="institution-a-raw",
+            source_profile_id="institution-a-profile",
+            source_evidence_profile_version=1,
+            source_schema_version="schema-a-v1",
+            source_adapter_ref="adapter-a:v1",
+        )
+        alternative_b = make_requirement(
+            requirement_id="portfolio-valuation-institution-b",
+            proof_alternative_group_id="financial:portfolio-valuation",
+            proof_alternative_id="institution-b-raw",
+            source_profile_id="institution-b-profile",
+            source_evidence_profile_version=2,
+            source_schema_version="schema-b-v2",
+            source_adapter_ref="adapter-b:v2",
+        )
+        request = make_request(requirement=alternative_a, requirements=(alternative_a, alternative_b))
+        capability_b = make_capability(
+            source_b,
+            metadata={
+                "adapter_ref": "adapter-b:v2",
+                "source_profile_id": "institution-b-profile",
+                "source_evidence_profile_version": 2,
+                "source_schema_version": "schema-b-v2",
+            },
+        )
+        plan = RoutePlanner(
+            AuthorizationFacade(clock=lambda: NOW),
+            CapabilityResolver(clock=lambda: NOW),
+        ).plan(
+            request=request,
+            sources=(source_b,),
+            capabilities=(capability_b,),
+            grants=(make_grant(source_b),),
+        )
+
+        self.assertEqual(len(plan.routes), 1)
+        self.assertEqual(plan.routes[0].requirement_id, alternative_b.requirement_id)
+        self.assertEqual(plan.unrouteable_requirement_ids, ())
+        self.assertEqual(plan.routes[0].metadata["proof_alternative_group_id"], "financial:portfolio-valuation")
+        self.assertEqual(plan.routes[0].metadata["proof_alternative_id"], "institution-b-raw")
+
+    def test_partial_route_does_not_satisfy_or_group_minimum_source_threshold(self):
+        source_b = make_source("source-b", "psc-b")
+        alternative_a = make_requirement(
+            requirement_id="portfolio-valuation-institution-a",
+            proof_alternative_group_id="financial:portfolio-valuation",
+            proof_alternative_id="institution-a-raw",
+            minimum_independent_sources=2,
+            source_profile_id="institution-a-profile",
+            source_evidence_profile_version=1,
+            source_schema_version="schema-a-v1",
+            source_adapter_ref="adapter-a:v1",
+        )
+        alternative_b = make_requirement(
+            requirement_id="portfolio-valuation-institution-b",
+            proof_alternative_group_id="financial:portfolio-valuation",
+            proof_alternative_id="institution-b-raw",
+            minimum_independent_sources=2,
+            source_profile_id="institution-b-profile",
+            source_evidence_profile_version=2,
+            source_schema_version="schema-b-v2",
+            source_adapter_ref="adapter-b:v2",
+        )
+        request = make_request(
+            requirement=alternative_a,
+            requirements=(alternative_a, alternative_b),
+            allow_partial_results=True,
+        )
+        capability_b = make_capability(
+            source_b,
+            metadata={
+                "adapter_ref": "adapter-b:v2",
+                "source_profile_id": "institution-b-profile",
+                "source_evidence_profile_version": 2,
+                "source_schema_version": "schema-b-v2",
+            },
+        )
+        plan = RoutePlanner(
+            AuthorizationFacade(clock=lambda: NOW),
+            CapabilityResolver(clock=lambda: NOW),
+        ).plan(
+            request=request,
+            sources=(source_b,),
+            capabilities=(capability_b,),
+            grants=(make_grant(source_b),),
+        )
+
+        self.assertEqual(len(plan.routes), 1)
+        self.assertEqual(
+            set(plan.unrouteable_requirement_ids),
+            {alternative_a.requirement_id, alternative_b.requirement_id},
+        )
+
     def test_preferred_mode_uses_explicit_policy_not_source_authority(self):
         source_a = make_source("source-a", "psc-a")
         source_b = make_source("source-b", "psc-b")
