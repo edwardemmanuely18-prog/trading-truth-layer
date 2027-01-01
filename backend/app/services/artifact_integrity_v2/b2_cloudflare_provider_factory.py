@@ -4,8 +4,7 @@ from __future__ import annotations
 import os
 import re
 import sys
-import threading
-from typing import Any, Callable, Mapping
+from typing import Any, Callable
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -42,22 +41,11 @@ class B2CloudflareArtifactIntegrityProviderFactory:
     def __init__(
         self,
         *,
-        immutable_store: BackblazeB2ObjectLockBlobStore | None,
+        immutable_store: BackblazeB2ObjectLockBlobStore,
         private_key_provider: CloudflareWorkerEd25519KeyProvider,
-        b2_configuration: dict[str, Any] | None = None,
-        b2_environment: Mapping[str, str] | None = None,
     ) -> None:
         self.immutable_store = immutable_store
         self.private_key_provider = private_key_provider
-        # Credentials/configuration are retained only so the verified startup
-        # client can be released and recreated on the first authorized request.
-        self._b2_configuration = dict(b2_configuration) if b2_configuration is not None else None
-        # Retain the environment mapping, not a second long-lived copy of the
-        # B2 secret. The process environment remains the credential source when
-        # the startup client is released and later recreated.
-        self._b2_environment = b2_environment
-        self._store_lock = threading.RLock()
-        self._closed = False
 
     @classmethod
     def from_environment(cls, environ: dict[str, str] | None = None) -> "B2CloudflareArtifactIntegrityProviderFactory":
@@ -99,30 +87,9 @@ class B2CloudflareArtifactIntegrityProviderFactory:
                 "B2 S3 endpoint must match the configured Backblaze region"
             )
 
-        configuration = {
-            "region": region,
-            "bucket": bucket,
-            "retention_days": retention_days,
-            "endpoint_url": expected_endpoint,
-        }
-        signer = CloudflareWorkerEd25519KeyProvider(worker_url, worker_token)
-        factory = cls(
-            immutable_store=None,
-            private_key_provider=signer,
-            b2_configuration=configuration,
-            b2_environment=source,
-        )
-        factory.immutable_store = factory._create_store()
-        return factory
-
-    def _create_store(self) -> BackblazeB2ObjectLockBlobStore:
-        """Create a B2 client whose bucket settings are verified before use."""
-        configuration = self._b2_configuration
-        if not isinstance(configuration, dict):
-            raise B2CloudflareArtifactIntegrityConfigurationError(
-                "B2 provider configuration is unavailable for client initialization"
-            )
-
+        # These checkpoints isolate the SDK's import cost from client creation
+        # and the live B2 configuration check. They do not import diagnostics
+        # or change the provider's startup/readiness contract.
         _emit_provider_memory_checkpoint("b2_before_sdk_import")
         try:
             import boto3
@@ -133,25 +100,13 @@ class B2CloudflareArtifactIntegrityProviderFactory:
             ) from None
         _emit_provider_memory_checkpoint("b2_sdk_imported")
 
-        environment = self._b2_environment
-        if environment is None:
-            raise B2CloudflareArtifactIntegrityConfigurationError(
-                "B2 credential environment is unavailable for client initialization"
-            )
-        key_id = str(environment.get("TTL_ARTIFACT_INTEGRITY_B2_APPLICATION_KEY_ID", "")).strip()
-        key_secret = str(environment.get("TTL_ARTIFACT_INTEGRITY_B2_APPLICATION_KEY", ""))
-        if not key_id or not key_secret:
-            raise B2CloudflareArtifactIntegrityConfigurationError(
-                "B2 credentials are unavailable for client initialization"
-            )
-
         client = None
         try:
             session = boto3.session.Session()
             client = session.client(
                 "s3",
-                endpoint_url=configuration["endpoint_url"],
-                region_name=configuration["region"],
+                endpoint_url=expected_endpoint,
+                region_name=region,
                 aws_access_key_id=key_id,
                 aws_secret_access_key=key_secret,
                 config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
@@ -159,13 +114,14 @@ class B2CloudflareArtifactIntegrityProviderFactory:
             _emit_provider_memory_checkpoint("b2_client_created")
             store = BackblazeB2ObjectLockBlobStore(
                 client,
-                bucket_name=configuration["bucket"],
-                region_name=configuration["region"],
-                retention_days=configuration["retention_days"],
+                bucket_name=bucket,
+                region_name=region,
+                retention_days=retention_days,
                 verify_bucket_configuration=True,
             )
             _emit_provider_memory_checkpoint("b2_bucket_configuration_verified")
-            return store
+            signer = CloudflareWorkerEd25519KeyProvider(worker_url, worker_token)
+            return cls(immutable_store=store, private_key_provider=signer)
         except (ValueError, PreservationStorageError, B2CloudflareArtifactIntegrityConfigurationError):
             close = getattr(client, "close", None)
             if callable(close):
@@ -179,42 +135,6 @@ class B2CloudflareArtifactIntegrityProviderFactory:
                 "B2 client initialization failed; verify the region-specific endpoint and bucket-restricted app key"
             ) from None
 
-    def _ensure_store(self) -> BackblazeB2ObjectLockBlobStore:
-        """Return the shared runtime store, initializing it once under concurrency."""
-        with self._store_lock:
-            if self._closed:
-                raise B2CloudflareArtifactIntegrityConfigurationError(
-                    "B2 provider factory is closed"
-                )
-            if self.immutable_store is None:
-                candidate = self._create_store()
-                try:
-                    # Re-run the real immutable write/read probe on the recreated
-                    # client before exposing it to an authorized artifact request.
-                    candidate.verify_write_read_capability()
-                    _emit_provider_memory_checkpoint("b2_lazy_storage_probe_verified")
-                except Exception:
-                    close = getattr(candidate, "close", None)
-                    if callable(close):
-                        close()
-                    raise B2CloudflareArtifactIntegrityConfigurationError(
-                        "B2 storage write/read verification failed during lazy client initialization"
-                    ) from None
-                self.immutable_store = candidate
-            return self.immutable_store
-
-    def release_startup_client(self) -> None:
-        """Close the startup-preflight client; retain config for safe lazy recreation."""
-        with self._store_lock:
-            if self._b2_configuration is None or self.immutable_store is None:
-                return
-            store = self.immutable_store
-            self.immutable_store = None
-            close = getattr(store, "close", None)
-            if callable(close):
-                close()
-        _emit_provider_memory_checkpoint("b2_startup_client_released")
-
     def __call__(self, *, session: Any, workspace_id: int, actor_user_id: int, producer: str) -> Any:
         if session is None or not callable(getattr(session, "execute", None)):
             raise B2CloudflareArtifactIntegrityConfigurationError("authorized request database session is required")
@@ -224,17 +144,16 @@ class B2CloudflareArtifactIntegrityProviderFactory:
             raise B2CloudflareArtifactIntegrityConfigurationError("authorized actor identifier is invalid")
         if str(producer or "").strip().upper() not in {"PTL", "IIS", "PROVIDER_REPORTING", "DG_ARCHIVAL"}:
             raise B2CloudflareArtifactIntegrityConfigurationError("unsupported artifact producer")
-        store = self._ensure_store()
         from .request_bootstrap import ArtifactIntegrityProviderBundle
         return ArtifactIntegrityProviderBundle(
-            immutable_store=store,
+            immutable_store=self.immutable_store,
             private_key_provider=self.private_key_provider,
         )
 
     def preflight(self, session_factory: Callable[[], Any]) -> dict[str, str]:
         stage = "bucket_configuration"
         session = None
-        store = self._ensure_store()
+        store = self.immutable_store
         try:
             store.verify_bucket_configuration()
             _emit_provider_memory_checkpoint("preflight_bucket_verified")
@@ -317,13 +236,7 @@ class B2CloudflareArtifactIntegrityProviderFactory:
                     close()
 
     def close(self) -> None:
-        with self._store_lock:
-            self._closed = True
-            store = self.immutable_store
-            self.immutable_store = None
-        close = getattr(store, "close", None)
-        if callable(close):
-            close()
+        self.immutable_store.close()
 
 
 def initialize_artifact_integrity_provider(
@@ -361,10 +274,6 @@ def initialize_artifact_integrity_provider(
     factory = B2CloudflareArtifactIntegrityProviderFactory.from_environment(source)
     try:
         result = factory.preflight(session_factory)
-        # Startup preflight remains mandatory. Release its SDK client afterward;
-        # the first authorized producer request recreates a fresh, bucket-verified
-        # store under a lock, avoiding an idle B2 client during ordinary API use.
-        factory.release_startup_client()
         setattr(app.state, PROVIDER_FACTORY_APP_STATE_ATTR, factory)
     except Exception:
         factory.close()
