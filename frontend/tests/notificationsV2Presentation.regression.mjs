@@ -15,7 +15,7 @@ for (const marker of [
 
 assert.ok(presentation.includes("sourceDomain") && presentation.includes("sourceEventType"));
 assert.ok(presentation.includes("severity"), "severity must control icon treatment separately from category");
-assert.ok(center.includes("getNotificationEventPresentation(item.source_domain"));
+assert.ok(center.includes("getNotificationEventPresentation(") && center.includes("item.source_domain") && center.includes("item.source_event_type"));
 assert.ok(center.includes("presentation.Icon"));
 assert.ok(center.includes("recipient_state === \"UNREAD\" ? \"ring-1 ring-blue-200\" : \"\""));
 assert.ok(center.includes("aria-label={presentation.accessibleLabel}"));
