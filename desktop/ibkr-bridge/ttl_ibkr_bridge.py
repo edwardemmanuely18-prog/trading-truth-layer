@@ -513,11 +513,12 @@ class TTLIBKRBridge:
                     self.stop_event.wait(POLL_RETRY_SECONDS)
         finally:
             self.stop_event.set()
-            if self.adapter is not None:
-                try:
-                    self.adapter.close()
-                except Exception:
-                    LOG.exception("IBKR Gateway adapter cleanup failed")
+            with self.operation_lock:
+                if self.adapter is not None:
+                    try:
+                        self.adapter.close()
+                    except Exception:
+                        LOG.exception("IBKR Gateway adapter cleanup failed")
             self.http.close()
 
     def stop(self) -> None:
