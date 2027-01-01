@@ -4036,7 +4036,7 @@ class SQLAlchemyUCSApplicationPersistence:
         def without_keys(value, keys: tuple[str, ...]):
             result = func.coalesce(value, jsonb_empty_object)
             for key in keys:
-                result = result.op("-")(literal(key))
+                result = result.op("-")(cast(literal(key), String))
             return cast(result, JSONB)
 
         def merge_object(value, updates: Mapping[str, Any]):
