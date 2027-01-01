@@ -16,6 +16,7 @@ import {
 import {
   createImmediateUcsMaterializationProgress,
   expiredMaterializationLease,
+  isRetryableMaterializationStatusError,
 } from "@/lib/ucsMaterializationProgress";
 import { readV2SnapshotDisplayTimezone } from "@/components/claim-operations/v2WorkspaceTimezone";
 import { useWorkspaceTime } from "@/components/WorkspaceTimeProvider";
@@ -1013,6 +1014,8 @@ export default function InternalClaimViewPage() {
       let snapshotRefreshed = false;
       let expiredLeaseRecoveries = 0;
       const maximumExpiredLeaseRecoveries = 2;
+      let consecutiveStatusFetchFailures = 0;
+      const maximumStatusFetchFailures = 12;
       if (!operationId) {
         throw new Error(
           "Materialization was accepted but no operation identifier was returned.",
@@ -1020,12 +1023,42 @@ export default function InternalClaimViewPage() {
       }
 
       while (true) {
-        const status = await api.getUcsV2MaterializationStatus(
-          workspaceId,
-          claimId,
-          operationId,
-          canonicalVersion,
-        );
+        let status: UCSClaimMaterializationResponse;
+        try {
+          status = await api.getUcsV2MaterializationStatus(
+            workspaceId,
+            claimId,
+            operationId,
+            canonicalVersion,
+          );
+          consecutiveStatusFetchFailures = 0;
+        } catch (statusError) {
+          if (
+            !isRetryableMaterializationStatusError(statusError) ||
+            consecutiveStatusFetchFailures >= maximumStatusFetchFailures
+          ) {
+            throw statusError;
+          }
+
+          consecutiveStatusFetchFailures += 1;
+          const retryDelayMs = Math.min(
+            1000 * 2 ** (consecutiveStatusFetchFailures - 1),
+            5000,
+          );
+          setMaterializationProgress((current) =>
+            current
+              ? {
+                  ...current,
+                  status: "RUNNING",
+                  stage: "Reconnecting to materialization",
+                  message:
+                    "The service connection was interrupted. Reconnecting to the existing materialization without submitting another operation.",
+                }
+              : current,
+          );
+          await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+          continue;
+        }
 
         setMaterializationProgress(status);
 
