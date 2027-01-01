@@ -530,6 +530,26 @@ def execute_disposition(
         raise DispositionConflict("Only an approved disposition can be executed.")
     if actor_user_id in {int(row["requested_by_user_id"]), int(row["decided_by_user_id"])}:
         raise DispositionConflict("Execution requires a third independent actor.")
+    approved_until = row.get("approval_expires_at")
+    if approved_until is not None and approved_until.tzinfo is None:
+        approved_until = approved_until.replace(tzinfo=timezone.utc)
+    if row["status"] == "APPROVED" and (approved_until is None or approved_until <= datetime.now(timezone.utc)):
+        db.execute(text("""
+            UPDATE public.ttl_dg_dispositions_v2
+            SET status='REVALIDATION_REQUIRED',updated_by_user_id=:actor,
+                updated_at=clock_timestamp(),version=version+1
+            WHERE workspace_id=:w AND disposition_id=:id
+        """), {"actor": actor_user_id, "w": workspace_id, "id": disposition_id})
+        _append_event(db, workspace_id=workspace_id, disposition_id=disposition_id,
+                      actor_user_id=actor_user_id, event_type="REVALIDATION_REQUIRED",
+                      payload={"blocker": "APPROVAL_EXPIRED", "source_mutation_performed": False})
+        db.commit()
+        return {
+            **get_disposition(db, workspace_id=workspace_id, disposition_id=disposition_id),
+            "execution_enabled": False,
+            "execution_blocker": "APPROVAL_EXPIRED",
+            "source_mutation_performed": False,
+        }
     if row["status"] == "EXECUTION_BLOCKED":
         return {
             **get_disposition(db, workspace_id=workspace_id, disposition_id=disposition_id),
