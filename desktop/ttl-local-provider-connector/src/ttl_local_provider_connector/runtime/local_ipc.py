@@ -575,6 +575,7 @@ class LocalIPCServer:
         self._handler_condition = threading.Condition()
         self._active_handlers = 0
         self._lock = threading.RLock()
+        self._close_lock = threading.Lock()
         self._server: _ThreadedIPCServer | None = None
         self._thread: threading.Thread | None = None
         self._instance_id = str(uuid.uuid4())
@@ -813,45 +814,51 @@ class LocalIPCServer:
         _send_packet(connection, encrypted, limit=IPC_MAX_FRAME_BYTES)
 
     def close(self, *, drain_timeout_seconds: float = 50.0) -> None:
-        if (
-            isinstance(drain_timeout_seconds, bool)
-            or not isinstance(drain_timeout_seconds, (int, float))
-            or not 1.0 <= float(drain_timeout_seconds) <= 180.0
-        ):
-            raise ValueError("IPC drain timeout must be between 1 and 180 seconds.")
-        with self._lock:
-            if self._closed:
-                return
-            self._closing = True
-            server = self._server
-            thread = self._thread
-            shutdown_needed = server is not None and not self._shutdown_started
-            if shutdown_needed:
-                self._shutdown_started = True
-        if shutdown_needed and server is not None:
-            server.shutdown()
-            server.server_close()
+        # Serialize close callers so no second caller can unlink the endpoint
+        # while the first caller is still stopping the accept loop.
+        with self._close_lock:
+            self._close_once(drain_timeout_seconds=drain_timeout_seconds)
+
+    def _close_once(self, *, drain_timeout_seconds: float) -> None:
+            if (
+                isinstance(drain_timeout_seconds, bool)
+                or not isinstance(drain_timeout_seconds, (int, float))
+                or not 1.0 <= float(drain_timeout_seconds) <= 180.0
+            ):
+                raise ValueError("IPC drain timeout must be between 1 and 180 seconds.")
             with self._lock:
-                self._server = None
-                self._thread = None
-        if thread is not None and thread is not threading.current_thread():
-            thread.join(timeout=3.0)
+                if self._closed:
+                    return
+                self._closing = True
+                server = self._server
+                thread = self._thread
+                shutdown_needed = server is not None and not self._shutdown_started
+                if shutdown_needed:
+                    self._shutdown_started = True
+            if shutdown_needed and server is not None:
+                server.shutdown()
+                server.server_close()
+                with self._lock:
+                    self._server = None
+                    self._thread = None
+            if thread is not None and thread is not threading.current_thread():
+                thread.join(timeout=3.0)
 
-        if not self._wait_for_handlers(float(drain_timeout_seconds)):
-            # Leave the endpoint and lock file in place. A retry may finish the
-            # drain; a new instance must never take ownership while handlers run.
-            raise LocalIPCError("ipc_shutdown_active_requests")
+            if not self._wait_for_handlers(float(drain_timeout_seconds)):
+                # Leave the endpoint and lock file in place. A retry may finish the
+                # drain; a new instance must never take ownership while handlers run.
+                raise LocalIPCError("ipc_shutdown_active_requests")
 
-        try:
-            record = read_verified_endpoint(self.endpoint_file, secret=self._secret)
-            if record.get("instance_id") == self._instance_id:
-                self.endpoint_file.unlink(missing_ok=True)
-        except LocalIPCError:
-            pass
-        self._release_instance_lock()
-        with self._lock:
-            self._closed = True
-            self._closing = False
+            try:
+                record = read_verified_endpoint(self.endpoint_file, secret=self._secret)
+                if record.get("instance_id") == self._instance_id:
+                    self.endpoint_file.unlink(missing_ok=True)
+            except LocalIPCError:
+                pass
+            self._release_instance_lock()
+            with self._lock:
+                self._closed = True
+                self._closing = False
 
     def __enter__(self) -> "LocalIPCServer":
         self.start()
@@ -940,7 +947,8 @@ class LocalIPCClient:
         }:
             raise LocalIPCError("ipc_response_invalid")
         if (
-            response.get("schema_version") != IPC_PROTOCOL_VERSION
+            isinstance(response.get("schema_version"), bool)
+            or response.get("schema_version") != IPC_PROTOCOL_VERSION
             or response.get("message_type") != "response"
             or response.get("request_id") != request_id
             or response.get("operation") != operation
@@ -956,7 +964,8 @@ class LocalIPCClient:
     def _perform_handshake(self, connection: socket.socket, endpoint: Mapping[str, Any]) -> bytes:
         hello = _receive_json_packet(connection, limit=IPC_MAX_HANDSHAKE_BYTES)
         if (
-            hello.get("protocol_version") != IPC_PROTOCOL_VERSION
+            isinstance(hello.get("protocol_version"), bool)
+            or hello.get("protocol_version") != IPC_PROTOCOL_VERSION
             or hello.get("endpoint_id") != endpoint["endpoint_id"]
         ):
             raise LocalIPCError("ipc_peer_identity_failed")
@@ -1055,6 +1064,7 @@ class IBKRLocalIPCService:
             secret=secret,
             endpoint_file=endpoint_file,
         )
+        self._lock = threading.RLock()
         self._endpoint: dict[str, Any] | None = None
         self._closed = False
 
@@ -1065,19 +1075,21 @@ class IBKRLocalIPCService:
         return dict(self._endpoint)
 
     def start(self) -> Mapping[str, Any]:
-        if self._closed:
-            raise LocalIPCError("ipc_service_closed")
-        if self._endpoint is not None:
-            raise LocalIPCError("ipc_service_already_started")
-        self._endpoint = self._server.start()
-        return dict(self._endpoint)
+        with self._lock:
+            if self._closed:
+                raise LocalIPCError("ipc_service_closed")
+            if self._endpoint is not None:
+                raise LocalIPCError("ipc_service_already_started")
+            self._endpoint = self._server.start()
+            return dict(self._endpoint)
 
     def close(self) -> None:
-        if self._closed:
-            return
-        self._server.close()
-        self._closed = True
-        self._endpoint = None
+        with self._lock:
+            if self._closed:
+                return
+            self._server.close()
+            self._closed = True
+            self._endpoint = None
 
     def __enter__(self) -> "IBKRLocalIPCService":
         self.start()
