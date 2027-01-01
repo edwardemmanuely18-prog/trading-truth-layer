@@ -798,6 +798,9 @@ class ClaimLifecycleGate:
         }
 
         grouped: dict[str, list[tuple[str, Mapping[str, Any]]]] = {}
+        # A malformed proof descriptor for an active target poisons that target,
+        # but is not itself counted as a second canonical mandatory obligation.
+        blocked_targets: set[str] = set()
         rejected: list[str] = []
         seen_group_ids: set[str] = set()
         claim_token = cls._normalized_token(claim_type)
@@ -857,7 +860,7 @@ class ClaimLifecycleGate:
             ):
                 rejected.append(f"{group_id}: proof group contract is incomplete or does not match this claim")
                 if target and active_target_rows and level == "REQUIRED":
-                    grouped.setdefault(target, []).append((group_id, {"eligible": False}))
+                    blocked_targets.add(target)
                 continue
 
             # The materializer marks unconditional groups required. Conditional
@@ -866,7 +869,7 @@ class ClaimLifecycleGate:
             if (not conditional and required_flag is not True) or (conditional and required_flag is not False):
                 rejected.append(f"{group_id}: proof group required/conditional flags are inconsistent")
                 if active_target_rows:
-                    grouped.setdefault(target, []).append((group_id, {"eligible": False}))
+                    blocked_targets.add(target)
                 continue
 
             matching_policy_rows = []
@@ -900,13 +903,13 @@ class ClaimLifecycleGate:
                     rejected.append(
                         f"{group_id}: proof group does not uniquely match the active canonical requirement role"
                     )
-                    grouped.setdefault(target, []).append((group_id, {"eligible": False}))
+                    blocked_targets.add(target)
                 continue
             if len(matching_policy_rows) != 1:
                 rejected.append(
                     f"{group_id}: proof group matches multiple active canonical obligations and is ambiguous"
                 )
-                grouped.setdefault(target, []).append((group_id, {"eligible": False}))
+                blocked_targets.add(target)
                 continue
 
             if target not in reported_missing:
@@ -982,9 +985,13 @@ class ClaimLifecycleGate:
         resolved_targets: set[str] = set()
         resolved_count = 0
         for target, group_rows in sorted(grouped.items()):
-            # Every active group for one semantic target must pass. This preserves
-            # AND between distinct mandatory groups even where their display label
-            # is the same.
+            # Malformed competing descriptors poison the semantic target. They do
+            # not create a second canonical obligation, but they cannot disappear
+            # beside a valid sibling and weaken AND semantics.
+            if target in blocked_targets:
+                continue
+            # Every valid active group for one semantic target must pass. This
+            # preserves AND between distinct mandatory groups with the same label.
             if not group_rows or not all(row.get("eligible") is True for _, row in group_rows):
                 continue
             resolved_targets.add(target)
