@@ -36,6 +36,9 @@ for (const routeName of [
 ]) assert.ok(routes.includes("def " + routeName + "("), "Missing backend handler " + routeName);
 
 assert.match(panel, /<DataGovernanceArchiveDispositionPanel key=\{workspaceId\} workspaceId=\{workspaceId\} permissions=\{data\.permissions\} \/>/);
+// Internal DG phase identifiers stay in contracts/tests, not user-facing Settings labels.
+assert.doesNotMatch(panel, /DG-\d{2}/, "Data Governance controls must not show internal DG phase identifiers.");
+assert.doesNotMatch(operations, /DG-\d{2}/, "Archive and disposition headings must not show internal DG phase identifiers.");
 assert.match(operations, /workspace_id !== workspaceId/);
 assert.match(operations, /activeWorkspaceId\.current !== workspaceId/);
 assert.match(operations, /archivePage\.next_offset/);

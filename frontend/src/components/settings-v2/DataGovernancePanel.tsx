@@ -498,9 +498,9 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
         <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
           {[
             { name: "Record-level retention evaluation", state: data?.controls.record_level_retention_evaluation },
-            { name: "Preservation-hold management · DG-08", state: data?.controls.preservation_hold_management },
-            { name: "Verified record archival · DG-09", state: data?.controls.archival_execution },
-            { name: "Controlled disposition review · DG-10", state: data?.controls.controlled_disposition },
+            { name: "Preservation-hold management", state: data?.controls.preservation_hold_management },
+            { name: "Verified record archival", state: data?.controls.archival_execution },
+            { name: "Controlled disposition review", state: data?.controls.controlled_disposition },
             { name: "Automatic disposition", state: data?.controls.automatic_disposition ? "ENABLED" : "DISABLED" },
           ].map((control) => <div key={control.name} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
             <p className="text-[10px] font-medium leading-4 text-slate-600">{control.name}</p>
