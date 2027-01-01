@@ -132,7 +132,7 @@ def test_revision_postgresql_insert_uses_per_value_jsonb_serialization():
     import re
 
     column_match = re.search(
-        r"INSERT INTO public\\.ucs_claim_snapshot_revisions \\((.*?)\\)\\s+VALUES",
+        r"INSERT INTO public\.ucs_claim_snapshot_revisions \((.*?)\)\s+VALUES",
         db.statement,
         flags=re.DOTALL,
     )
