@@ -66,11 +66,22 @@ class ProviderBootstrap:
                 (),
             )
 
+            engine_name = getattr(engine, "name", None)
+            if callable(engine_name):
+                engine_name = engine_name()
+            if engine_name is None or not str(engine_name).strip():
+                raise ValueError(
+                    f"Acquisition engine '{engine.__class__.__name__}' has no name."
+                )
+
             for provider in providers:
+                provider_name = getattr(provider, "name", provider)
+                if callable(provider_name):
+                    provider_name = provider_name()
 
                 self.runtime.register_provider(
-                    name=provider.name,
-                    engine=engine.name,
+                    name=str(provider_name),
+                    engine=str(engine_name),
                     provider=provider,
                 )
 
