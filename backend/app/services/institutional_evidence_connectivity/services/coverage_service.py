@@ -92,6 +92,8 @@ class CoverageService:
                     proof_alternative_group_id=requirement.proof_alternative_group_id,
                     proof_alternative_id=requirement.proof_alternative_id,
                     minimum_independent_sources=requirement.minimum_independent_sources,
+                    source_metric_policy=requirement.source_metric_policy.value,
+                    required_source_metric_keys=requirement.accepted_source_metric_keys,
                 ))
         # Every requested requirement appears in coverage, including requirements for
         # which no authorized route/result exists. Missing acquisition is not invisible.
@@ -128,6 +130,8 @@ class CoverageService:
                 proof_alternative_group_id=requirement.proof_alternative_group_id,
                 proof_alternative_id=requirement.proof_alternative_id,
                 minimum_independent_sources=requirement.minimum_independent_sources,
+                source_metric_policy=requirement.source_metric_policy.value,
+                required_source_metric_keys=requirement.accepted_source_metric_keys,
             ))
         return tuple(items)
 
