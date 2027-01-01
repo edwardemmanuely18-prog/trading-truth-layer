@@ -7,7 +7,11 @@ from typing import Any
 
 _MODULE_GROUPS: dict[str, tuple[str, ...]] = {
     "routes": ("app.api.routes.",),
-    "pdf": ("app.services.pdf.",),
+    "pdf": (
+        "app.services.pdf.",
+        "app.services.reporting_v2.",
+        "app.api.routes.reports",
+    ),
     "claim_ops": ("app.services.claim_operations_v2",),
     "trust_intelligence": ("app.services.trust_intelligence_v2.",),
     "analytics_v2": ("app.services.analytics_v2.",),
@@ -18,6 +22,17 @@ _MODULE_GROUPS: dict[str, tuple[str, ...]] = {
         "app.api.routes.ptl_",
     ),
     "artifact_integrity": ("app.services.artifact_integrity_v2.",),
+    "numpy": ("numpy",),
+    "pandas": ("pandas",),
+    "pillow": ("PIL",),
+    "playwright": ("playwright",),
+    "reportlab": ("reportlab",),
+    "boto": ("boto3", "botocore"),
+    "grpc": ("grpc",),
+    "twisted": ("twisted",),
+    "lxml": ("lxml",),
+    "yfinance": ("yfinance",),
+    "ib_insync": ("ib_insync",),
 }
 
 
@@ -121,32 +136,38 @@ class ProcessMemoryRequestTelemetryMiddleware:
                     status_code = None
             await send(message)
 
-        await self.app(scope, receive, capture_status)
+        error_type: str | None = None
+        try:
+            await self.app(scope, receive, capture_status)
+        except Exception as exc:
+            error_type = type(exc).__name__
+            raise
+        finally:
+            memory_after = process_memory_snapshot()
+            if memory_before is None or memory_after is None:
+                return
 
-        memory_after = process_memory_snapshot()
-        if memory_before is None or memory_after is None:
-            return
+            rss_before = memory_before.get("rss_mib")
+            rss_after = memory_after.get("rss_mib")
+            if rss_before is None or rss_after is None:
+                return
 
-        rss_before = memory_before.get("rss_mib")
-        rss_after = memory_after.get("rss_mib")
-        if rss_before is None or rss_after is None:
-            return
+            rss_delta = round(rss_after - rss_before, 2)
+            if rss_delta < self.min_delta_mib and rss_after < self.high_rss_mib:
+                return
 
-        rss_delta = round(rss_after - rss_before, 2)
-        if rss_delta < self.min_delta_mib and rss_after < self.high_rss_mib:
-            return
-
-        route = scope.get("route")
-        route_template = getattr(route, "path", None) or "unmatched"
-        route_template = str(route_template)[:160]
-        method = str(scope.get("method") or "UNKNOWN").upper()[:12]
-        duration_ms = round((time.perf_counter() - started_at) * 1000.0, 2)
-        peak_rss = memory_after.get("peak_rss_mib", "unavailable")
-        print(
-            "[PROCESS_MEMORY][REQUEST] "
-            f"method={method} route={route_template} status={status_code or 'unknown'} "
-            f"rss_before_mib={rss_before} rss_after_mib={rss_after} "
-            f"rss_delta_mib={rss_delta} peak_rss_mib={peak_rss} "
-            f"duration_ms={duration_ms}",
-            flush=True,
-        )
+            route = scope.get("route")
+            route_template = getattr(route, "path", None) or "unmatched"
+            route_template = str(route_template)[:160]
+            method = str(scope.get("method") or "UNKNOWN").upper()[:12]
+            duration_ms = round((time.perf_counter() - started_at) * 1000.0, 2)
+            peak_rss = memory_after.get("peak_rss_mib", "unavailable")
+            print(
+                "[PROCESS_MEMORY][REQUEST] "
+                f"method={method} route={route_template} status={status_code or 'unknown'} "
+                f"error_type={error_type or 'none'} "
+                f"rss_before_mib={rss_before} rss_after_mib={rss_after} "
+                f"rss_delta_mib={rss_delta} peak_rss_mib={peak_rss} "
+                f"duration_ms={duration_ms}",
+                flush=True,
+            )
