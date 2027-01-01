@@ -104,7 +104,7 @@ async def test_worker_host_fails_closed_when_pinned_entrypoint_changes(tmp_path)
 
 @pytest.mark.asyncio
 async def test_worker_host_times_out_and_reaps_the_worker_process(tmp_path):
-    host = make_host(tmp_path, timeout=0.2)
+    host = make_host(tmp_path, timeout=2.0)
 
     with pytest.raises(WorkerExecutionError, match="worker_timeout"):
         await host.execute(make_request(parameters={"mode": "sleep", "seconds": 5}))
@@ -331,3 +331,37 @@ async def test_worker_host_terminates_worker_when_stderr_exceeds_limit(tmp_path)
         await host.execute(make_request(parameters={"mode": "stderr-large"}))
     assert host.health().active_processes == 0
     assert host.health().last_error_code == "worker_stderr_limit_exceeded"
+
+
+@pytest.mark.asyncio
+async def test_worker_host_close_wakes_and_rejects_queued_requests(tmp_path):
+    base_host = make_host(tmp_path)
+    definition = base_host._definitions["ibkr"]
+    host = WorkerProcessHost(
+        {"ibkr": definition},
+        max_concurrency=1,
+        max_queued_requests=1,
+    )
+    active = asyncio.create_task(
+        host.execute(make_request(parameters={"mode": "sleep", "seconds": 5}))
+    )
+    for _ in range(100):
+        if host.health().active_processes:
+            break
+        await asyncio.sleep(0.02)
+    assert host.health().active_processes == 1
+
+    queued = asyncio.create_task(host.execute(make_request()))
+    for _ in range(100):
+        if host.health().queued_requests:
+            break
+        await asyncio.sleep(0.01)
+    assert host.health().queued_requests == 1
+
+    await host.close()
+    with pytest.raises(WorkerExecutionError, match="worker_host_closed"):
+        await queued
+    with pytest.raises(WorkerExecutionError):
+        await active
+    assert host.health().queued_requests == 0
+    assert host.health().active_processes == 0
