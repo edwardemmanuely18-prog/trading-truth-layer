@@ -99,8 +99,20 @@ class ProviderManifest:
     def from_mapping(cls, data: Mapping[str, Any]) -> "ProviderManifest":
         if not isinstance(data, Mapping):
             raise ProviderManifestError("Provider manifest must be a JSON object.")
-        if data.get("schema_version") != 1:
+        if isinstance(data.get("schema_version"), bool) or data.get("schema_version") != 1:
             raise ProviderManifestError("Unsupported provider manifest schema version.")
+        allowed_fields = {
+            "schema_version", "manifest_id", "pack_id", "provider_id", "engine_id",
+            "plugin_id", "plugin_version", "connector_protocol_version",
+            "supported_platforms", "integration_modes", "operations",
+            "evidence_categories", "required_permissions", "user_consent_required",
+            "access_mode", "worker_isolation", "artifact",
+        }
+        unknown_fields = set(data) - allowed_fields
+        if unknown_fields:
+            raise ProviderManifestError(
+                f"Provider manifest contains unsupported fields: {sorted(unknown_fields)}"
+            )
         manifest_id = _required_string(data, "manifest_id")
         if manifest_id != "ttl.provider-pack-plugin":
             raise ProviderManifestError("Unsupported provider manifest identifier.")
@@ -141,6 +153,8 @@ class ProviderManifest:
         artifact = data.get("artifact")
         if not isinstance(artifact, Mapping):
             raise ProviderManifestError("Provider manifest artifact metadata is missing.")
+        if set(artifact) != {"sha256", "signature"}:
+            raise ProviderManifestError("Provider manifest artifact metadata has unsupported fields.")
         digest = _required_string(artifact, "sha256", limit=64).lower()
         if not _SHA256_PATTERN.fullmatch(digest):
             raise ProviderManifestError("Provider manifest artifact SHA-256 is invalid.")
@@ -148,6 +162,8 @@ class ProviderManifest:
         signature = artifact.get("signature")
         if not isinstance(signature, Mapping):
             raise ProviderManifestError("Provider manifest detached signature metadata is missing.")
+        if set(signature) != {"key_id", "algorithm", "value"}:
+            raise ProviderManifestError("Provider manifest signature metadata has unsupported fields.")
         key_id = _required_string(signature, "key_id", limit=96)
         algorithm = _required_string(signature, "algorithm", limit=32)
         signature_value = _required_string(signature, "value", limit=128)
