@@ -509,22 +509,28 @@ class TTLIBKRBridge:
             self.http.close()
             return
 
-        try:
-            if self.config.get("local_ipc_enabled") is True:
+        if self.config.get("local_ipc_enabled") is True:
+            try:
                 self.local_ipc_service = IBKRLocalIPCService(self)
                 endpoint = self.local_ipc_service.start()
                 LOG.info(
                     "Authenticated local provider IPC started on 127.0.0.1:%s",
                     endpoint["port"],
                 )
-        except Exception as exc:
-            LOG.error(
-                "Authenticated local provider IPC could not start; bridge startup aborted; error_type=%s",
-                type(exc).__name__,
-            )
-            self.stop_event.set()
-            self.http.close()
-            return
+            except Exception as exc:
+                LOG.error(
+                    "Authenticated local provider IPC could not start; bridge startup aborted; error_type=%s",
+                    type(exc).__name__,
+                )
+                if self.local_ipc_service is not None:
+                    try:
+                        self.local_ipc_service.close()
+                    except Exception:
+                        LOG.exception("Failed to clean up local IPC after startup failure")
+                    self.local_ipc_service = None
+                self.stop_event.set()
+                self.http.close()
+                return
 
         heartbeat = threading.Thread(target=self._heartbeat_loop, name="ttl-ibkr-heartbeat", daemon=True)
         heartbeat.start()
@@ -564,18 +570,24 @@ class TTLIBKRBridge:
                     self.stop_event.wait(POLL_RETRY_SECONDS)
         finally:
             self.stop_event.set()
+            ipc_drained = True
             if self.local_ipc_service is not None:
                 try:
                     self.local_ipc_service.close()
                 except Exception:
-                    LOG.exception("Authenticated local provider IPC cleanup failed")
-                self.local_ipc_service = None
-            with self.operation_lock:
-                if self.adapter is not None:
-                    try:
-                        self.adapter.close()
-                    except Exception:
-                        LOG.exception("IBKR Gateway adapter cleanup failed")
+                    ipc_drained = False
+                    LOG.exception("Authenticated local provider IPC did not drain; leaving Gateway adapter untouched")
+                if ipc_drained:
+                    self.local_ipc_service = None
+            # Never close the native IBKR adapter beneath an IPC handler which
+            # failed to drain. The process supervisor will tear it down on exit.
+            if ipc_drained:
+                with self.operation_lock:
+                    if self.adapter is not None:
+                        try:
+                            self.adapter.close()
+                        except Exception:
+                            LOG.exception("IBKR Gateway adapter cleanup failed")
             self.http.close()
 
     def stop(self) -> None:
