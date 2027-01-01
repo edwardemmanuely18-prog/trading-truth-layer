@@ -45,7 +45,7 @@ ALTER TABLE public.ttl_notification_delivery_outbox_v2
 ALTER TABLE public.ttl_notification_delivery_outbox_v2
     ADD CONSTRAINT ck_ttl_notification_provider_delivery_status_v2
     CHECK (provider_delivery_status IS NULL OR provider_delivery_status IN (
-        'DELIVERED','DELIVERY_DELAYED','BOUNCED','COMPLAINED'
+        'DELIVERED','DELIVERY_DELAYED','BOUNCED','COMPLAINED','SUPPRESSED'
     ));
 
 CREATE TABLE public.ttl_notification_resend_events_v2 (
@@ -67,7 +67,7 @@ CREATE TABLE public.ttl_notification_resend_events_v2 (
     CONSTRAINT ck_ttl_notification_resend_message_id_v2
         CHECK (provider_message_id ~ '^[A-Za-z0-9._:-]{1,128}$'),
     CONSTRAINT ck_ttl_notification_resend_event_type_v2
-        CHECK (event_type IN ('email.delivered','email.delivery_delayed','email.bounced','email.complained')),
+        CHECK (event_type IN ('email.delivered','email.delivery_delayed','email.bounced','email.complained','email.suppressed')),
     CONSTRAINT ck_ttl_notification_resend_recipient_hash_v2
         CHECK (recipient_sha256 ~ '^[0-9a-f]{64}$'),
     CONSTRAINT ck_ttl_notification_resend_payload_hash_v2
@@ -86,7 +86,7 @@ CREATE TABLE public.ttl_notification_email_suppressions_v2 (
     CONSTRAINT ck_ttl_notification_email_suppression_hash_v2
         CHECK (recipient_sha256 ~ '^[0-9a-f]{64}$'),
     CONSTRAINT ck_ttl_notification_email_suppression_reason_v2
-        CHECK (suppression_reason IN ('HARD_BOUNCE','COMPLAINT'))
+        CHECK (suppression_reason IN ('HARD_BOUNCE','COMPLAINT','PROVIDER_SUPPRESSED'))
 );
 
 ALTER TABLE public.ttl_notification_resend_events_v2 ENABLE ROW LEVEL SECURITY;
@@ -135,10 +135,11 @@ BEGIN
        OR p_recipient_sha256 IS NULL OR p_recipient_sha256 !~ '^[0-9a-f]{64}$'
        OR p_payload_sha256 IS NULL OR p_payload_sha256 !~ '^[0-9a-f]{64}$'
        OR p_provider_occurred_at IS NULL
-       OR (p_suppression_reason IS NOT NULL AND p_suppression_reason NOT IN ('HARD_BOUNCE','COMPLAINT'))
+       OR (p_suppression_reason IS NOT NULL AND p_suppression_reason NOT IN ('HARD_BOUNCE','COMPLAINT','PROVIDER_SUPPRESSED'))
        OR (p_event_type='email.complained' AND p_suppression_reason IS DISTINCT FROM 'COMPLAINT')
+       OR (p_event_type='email.suppressed' AND p_suppression_reason IS DISTINCT FROM 'PROVIDER_SUPPRESSED')
        OR (p_event_type='email.bounced' AND p_suppression_reason NOT IN ('HARD_BOUNCE') AND p_suppression_reason IS NOT NULL)
-       OR (p_event_type NOT IN ('email.bounced','email.complained') AND p_suppression_reason IS NOT NULL) THEN
+       OR (p_event_type NOT IN ('email.bounced','email.complained','email.suppressed') AND p_suppression_reason IS NOT NULL) THEN
         RAISE EXCEPTION 'NOTIFICATIONS_RESEND_WEBHOOK_ARGUMENT_INVALID';
     END IF;
 
@@ -199,6 +200,7 @@ BEGIN
                     WHEN 'email.delivery_delayed' THEN 'DELIVERY_DELAYED'
                     WHEN 'email.bounced' THEN 'BOUNCED'
                     WHEN 'email.complained' THEN 'COMPLAINED'
+                    WHEN 'email.suppressed' THEN 'SUPPRESSED'
                END
                ELSE o.provider_delivery_status
            END,
