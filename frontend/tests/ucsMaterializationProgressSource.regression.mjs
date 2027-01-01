@@ -105,8 +105,12 @@ assert.match(api, /compact_snapshot/ ,
   "the claim GET API must expose the opt-in compact snapshot parameter");
 assert.match(api, /getLatestUcsV2MaterializationStatus/,
   "the frontend API must expose durable latest-status recovery");
-assert.match(page, /snapshot_available && response\?\.state\.materialized !== false/,
-  "Plane B presentation must require the authoritative available current snapshot");
+assert.match(page, /const materialized = response\?\.metadata\.snapshot_available === true/,
+  "Plane B presentation must use the canonical current-snapshot availability flag directly");
+assert.match(page, /verification\?\.certificate_id/,
+  "the locked TVS certificate card must render the canonical certificate identifier");
+assert.match(page, /CERTIFICATE NOT EXPOSED/,
+  "the certificate card must retain an explicit not-exposed state when canonical TVS has no ID");
 
 console.log("PASS  optimistic progress and two-frame paint barrier precede a single materialization POST");
 console.log("PASS  shared monitor retries the same operation and recovers expired leases safely");
