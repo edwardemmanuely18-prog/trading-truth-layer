@@ -1329,8 +1329,15 @@ def _run_materialization_operation(
                 progress_phase != last_durable_progress_phase
                 or progress_percent >= last_durable_progress_percent + 5
             )
-            # Keep stage-13 persistence and completion atomic with revision append.
-            if stage_index < 13 and durable_progress_due:
+            # Stage 13 commits the immutable revision and completes the durable
+            # request. Temporal Trust synchronization after that point remains
+            # local progress and must not append a lease-fenced event to a
+            # request that is already COMPLETED.
+            if (
+                stage_index < 13
+                and progress_phase != "temporal_trust"
+                and durable_progress_due
+            ):
                 _persist_materialization_progress_event(
                     workspace_id=workspace_id,
                     request_id=revision_request_id,
