@@ -76,6 +76,11 @@ class ProviderRecord:
 
     metadata: Dict[str, Any] = field(default_factory=dict)
 
+    # Descriptive canonical identity; not certification, adapter readiness,
+    # entitlement or workspace connection state.
+    provider_id: str | None = None
+    engine_id: str | None = None
+
 
 # ============================================================
 # Statistics
