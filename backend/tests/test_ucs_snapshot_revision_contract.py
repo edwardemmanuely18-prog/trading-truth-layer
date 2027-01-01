@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from sqlalchemy import inspect as sa_inspect
 
 from app.core.db import Base
 from app.models.ucs_claim_snapshot_revision import (
@@ -455,6 +456,83 @@ def test_append_revision_is_idempotent_monotonic_and_preserves_legacy_snapshot()
         assert supersedes == "legacy-composite-v1"
         second_prior = db.execute(text("SELECT supersedes_snapshot_revision_id FROM ucs_claim_snapshot_revisions WHERE revision_number = 2")).scalar_one()
         assert second_prior == first.snapshot_revision_id
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_append_revision_can_return_identity_without_retaining_bundle_payload():
+    engine, db = _snapshot_revision_test_session()
+    try:
+        reservation = _reserve_test_request(db)
+        transition_snapshot_request(
+            db,
+            workspace_id=7,
+            request_id=reservation.request_id,
+            target_status="RUNNING",
+            actor_user_id=501,
+        )
+        canonical_bundle = {
+            "bundle_version": 3,
+            "claim": {"id": 101, "scope": {"period": "2026-10"}},
+            "claim_intelligence": {
+                "claim_evidence_intelligence": [
+                    {"evidence_id": f"evidence-{index}", "detail": "x" * 128}
+                    for index in range(128)
+                ]
+            },
+        }
+
+        written = append_snapshot_revision(
+            db,
+            workspace_id=7,
+            request_id=reservation.request_id,
+            source_claim_hash="a" * 64,
+            bundle_json=canonical_bundle,
+            actor_user_id=501,
+            include_bundle_json=False,
+        )
+
+        assert written.snapshot_revision_id == reservation.deterministic_revision_id
+        assert written.materialization_revision == 1
+        assert written.bundle_json == {}
+
+        row = (
+            db.query(UCSClaimSnapshotRevision)
+            .filter(
+                UCSClaimSnapshotRevision.snapshot_revision_id
+                == written.snapshot_revision_id
+            )
+            .one()
+        )
+        assert "bundle_json" in sa_inspect(row).unloaded
+
+        # Compact write results and an expired ORM attribute must not change
+        # the immutable JSONB content persisted by the same append operation.
+        persisted_bundle = row.bundle_json
+        assert persisted_bundle == canonical_bundle
+
+        resolved = resolve_current_snapshot(
+            db,
+            workspace_id=7,
+            claim_id=101,
+            version_number=3,
+        )
+        assert resolved is not None
+        assert resolved.snapshot_revision_id == written.snapshot_revision_id
+        assert resolved.bundle_json == canonical_bundle
+
+        replay = append_snapshot_revision(
+            db,
+            workspace_id=7,
+            request_id=reservation.request_id,
+            source_claim_hash="a" * 64,
+            bundle_json={"bundle_version": "must-not-replace"},
+            actor_user_id=501,
+            include_bundle_json=False,
+        )
+        assert replay.snapshot_revision_id == written.snapshot_revision_id
+        assert replay.bundle_json == {}
     finally:
         db.close()
         engine.dispose()
