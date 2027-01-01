@@ -149,6 +149,9 @@ export function assertProviderEngineMatches(
 ): ResolvedProviderIdentity {
   const identity = resolveProviderIdentity(provider, engine);
   if (!identity) throw new UnknownProviderIdentityError(provider);
+  if (identity.kind === "transport") {
+    throw new ProviderTransportIdentityError(provider, identity.transport_id);
+  }
   if (formEngine(identity.engine_id) !== engine) {
     throw new Error(`Provider '${provider}' is not owned by engine '${engine}'.`);
   }
