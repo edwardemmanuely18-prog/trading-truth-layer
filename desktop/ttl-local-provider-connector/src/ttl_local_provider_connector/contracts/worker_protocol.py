@@ -27,14 +27,14 @@ _PROVIDER_ID = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _REFERENCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 _SECRET_KEYS = frozenset({
     "password", "secret", "access_token", "refresh_token", "bearer_token",
-    "authorization", "cookie", "private_key", "api_key", "mfa_code", "otp_code",
+    "authorization", "cookie", "private_key", "api_key", "apikey", "mfa_code", "mf a_code", "otp_code",
 })
 
 
 def _reject_secret_fields(value: Any, *, location: str = "parameters") -> None:
     if isinstance(value, Mapping):
         for raw_key, child in value.items():
-            key = str(raw_key).strip().casefold().replace("-", "_")
+            key = re.sub(r"(?<!^)(?=[A-Z])", "_", str(raw_key).strip()).casefold().replace("-", "_")
             if key in _SECRET_KEYS or key.endswith(("_password", "_secret", "_token")):
                 raise WorkerProtocolError(
                     f"Raw credential field is not permitted in worker {location}."
@@ -137,6 +137,12 @@ class WorkerResponse:
             raise WorkerProtocolError("Worker response operation is invalid.")
         if self.outcome not in {"succeeded", "failed", "unsupported", "authorization_required"}:
             raise WorkerProtocolError("Worker response outcome is invalid.")
+        if not isinstance(self.completed_at, str) or not self.completed_at.strip() or len(self.completed_at) > 64:
+            raise WorkerProtocolError("Worker response completed_at is invalid.")
+        try:
+            datetime.fromisoformat(self.completed_at.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise WorkerProtocolError("Worker response completed_at must be ISO 8601.") from exc
         if not isinstance(self.verified, bool):
             raise WorkerProtocolError("Worker response verified flag must be boolean.")
         if self.outcome != "succeeded" and self.verified:
