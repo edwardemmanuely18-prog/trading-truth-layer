@@ -4213,7 +4213,10 @@ class SQLAlchemyUCSApplicationPersistence:
         )
         compact_inventory = case(
             (
-                func.jsonb_typeof(projected_inventory_source) == "object",
+                and_(
+                    func.jsonb_typeof(projected_inventory_source) == "object",
+                    projected_inventory_source != jsonb_empty_object,
+                ),
                 projected_inventory_preview,
             ),
             else_=raw_inventory_preview,
