@@ -368,13 +368,20 @@ def create_disposition_request(
 
     idem_hash = _hex_digest(idem)
     existing = db.execute(text("""
-        SELECT disposition_id,archive_id,requested_by_user_id
+        SELECT disposition_id,archive_id,requested_by_user_id,request_reason_sha256,
+               legal_basis_type,legal_basis_reference_sha256
         FROM public.ttl_dg_dispositions_v2
         WHERE workspace_id=:w AND idempotency_key_sha256=:idem
     """), {"w": workspace_id, "idem": idem_hash}).mappings().first()
     if existing is not None:
-        if UUID(str(existing["archive_id"])) != archive_id or int(existing["requested_by_user_id"]) != actor_user_id:
-            raise DispositionConflict("Idempotency key is already associated with a different disposition request.")
+        if (
+            UUID(str(existing["archive_id"])) != archive_id
+            or int(existing["requested_by_user_id"]) != actor_user_id
+            or str(existing["request_reason_sha256"]).strip() != _hex_digest(reason)
+            or existing["legal_basis_type"] != basis
+            or str(existing["legal_basis_reference_sha256"]).strip() != _hex_digest(basis_ref)
+        ):
+            raise DispositionConflict("Idempotency key is already bound to another request payload or actor.")
         return get_disposition(db, workspace_id=workspace_id, disposition_id=UUID(str(existing["disposition_id"])))
 
     eligibility, snapshot = _eligibility(db, workspace_id=workspace_id, archive_id=archive_id)
