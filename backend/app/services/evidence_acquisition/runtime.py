@@ -339,7 +339,7 @@ class EvidenceAcquisitionRuntime:
         Remove a provider.
         """
 
-        self._provider_registry.unregister(name)
+        self._provider_registry.unregister(name, engine)
 
         self.statistics.registered_providers = (
             self._provider_registry.statistics().total
@@ -348,12 +348,13 @@ class EvidenceAcquisitionRuntime:
     def provider(
         self,
         name: str,
+        engine: str | None = None,
     ) -> object:
         """
         Retrieve a provider.
         """
 
-        return self._provider_registry.get(name)
+        return self._provider_registry.get(name, engine)
 
     @property
     def providers(self) -> Dict[str, object]:
