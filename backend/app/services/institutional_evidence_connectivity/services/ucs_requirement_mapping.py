@@ -431,6 +431,8 @@ class UCSRequirementMapping:
                 "claim_family": self.claim_family,
                 "pillar_refs": tuple(_token(pillar) for pillar in self.pillar_refs),
                 "conditional_required": bool(self.conditional_required),
+                "applicability_rule_ref": self.applicability_rule_ref,
+                "failure_policy": self.failure_policy,
             },
         )
 
