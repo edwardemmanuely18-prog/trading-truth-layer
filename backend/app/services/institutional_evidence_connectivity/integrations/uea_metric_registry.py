@@ -298,6 +298,9 @@ class UEASourceMetricRegistry:
             source_schema_version=document.get("source_schema_version"),
             source_system_id=document.get("source_system_id"),
             source_native_payload=dict(native_payload),
+            proof_alternative_registry_contracts=tuple(
+                metadata.get("proof_alternative_registry_contracts") or ()
+            ),
             source_environment=str(document.get("source_environment") or "UNKNOWN"),
             source_environment_label=document.get("source_environment_label"),
             metric_definition_id=document.get("metric_definition_id"),
@@ -742,6 +745,21 @@ class UEASourceMetricRegistry:
                 "source_metric_provenance_ref": metric.provenance_ref,
                 "source_native_payload_hash": source_native_payload_hash,
                 "raw_payload_hash": raw_payload_hash,
+                # TTL-approved proof metadata is stored outside source_metric_doc
+                # and source-native payload hashes. It is trusted registry context,
+                # not part of the source's observation identity.
+                "proof_alternative_registry_contracts": tuple(
+                    dict(item) for item in metric.proof_alternative_registry_contracts
+                ),
+                "proof_alternative_contract": (
+                    dict(metric.proof_alternative_contract)
+                    if metric.proof_alternative_contract is not None else None
+                ),
+                "proof_alternative_group_id": metric.proof_alternative_group_id,
+                "proof_alternative_id": metric.proof_alternative_id,
+                "source_profile_id": metric.source_profile_id,
+                "source_evidence_profile_version": metric.source_evidence_profile_version,
+                "source_adapter_ref": metric.source_adapter_ref,
                 "origin": "ACQUISITION",
             }
             metadata = self.metadata_builder.build(
