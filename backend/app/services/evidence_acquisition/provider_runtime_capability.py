@@ -207,26 +207,32 @@ def load_provider_runtime_capability_catalogue() -> dict[str, Any]:
         if item.get("provider_connection_eligible") is not False:
             raise RuntimeError(f"Transport {transport_id!r} cannot be provider-connection eligible.")
         adapter = item.get("adapter") or {}
-        module = str(adapter.get("module") or "").strip()
-        entrypoint = str(adapter.get("entrypoint") or "").strip()
-        source = root / module
-        if not module or not entrypoint or not source.is_file():
-            raise RuntimeError(
-                f"Transport adapter source is missing for {transport_id!r}: {module!r}"
-            )
-        try:
-            parsed = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
-        except (OSError, SyntaxError) as exc:
-            raise RuntimeError(
-                f"Transport adapter source cannot be inspected for {transport_id!r}."
-            ) from exc
-        declared_classes = {
-            node.name for node in ast.walk(parsed) if isinstance(node, ast.ClassDef)
-        }
-        if entrypoint not in declared_classes:
-            raise RuntimeError(
-                f"Transport adapter entrypoint {entrypoint!r} is not declared in {module!r}."
-            )
+        if adapter.get("status") == "absent":
+            if adapter.get("module") is not None or adapter.get("entrypoint") is not None:
+                raise RuntimeError(
+                    f"Absent transport adapter {transport_id!r} must not declare a source."
+                )
+        else:
+            module = str(adapter.get("module") or "").strip()
+            entrypoint = str(adapter.get("entrypoint") or "").strip()
+            source = root / module
+            if not module or not entrypoint or not source.is_file():
+                raise RuntimeError(
+                    f"Transport adapter source is missing for {transport_id!r}: {module!r}"
+                )
+            try:
+                parsed = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+            except (OSError, SyntaxError) as exc:
+                raise RuntimeError(
+                    f"Transport adapter source cannot be inspected for {transport_id!r}."
+                ) from exc
+            declared_classes = {
+                node.name for node in ast.walk(parsed) if isinstance(node, ast.ClassDef)
+            }
+            if entrypoint not in declared_classes:
+                raise RuntimeError(
+                    f"Transport adapter entrypoint {entrypoint!r} is not declared in {module!r}."
+                )
         verification = item.get("verification") or {}
         if verification.get("status") not in VERIFICATION_STATES:
             raise RuntimeError(f"Invalid transport verification state for {transport_id!r}.")
