@@ -321,6 +321,50 @@ export function updateWorkspaceNotificationPolicy(
 }
 
 
+export type WorkspacePublicTrustPreferenceFlags = {
+  public_profile_publication_enabled: boolean;
+  public_report_publication_enabled: boolean;
+  recipient_file_distribution_enabled: boolean;
+  public_artifact_verification_enabled: boolean;
+};
+
+export type WorkspacePublicTrustPreferencesResponse = {
+  workspace_id: number;
+  preferences: WorkspacePublicTrustPreferenceFlags;
+  updated_at: string | null;
+  source: "workspace_preferences" | "safe_system_defaults";
+  permissions: { manage: boolean };
+  safety_controls: {
+    independent_publication_approval_required: true;
+    immutable_disclosure_snapshot_required: true;
+    automatic_publication_enabled: false;
+  };
+};
+
+export type WorkspacePublicTrustPreferencesUpdate = {
+  expected_preferences_updated_at: string | null;
+  change_reason: string;
+} & Partial<WorkspacePublicTrustPreferenceFlags>;
+
+export function getWorkspacePublicTrustPreferences(
+  workspaceId: number,
+): Promise<WorkspacePublicTrustPreferencesResponse> {
+  return apiFetch<WorkspacePublicTrustPreferencesResponse>(
+    `/workspaces/${workspaceId}/settings/v2/public-trust-preferences`,
+    { cache: "no-store" },
+  );
+}
+
+export function updateWorkspacePublicTrustPreferences(
+  workspaceId: number,
+  payload: WorkspacePublicTrustPreferencesUpdate,
+): Promise<WorkspacePublicTrustPreferencesResponse> {
+  return apiFetch<WorkspacePublicTrustPreferencesResponse>(
+    `/workspaces/${workspaceId}/settings/v2/public-trust-preferences`,
+    { method: "PATCH", body: JSON.stringify(payload) },
+  );
+}
+
 /* Workspace Lifecycle V2 — calls the canonical lifecycle routes; no parallel API. */
 export type WorkspaceLifecycleOperationalState = "ACTIVE" | "SUSPENDED" | "QUARANTINED" | "DECOMMISSIONED";
 export type WorkspaceLifecycleRequestType = "SUSPEND" | "RESTORE" | "QUARANTINE" | "RELEASE_QUARANTINE" | "DISPOSITION";

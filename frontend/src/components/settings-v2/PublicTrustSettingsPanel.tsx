@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { getWorkspacePublicTrustPreferences, updateWorkspacePublicTrustPreferences, type WorkspacePublicTrustPreferenceFlags, type WorkspacePublicTrustPreferencesResponse } from "../../lib/workspace-settings-v2-api";
 import {
   listPTLPublicationDrafts,
   listPTLSubjects,
@@ -10,6 +11,33 @@ import {
 } from "../../lib/public-trust-layer-api";
 
 type Props = { workspaceId: number };
+
+const PREFERENCE_ITEMS: Array<{
+  key: keyof WorkspacePublicTrustPreferenceFlags;
+  title: string;
+  description: string;
+}> = [
+  {
+    key: "public_profile_publication_enabled",
+    title: "Public profile publication",
+    description: "Permit eligible institutional and strategy profile publications to enter the existing disclosure-snapshot and independent-approval workflow.",
+  },
+  {
+    key: "public_report_publication_enabled",
+    title: "Public reports and certificates",
+    description: "Permit approved report-publication reviews to proceed to publication. Existing report-specific authorization and review gates remain mandatory.",
+  },
+  {
+    key: "recipient_file_distribution_enabled",
+    title: "Registered-recipient file distribution",
+    description: "Permit individually authorized, time-limited file grants to verified recipient registrations after their existing approval checks.",
+  },
+  {
+    key: "public_artifact_verification_enabled",
+    title: "Public artifact verification",
+    description: "Permit an authorized operator to issue an individual public verification reference for an eligible artifact.",
+  },
+];
 
 function subjectTypeLabel(value: PTLSubject["subject_type"]): string {
   return value.toLowerCase().replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
@@ -62,6 +90,13 @@ export default function PublicTrustSettingsPanel({ workspaceId }: Props) {
   const [subjectsError, setSubjectsError] = useState<string | null>(null);
   const [draftsError, setDraftsError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [preferences, setPreferences] = useState<WorkspacePublicTrustPreferencesResponse | null>(null);
+  const [preferenceDraft, setPreferenceDraft] = useState<WorkspacePublicTrustPreferenceFlags | null>(null);
+  const [preferencesLoading, setPreferencesLoading] = useState(true);
+  const [preferencesSaving, setPreferencesSaving] = useState(false);
+  const [preferencesError, setPreferencesError] = useState<string | null>(null);
+  const [preferencesNotice, setPreferencesNotice] = useState<string | null>(null);
+  const [preferencesChangeReason, setPreferencesChangeReason] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -117,6 +152,69 @@ export default function PublicTrustSettingsPanel({ workspaceId }: Props) {
     return () => { cancelled = true; };
   }, [workspaceId, reloadKey]);
 
+  useEffect(() => {
+    let cancelled = false;
+    setPreferences(null);
+    setPreferenceDraft(null);
+    setPreferencesLoading(true);
+    setPreferencesError(null);
+    setPreferencesNotice(null);
+    getWorkspacePublicTrustPreferences(workspaceId)
+      .then((result) => {
+        if (cancelled) return;
+        if (result.workspace_id !== workspaceId) {
+          setPreferencesError("Public Trust preferences were returned for a different workspace and have been withheld.");
+          return;
+        }
+        setPreferences(result);
+        setPreferenceDraft(result.preferences);
+      })
+      .catch((error) => {
+        if (!cancelled) setPreferencesError(errorMessage(error, "Workspace Public Trust preferences are unavailable."));
+      })
+      .finally(() => {
+        if (!cancelled) setPreferencesLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [workspaceId, reloadKey]);
+
+  const changedPreferences = preferences && preferenceDraft
+    ? PREFERENCE_ITEMS.filter((item) => preferences.preferences[item.key] !== preferenceDraft[item.key]).map((item) => item.key)
+    : [];
+  const canManagePreferences = Boolean(preferences?.permissions.manage);
+
+  async function savePublicTrustPreferences() {
+    if (!preferences || !preferenceDraft || !canManagePreferences || !changedPreferences.length) return;
+    if (preferencesChangeReason.trim().length < 5) {
+      setPreferencesError("Enter a substantive reason of at least five characters before saving.");
+      return;
+    }
+    setPreferencesSaving(true);
+    setPreferencesError(null);
+    setPreferencesNotice(null);
+    try {
+      const payload: Parameters<typeof updateWorkspacePublicTrustPreferences>[1] = {
+        expected_preferences_updated_at: preferences.updated_at,
+        change_reason: preferencesChangeReason.trim(),
+      };
+      for (const key of changedPreferences) {
+        Object.assign(payload, { [key]: preferenceDraft[key] });
+      }
+      const updated = await updateWorkspacePublicTrustPreferences(workspaceId, payload);
+      if (updated.workspace_id !== workspaceId) {
+        throw new Error("The updated Public Trust preferences belong to a different workspace.");
+      }
+      setPreferences(updated);
+      setPreferenceDraft(updated.preferences);
+      setPreferencesChangeReason("");
+      setPreferencesNotice("Workspace Public Trust preferences saved. Existing PTL approval, disclosure and authorization gates remain in force.");
+    } catch (error) {
+      setPreferencesError(errorMessage(error, "Unable to save workspace Public Trust preferences."));
+    } finally {
+      setPreferencesSaving(false);
+    }
+  }
+
   const activeSubjects = subjects.filter((subject) => subject.profile_status === "ACTIVE").length;
   const draftSubjects = subjects.filter((subject) => subject.profile_status === "DRAFT").length;
   const archivedSubjects = subjects.filter((subject) => subject.profile_status === "ARCHIVED").length;
@@ -132,11 +230,87 @@ export default function PublicTrustSettingsPanel({ workspaceId }: Props) {
               This workspace overview reads the existing Public Trust Layer registers. Subject profiles, claim verification, publication approval and recipient disclosure remain governed by their owning PTL workflows.
             </p>
           </div>
-          <button type="button" onClick={() => setReloadKey((value) => value + 1)} disabled={subjectsLoading || draftsLoading} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700 disabled:opacity-50">
+          <button type="button" onClick={() => setReloadKey((value) => value + 1)} disabled={subjectsLoading || draftsLoading || preferencesLoading} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700 disabled:opacity-50">
             Refresh registers
           </button>
         </div>
       </div>
+
+      <section className="rounded-xl border border-slate-200 bg-white p-5" aria-labelledby="public-trust-preferences-heading">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h4 id="public-trust-preferences-heading" className="text-xs font-semibold text-slate-900">Workspace publication and verification preferences</h4>
+            <p className="mt-1 max-w-4xl text-[11px] leading-5 text-slate-500">
+              These are workspace-level ceilings for existing Public Trust workflows. Enabling a preference does not publish a profile, expose a report, issue a recipient grant or create a verification reference by itself.
+            </p>
+          </div>
+          <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[10px] font-semibold text-slate-700">
+            {preferencesLoading ? "Loading" : preferences?.source === "safe_system_defaults" ? "Safe defaults" : "Workspace configured"}
+          </span>
+        </div>
+        {preferencesLoading ? <p role="status" className="mt-4 text-[11px] text-slate-500">Loading workspace Public Trust preferences…</p> : null}
+        {preferencesError ? <p role="alert" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[11px] leading-5 text-amber-900">{preferencesError}</p> : null}
+        {preferencesNotice ? <p role="status" className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-[11px] leading-5 text-emerald-900">{preferencesNotice}</p> : null}
+        {preferenceDraft ? (
+          <div className="mt-4 space-y-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+              {PREFERENCE_ITEMS.map((item) => (
+                <label key={item.key} htmlFor={"ptl-preference-" + item.key} className="flex gap-3 rounded-lg border border-slate-200 p-3">
+                  <input
+                    id={"ptl-preference-" + item.key}
+                    type="checkbox"
+                    checked={preferenceDraft[item.key]}
+                    disabled={!canManagePreferences || preferencesSaving || preferencesLoading}
+                    onChange={(event) => setPreferenceDraft((current) => current ? ({ ...current, [item.key]: event.target.checked }) : current)}
+                    className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300"
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-xs font-semibold text-slate-900">{item.title}</span>
+                    <span className="mt-1 block text-[10px] leading-5 text-slate-500">{item.description}</span>
+                    <span className={"mt-2 inline-block rounded-full border px-2 py-0.5 text-[9px] font-semibold " + (preferenceDraft[item.key] ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-slate-200 bg-slate-50 text-slate-600")}>{preferenceDraft[item.key] ? "Allowed by workspace" : "Disabled by workspace"}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
+              <p className="text-[11px] font-semibold text-amber-950">Mandatory safeguards — cannot be relaxed here</p>
+              <ul className="mt-1 list-disc space-y-1 pl-5 text-[10px] leading-5 text-amber-900">
+                <li>Independent publication approval remains mandatory.</li>
+                <li>An immutable disclosure snapshot remains mandatory for each publication.</li>
+                <li>Automatic publication is never enabled by these preferences.</li>
+                <li>Existing workspace authorization, subject eligibility and commercial entitlements remain mandatory.</li>
+              </ul>
+            </div>
+            {!canManagePreferences ? <p className="text-[10px] text-slate-500">Read-only view. Changing these preferences requires workspace.settings.manage.</p> : (
+              <div className="grid gap-2 border-t border-slate-200 pt-3">
+                <label htmlFor="ptl-preference-change-reason" className="text-[11px] font-semibold text-slate-700">Reason for change</label>
+                <textarea
+                  id="ptl-preference-change-reason"
+                  rows={2}
+                  maxLength={500}
+                  minLength={5}
+                  value={preferencesChangeReason}
+                  onChange={(event) => setPreferencesChangeReason(event.target.value)}
+                  disabled={preferencesSaving || !changedPreferences.length}
+                  placeholder="Explain the institutional decision behind these publication and verification ceilings."
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs disabled:bg-slate-50"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[10px] text-slate-500">{changedPreferences.length ? changedPreferences.length + " unsaved preference change(s)." : "No unsaved changes."} Updates are workspace-scoped and audited.</p>
+                  <button
+                    type="button"
+                    onClick={() => void savePublicTrustPreferences()}
+                    disabled={preferencesSaving || !changedPreferences.length || preferencesChangeReason.trim().length < 5}
+                    className="rounded-lg bg-slate-950 px-4 py-2.5 text-xs font-semibold text-white disabled:bg-slate-300"
+                  >
+                    {preferencesSaving ? "Saving…" : "Save Public Trust preferences"}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : null}
+      </section>
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
@@ -237,7 +411,7 @@ export default function PublicTrustSettingsPanel({ workspaceId }: Props) {
       </section>
 
       <p className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-[11px] leading-5 text-slate-600">
-        No workspace-wide public-publish, automatic-publish or automatic-verification switch is exposed here. A subject profile or draft is not public. Public access remains tied to the specific claim, artifact, audience, purpose, disclosure snapshot, approval and applicable authorization.
+        Workspace preferences can only permit existing public-facing workflows to proceed; they never publish or disclose an item automatically. Every release remains tied to a specific subject or artifact, audience, purpose, disclosure snapshot, independent approval and applicable authorization.
       </p>
     </section>
   );
