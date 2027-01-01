@@ -11,6 +11,9 @@ from app.services.claim_operations_v2.proof_alternative_registry import (
     ProofAlternativeRegistry,
     ProofAlternativeRegistryError,
 )
+from app.services.claim_operations_v2.claim_materialization import ClaimMaterializationService
+from app.services.claim_operations_v2.models import ClaimType
+from types import SimpleNamespace
 
 
 REGISTRY_VERSION = DEFAULT_PROOF_ALTERNATIVE_REGISTRY_VERSION
@@ -283,3 +286,104 @@ def test_unapproved_or_mixed_group_versions_fail_closed():
     assert registry.alternatives_for(
         "FINANCIAL", "PORTFOLIO_VALUATION_ESTABLISHED", group_id="different-group"
     ) == (second,)
+
+
+def test_alternatives_in_one_group_must_share_canonical_requirement_metadata():
+    metadata = {
+        "claim_family": "FINANCIAL",
+        "pillar_refs": ("FINANCIAL",),
+        "conditional_required": False,
+        "requirement_level": "REQUIRED",
+        "requirement_role": "PRIMARY",
+    }
+    first = _alternative(
+        "same-group-primary",
+        source_profile_id="source-profile-a",
+        metadata=metadata,
+    )
+    second = _alternative(
+        "same-group-supporting",
+        source_profile_id="source-profile-b",
+        metadata={**metadata, "requirement_role": "SUPPORTING"},
+    )
+
+    with pytest.raises(ProofAlternativeRegistryError, match="group-level requirement metadata"):
+        ProofAlternativeRegistry(alternatives=(first, second))
+
+
+def test_worker_rebuild_preserves_mandatory_groups_even_when_one_group_has_no_observation():
+    group_metadata = {
+        "claim_family": "FINANCIAL",
+        "pillar_refs": ("FINANCIAL",),
+        "conditional_required": False,
+        "requirement_level": "REQUIRED",
+        "requirement_role": "PRIMARY",
+    }
+    observed = _alternative(
+        "observed-raw",
+        group_id="mandatory-valuation-group-a",
+        metadata=group_metadata,
+        freshness_policy_ref=None,
+        authority_policy_ref=None,
+    )
+    absent = _alternative(
+        "absent-metric",
+        group_id="mandatory-valuation-group-b",
+        proof_kind=PROOF_KIND_SOURCE_METRIC,
+        source_profile_id="absent-source-profile",
+        native_record_types=(),
+        required_fields=(),
+        accepted_metric_keys=("fund_nav_total",),
+        metadata=group_metadata,
+        freshness_policy_ref=None,
+        authority_policy_ref=None,
+    )
+    registry = ProofAlternativeRegistry(alternatives=(observed, absent))
+    selected_descriptor = {
+        "object_kind": "INSTITUTIONAL_SOURCE_RECORD",
+        "native_key": "PORTFOLIO_VALUATION",
+        "native_field_names": ("portfolio_id", "valuation_date", "currency", "value"),
+        "proof_alternative_group_id": observed.group_id,
+        "proof_alternative_id": observed.alternative_id,
+        "proof_alternative_contract": observed.to_payload(),
+        "proof_alternative_registry_contracts": tuple(
+            item.to_payload() for item in registry.alternatives
+        ),
+        "source_profile_id": observed.source_profile_id,
+        "source_evidence_profile_version": observed.source_evidence_profile_version,
+        "source_schema_version": observed.source_schema_version,
+        "source_adapter_ref": observed.source_adapter_ref,
+        "source_adapter_family": "INSTITUTIONAL_SOURCE_ADAPTER",
+        "source_system_id": "source-system-a",
+        "source_payload_hash": "a" * 64,
+        "proof_integrity_valid": True,
+        "proof_authority_valid": True,
+    }
+    record = SimpleNamespace(
+        metadata={
+            "source_native_descriptor": selected_descriptor,
+            "proof_scope_valid": True,
+            "proof_time_coverage_valid": True,
+        },
+        excluded_reasons=(),
+        origin="ACQUISITION",
+        source_engine="INSTITUTIONAL_SOURCE_ADAPTER",
+    )
+    eligibility = SimpleNamespace(records=(record,))
+    materializer = object.__new__(ClaimMaterializationService)
+    materializer.proof_alternative_registry = None
+
+    decisions = materializer._evaluate_proof_alternative_evidence(
+        claim_type=ClaimType.FINANCIAL,
+        eligibility=eligibility,
+        evidence_reasoning_context=None,
+    )
+
+    assert set(decisions) == {observed.group_id, absent.group_id}
+    assert decisions[observed.group_id]["eligible"] is True
+    assert decisions[observed.group_id]["satisfied_alternative_ids"] == (observed.alternative_id,)
+    assert decisions[absent.group_id]["eligible"] is False
+    assert decisions[absent.group_id]["satisfied_alternative_ids"] == ()
+    assert decisions[absent.group_id]["rejected_alternatives"][absent.alternative_id] == (
+        "APPROVED_ALTERNATIVE_EVIDENCE_NOT_OBSERVED",
+    )

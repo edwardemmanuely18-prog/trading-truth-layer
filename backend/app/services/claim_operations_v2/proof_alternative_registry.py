@@ -300,6 +300,7 @@ class ProofAlternativeRegistry:
             set[tuple[Any, ...]],
         ] = {}
         group_ids_by_target: dict[tuple[str, str], set[str]] = {}
+        group_contracts: dict[tuple[str, str, str], tuple[Any, ...]] = {}
         for item in entries:
             if item.registry_version != self.registry_version:
                 raise ProofAlternativeRegistryError(
@@ -312,6 +313,22 @@ class ProofAlternativeRegistry:
             # signature. Keep those as separate AND obligations. Each group is
             # OR internally; callers must identify the group when it is ambiguous.
             key = (item.claim_type, item.target_requirement, item.group_id)
+            metadata = item.metadata or {}
+            group_contract = (
+                _token(metadata.get("claim_family")),
+                _tokens(metadata.get("pillar_refs", ())),
+                bool(metadata.get("conditional_required", False)),
+                _token(metadata.get("requirement_level")),
+                _token(metadata.get("requirement_role")),
+                str(metadata.get("applicability_rule_ref") or "").strip(),
+                str(metadata.get("failure_policy") or "").strip(),
+            )
+            existing_group_contract = group_contracts.get(key)
+            if existing_group_contract is not None and existing_group_contract != group_contract:
+                raise ProofAlternativeRegistryError(
+                    "proof alternative group-level requirement metadata must remain consistent across its alternatives"
+                )
+            group_contracts[key] = group_contract
             proof_shape = (
                 item.source_qualification,
                 item.proof_kind,
