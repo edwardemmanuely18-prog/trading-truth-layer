@@ -6,6 +6,8 @@ on:
       - main
     paths:
       - "backend/app/services/pdf/common/**"
+      - "backend/app/api/routes/reports.py"
+      - "backend/tests/test_reports_lazy_pdf_imports.py"
       - "backend/app/services/pdf/allocator_pdf_service.py"
       - "backend/app/services/pdf/claim_report/**"
       - "backend/app/services/pdf/investigation/**"
@@ -68,6 +70,8 @@ jobs:
       - name: Compile shared reporting and all upgraded report-family surfaces
         run: |
           python -m compileall -q \
+            app/api/routes/reports.py \
+            tests/test_reports_lazy_pdf_imports.py \
             app/services/pdf/common \
             app/services/pdf/allocator_pdf_service.py \
             app/services/pdf/claim_report \
@@ -92,11 +96,41 @@ jobs:
             app/services/reporting_v2/tests/test_contracts.py \
             tests/test_institutional_report_framework_batch.py
 
+      - name: Confirm report routes do not eagerly load PDF renderers
+        run: |
+          python - <<'PY'
+          import sys
+
+          from app.api.routes import reports
+
+          eagerly_loaded = sorted(
+              name
+              for name in sys.modules
+              if name == "reportlab"
+              or name.startswith("reportlab.")
+              or name.startswith("app.services.pdf.")
+          )
+          assert not eagerly_loaded, (
+              "Report routes imported PDF renderer modules during application "
+              f"startup: {eagerly_loaded[:20]}"
+          )
+          assert any(
+              getattr(route, "path", "").endswith("/guidebooks/volume-1/download")
+              for route in reports.router.routes
+          ), "Guidebook volume 1 route was not registered"
+          assert any(
+              getattr(route, "path", "").endswith("/workspace/{workspace_id}/due-diligence/download")
+              for route in reports.router.routes
+          ), "Due diligence PDF route was not registered"
+          print("REPORT_PDF_LAZY_IMPORTS=PASS")
+          PY
+
       - name: Run shared report framework and renderer regressions
         run: |
           python -m pytest -q \
             tests/test_institutional_report_framework_batch.py \
             tests/test_report_registry_storage_quota.py \
+            tests/test_reports_lazy_pdf_imports.py \
             app/services/reporting_v2/tests/test_contracts.py \
             app/services/reporting_v2/tests/test_reportlab_allocator_renderer.py \
             app/services/reporting_v2/tests/test_pdf_renderer.py \
