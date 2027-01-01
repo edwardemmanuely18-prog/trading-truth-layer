@@ -81,9 +81,9 @@ class OSCredentialStore:
             raise CredentialStoreError("The operating-system credential store is unavailable.")
 
         if self.system in {"windows", "win32", "win"}:
-            supported = module == "keyring.backends.windows" and name == "winvaultkeyring"
+            supported = module == "keyring.backends.windows" and name in {"windowsbackend", "winvaultkeyring"}
         elif self.system in {"darwin", "mac", "macos"}:
-            supported = module == "keyring.backends.macos" and name == "keyring"
+            supported = module == "keyring.backends.macos" and name in {"macosbackend", "keyring"}
         else:
             supported = False
 
