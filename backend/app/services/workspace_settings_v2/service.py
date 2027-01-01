@@ -239,15 +239,15 @@ def build_settings_overview(
             "recent_changes": recent_changes if can_read_audit and recent_changes is not None else [],
         },
         # Implementation maturity is distinct from workspace-specific readiness.
-        # Operational means the lifecycle control plane and fail-closed controls
-        # are implemented. A workspace may still be BLOCKED or REVIEW_REQUIRED
-        # for disposition until its own dependency evidence satisfies every gate.
-        # The frontend consumes this server-owned map for all workspaces.
+        # Operational means the product-wide settings control plane, default-off
+        # persistence, page/API authorization, and backend enforcement are deployed.
+        # Each workspace still configures its own values independently; missing
+        # preference rows fail closed. The frontend consumes this server-owned map.
         "implementation_status": {
             "workspace_identity": "operational",
             "institutional_profile": "operational",
             "regional_reporting": "operational",
-            "public_trust_preferences": "partial",
+            "public_trust_preferences": "operational",
             "notifications": "operational",
             "data_governance": "operational",
             "workspace_lifecycle": "operational",
