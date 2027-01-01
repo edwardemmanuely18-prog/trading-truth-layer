@@ -746,10 +746,9 @@ class ClaimLifecycleGate:
         # claim requirements. Evidence Eligibility also reports supporting and
         # optional semantic classes (often UNAVAILABLE); those states are useful
         # diagnostics, but must never be promoted into lifecycle missing labels.
-        active_required_targets = {
-            canonical_evidence_type(getattr(requirement, "evidence_type", ""))
-            for requirement, decision in policy_rows
-            if (
+        active_required_target_counts: dict[str, int] = {}
+        for requirement, decision in policy_rows:
+            if not (
                 cls._normalized_token(getattr(requirement, "level", "")) == "REQUIRED"
                 and getattr(decision, "required", None) is True
                 and (
@@ -762,8 +761,12 @@ class ClaimLifecycleGate:
                         and getattr(decision, "state", "") == "REQUIRED"
                     )
                 )
-            )
-        }
+            ):
+                continue
+            target = canonical_evidence_type(getattr(requirement, "evidence_type", ""))
+            if target:
+                active_required_target_counts[target] = active_required_target_counts.get(target, 0) + 1
+        active_required_targets = set(active_required_target_counts)
         missing_keys = {
             canonical_evidence_type(value)
             for value in missing_required
@@ -997,18 +1000,28 @@ class ClaimLifecycleGate:
         excluded = {
             canonical_evidence_type(value) for value in (excluded_targets or set())
         }
-        unreported_required_targets = (
-            active_required_targets
-            - set(status_by_type)
-            - missing_keys
-            - excluded
+        unreported_required_count = sum(
+            count
+            for target, count in active_required_target_counts.items()
+            if target not in status_by_type
+            and target not in missing_keys
+            and target not in excluded
+        )
+        # Distinct active proof groups for one semantic target remain separate
+        # mandatory obligations (AND). One satisfied sibling cannot erase an
+        # unsatisfied group, and every satisfied group receives distinct credit.
+        additional_active_groups = sum(
+            max(0, len(group_rows) - 1)
+            for target, group_rows in grouped.items()
+            if target in reported_missing and target not in excluded
         )
         raw_missing_count = max(0, int(missing_count or 0))
         unidentified_from_raw = min(
             max(0, raw_missing_count - len(reported_missing)),
-            len(unreported_required_targets),
+            unreported_required_count,
         )
-        base_missing_count = len(reported_missing) + unidentified_from_raw
+        unidentified = max(additional_active_groups, unidentified_from_raw)
+        base_missing_count = len(reported_missing) + unidentified
         resolved_count = min(resolved_count, base_missing_count)
         remaining = tuple(sorted(reported_missing - resolved_targets))
         effective_missing = max(0, base_missing_count - resolved_count)

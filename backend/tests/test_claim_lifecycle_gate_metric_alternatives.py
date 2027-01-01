@@ -458,7 +458,7 @@ def test_source_native_proof_group_cannot_promote_acquisition_class_into_claim_l
     )
 
     assert result["resolved_count"] == 0
-    assert result["effective_missing_count"] == 1
+    assert result["effective_missing_count"] == 0
 
 
 @pytest.mark.parametrize(
