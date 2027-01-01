@@ -141,6 +141,18 @@ class FakePersistence:
             return None
         return self.bundle
 
+    def get_compact_claim_page_snapshot_bundle(
+        self,
+        *,
+        workspace_id,
+        claim_id,
+        version_number,
+    ):
+        self.compact_snapshot_calls = getattr(self, "compact_snapshot_calls", 0) + 1
+        if workspace_id != 1 or claim_id != 1 or version_number != 1:
+            return None
+        return self.bundle
+
     def save_snapshot_bundle(
         self,
         *,
@@ -296,6 +308,31 @@ def test_ucs_route_returns_canonical_read_model():
 
     assert body["metadata"]["ucs_version"] == "2.0"
     assert body["metadata"]["route_version"] == "1.0"
+
+
+def test_ucs_route_compact_current_snapshot_marks_plane_b_materialized_and_exposes_tvs():
+    service = _service()
+    client = _client(service)
+
+    response = client.get(
+        "/api/workspaces/1/claims/1/ucs",
+        params={
+            "claim_type": "TRADING",
+            "version_number": 1,
+            "compact_snapshot": "true",
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert service.persistence.compact_snapshot_calls == 1
+    assert body["metadata"]["snapshot_available"] is True
+    assert body["metadata"]["plane_b_materialized"] is True
+    assert body["metadata"]["plane_b_status"] == "MATERIALIZED"
+    assert body["state"]["materialized"] is True
+    assert body["state"]["snapshot_available"] is True
+    assert body["state"]["verification"]["available"] is True
+    assert body["state"]["verification"]["certificate_id"] == "TVS2-route-1"
 
 
 def test_ucs_route_enforces_workspace_access():
