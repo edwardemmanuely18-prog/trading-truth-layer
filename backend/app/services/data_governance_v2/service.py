@@ -88,6 +88,9 @@ def get_data_governance_overview(
     workspace_id: int,
     can_manage_classifications: bool,
     can_manage_retention: bool,
+    can_request_disposition: bool = False,
+    can_decide_disposition: bool = False,
+    can_execute_disposition: bool = False,
 ) -> dict[str, Any]:
     """Read the global allowlisted catalogue and exact-workspace DG records.
 
@@ -317,12 +320,18 @@ def get_data_governance_overview(
             "read": True,
             "manage_classifications": bool(can_manage_classifications),
             "manage_retention": bool(can_manage_retention),
+            "manage_archival": bool(can_manage_retention),
+            "request_disposition": bool(can_request_disposition),
+            "decide_disposition": bool(can_decide_disposition),
+            "execute_disposition": bool(can_execute_disposition),
         },
         "controls": {
             "record_level_retention_evaluation": "MANUAL_BOUNDED_EVALUATION_AVAILABLE",
+            "preservation_hold_management": "GOVERNED_HOLD_SUBMISSION_APPROVAL_ACTIVATION_AND_RELEASE_AVAILABLE",
+            "archival_execution": "EXPLICIT_VERIFIED_RECORD_ARCHIVAL_AVAILABLE",
+            "controlled_disposition": "REQUEST_AND_INDEPENDENT_DECISION_AVAILABLE_EXECUTION_DISABLED",
             "automatic_disposition": False,
-            "archival_execution": "NOT_AVAILABLE",
-            "preservation_hold_management": "NOT_YET_IMPLEMENTED",
+            "source_disposition_executor": "NO_COMPILED_SOURCE_ADAPTER_REGISTERED",
             "policy_creation_effect": "DRAFT_ONLY_NO_RECORDS_ARE_DELETED_OR_ARCHIVED",
             "retention_policy_governance": "SUBMISSION_INDEPENDENT_DECISION_AND_MANUAL_ACTIVATION",
         },
