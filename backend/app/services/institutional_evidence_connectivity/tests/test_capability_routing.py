@@ -226,5 +226,69 @@ class CapabilityRoutingTests(unittest.TestCase):
         self.assertEqual(plan.routes[0].source_node_id, "source-b")
 
 
+    def test_source_profile_validity_dates_fail_closed(self):
+        from datetime import datetime, timezone
+        from institutional_evidence_connectivity.services.psc_adapter import (
+            _source_profile_validity_date,
+        )
+
+        self.assertIsNone(_source_profile_validity_date(None, field_name="effective_to"))
+        valid = _source_profile_validity_date(
+            "2026-10-01T12:00:00Z", field_name="effective_from"
+        )
+        self.assertEqual(valid, datetime(2026, 10, 1, 12, 0, tzinfo=timezone.utc))
+        for malformed in ("", "not-a-date", "2026-10-01T12:00:00", 42):
+            with self.subTest(value=malformed):
+                with self.assertRaises(ValueError):
+                    _source_profile_validity_date(
+                        malformed, field_name="effective_to"
+                    )
+
+    def test_invalid_profile_validity_date_blocks_psc_capability_projection(self):
+        from types import SimpleNamespace
+        from institutional_evidence_connectivity.services.psc_adapter import (
+            capability_profiles_from_psc,
+        )
+
+        source = make_source()
+        capability = SimpleNamespace(
+            capability_key="psc-cap-institutional",
+            workspace_id=source.workspace_id,
+            evidence_domain="PORTFOLIO_VALUATION",
+            record_types=("NAV_REPORT",),
+            fields=("fund_id", "reporting_period", "currency", "nav_value"),
+            acquisition_engines=(),
+            evidence_basis="TESTED",
+            state="AVAILABLE",
+            discovered_at=NOW,
+            effective_from=None,
+            effective_to=None,
+            historical_coverage={
+                "dispatch_family": "INSTITUTIONAL_SOURCE_ADAPTER",
+                "adapter_ref": "institutional-https-json-v1",
+                "granularities": ("daily",),
+                "capability_discovery_completed": True,
+            },
+            supported_operations=("READ_EVIDENCE",),
+        )
+        profile = SimpleNamespace(
+            workspace_id=source.workspace_id,
+            psc_id=source.psc_id,
+            active=True,
+            version=1,
+            profile_id="institutional-profile-v1",
+            schema_identity="nav-schema-v3",
+            effective_from=None,
+            effective_to="not-a-date",
+        )
+        with self.assertRaisesRegex(ValueError, "effective_to is malformed"):
+            capability_profiles_from_psc(
+                capability,
+                source_node=source,
+                adapter_ref_resolver=lambda _engine: None,
+                source_evidence_profile=profile,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
