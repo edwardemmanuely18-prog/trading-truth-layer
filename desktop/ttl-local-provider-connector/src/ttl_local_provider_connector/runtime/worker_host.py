@@ -148,6 +148,7 @@ class WorkerHostHealth:
     last_started_at: str | None
     last_completed_at: str | None
     last_error_code: str | None
+    queue_limit: int
 
 
 class WorkerProcessHost:
@@ -158,9 +159,13 @@ class WorkerProcessHost:
         definitions: Mapping[str, WorkerLaunchSpec],
         *,
         max_concurrency: int = 4,
+        max_queued_requests: int | None = None,
     ) -> None:
         if isinstance(max_concurrency, bool) or not 1 <= max_concurrency <= 16:
             raise ValueError("Worker host concurrency must be between 1 and 16.")
+        queue_limit = max_concurrency * 4 if max_queued_requests is None else max_queued_requests
+        if isinstance(queue_limit, bool) or not 0 <= queue_limit <= 128:
+            raise ValueError("Worker host queued-request limit must be between 0 and 128.")
         normalized: dict[str, WorkerLaunchSpec] = {}
         for provider_id, definition in definitions.items():
             if not isinstance(definition, WorkerLaunchSpec) or provider_id != definition.provider_id:
@@ -171,6 +176,7 @@ class WorkerProcessHost:
 
         self._definitions = MappingProxyType(normalized)
         self._limit = max_concurrency
+        self._queue_limit = queue_limit
         self._semaphore = asyncio.Semaphore(max_concurrency)
         self._lifecycle_lock = asyncio.Lock()
         self._processes: set[asyncio.subprocess.Process] = set()
@@ -197,6 +203,7 @@ class WorkerProcessHost:
             last_started_at=self._last_started,
             last_completed_at=self._last_completed,
             last_error_code=self._last_error,
+            queue_limit=self._queue_limit,
         )
 
     async def execute(self, request: WorkerRequest) -> WorkerResponse:
@@ -213,6 +220,9 @@ class WorkerProcessHost:
             self._record_failure("operation_not_enabled")
             raise WorkerExecutionError("operation_not_enabled")
 
+        if self._queued >= self._queue_limit:
+            self._record_failure("worker_queue_full")
+            raise WorkerExecutionError("worker_queue_full")
         self._queued += 1
         queued = True
         try:
@@ -316,6 +326,8 @@ class WorkerProcessHost:
 
             if exit_code != 0:
                 raise WorkerExecutionError("worker_exit_nonzero")
+            if payload["verified"] is True:
+                raise WorkerExecutionError("worker_verification_assertion_rejected")
             response = WorkerResponse(
                 request_id=payload["request_id"],
                 provider_id=payload["provider_id"],
