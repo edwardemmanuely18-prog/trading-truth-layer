@@ -266,6 +266,9 @@ class ClaimMaterializationMemoryReleaseTests(unittest.TestCase):
                         "detail_summary": {},
                         "limitations": () if matches else ("CLAIM_TYPE_EVIDENCE_MAPPING_MISMATCH",),
                         "conflict_state": "NONE",
+                        "source_metric_scope_eligible": (
+                            obj.get("source_metric_scope_eligible") is True
+                        ),
                     },
                 )
 
@@ -285,8 +288,18 @@ class ClaimMaterializationMemoryReleaseTests(unittest.TestCase):
             {"evidence_id": f"unmapped-{index}", "evidence_type": "UNMAPPED", "mapped": False}
             for index in range(1200)
         ]
+        optional_metric = {
+            "evidence_id": "source-metric-support",
+            "evidence_type": "SOURCE_METRIC",
+            "mapped": False,
+            "source_metric_scope_eligible": True,
+        }
         context = {
-            "evidence": {"account": mapped, "unmapped": unmapped},
+            "evidence": {
+                "account": mapped,
+                "unmapped": unmapped,
+                "source_metric": [optional_metric],
+            },
             "metadata": {"registry_snapshot_id": "registry:test"},
         }
         resolver = RetentionTestResolver()
@@ -318,8 +331,12 @@ class ClaimMaterializationMemoryReleaseTests(unittest.TestCase):
         self.assertEqual(full.eligible_evidence, compact.eligible_evidence)
         self.assertEqual(full.excluded_evidence, compact.excluded_evidence)
         self.assertEqual(full.claim_evidence, compact.claim_evidence)
-        self.assertEqual(len(full.records), 1204)
-        self.assertEqual(len(compact.records), 4)
+        self.assertEqual(len(full.records), 1205)
+        self.assertEqual(len(compact.records), 5)
+        self.assertEqual(
+            [record.evidence_id for record in compact.records if record.evidence_type == "SOURCE_METRIC"],
+            ["source-metric-support"],
+        )
         self.assertEqual(
             compact.metadata["record_detail_retention"],
             "MAPPED_ONLY",
