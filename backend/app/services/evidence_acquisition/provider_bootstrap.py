@@ -65,6 +65,8 @@ class ProviderBootstrap:
                 "providers",
                 (),
             )
+            if callable(providers):
+                providers = providers()
 
             engine_name = getattr(engine, "name", None)
             if callable(engine_name):
