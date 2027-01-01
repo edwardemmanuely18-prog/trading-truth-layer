@@ -1,4 +1,4 @@
-name: Notifications V2 Batch 1 foundation regression
+name: Notifications V2 Batch 1 and Batch 2 catalogue regression
 
 on:
   pull_request:
@@ -16,6 +16,9 @@ on:
       - "backend/tests/test_feedback_platform_notifications_contract.py"
       - "backend/tests/test_notifications_02b_claim_temporal_publishers.py"
       - "backend/tests/test_notifications_02b_domain_publishers.py"
+      - "backend/tests/test_notifications_02b_claim_temporal_publishers.py"
+      - "backend/app/services/notifications_v2/candidate_registry_05g3d/**"
+      - "backend/app/services/notifications_v2/candidate_contract_audit_05g3e/**"
       - "frontend/src/components/notifications-v2/**"
       - "frontend/src/lib/notifications-v2-presentation.tsx"
       - "frontend/tests/notificationsV2Presentation.regression.mjs"
