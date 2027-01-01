@@ -130,6 +130,14 @@ from .models import (
 
 
 @dataclass(frozen=True, slots=True)
+class SnapshotPersistenceReceipt:
+    """Identity-only result returned after a worker releases its source bundle."""
+
+    composite_snapshot_id: str
+    snapshot_revision_id: str
+    generated_at: str | None = None
+
+@dataclass(frozen=True, slots=True)
 class CanonicalSnapshotBundleWithProvenance(CanonicalSnapshotBundle):
     """Read-side snapshot envelope with non-canonical revision provenance.
 
@@ -906,6 +914,21 @@ def _compact_trust_intelligence_for_persistence(value: Any) -> dict[str, Any]:
     return compact
 
 
+
+def _release_canonical_snapshot_bundle_references(bundle: Any | None) -> None:
+    """Release a frozen bundle's fields after its canonical JSON is materialized.
+
+    This destructive lifetime boundary is used only by the background worker
+    after the full canonical JSON-safe payload and read projections exist.
+    Interactive callers keep their complete immutable bundle unchanged.
+    """
+    if bundle is None or not is_dataclass(bundle):
+        return
+    for item in fields(CanonicalSnapshotBundle):
+        try:
+            object.__setattr__(bundle, item.name, None)
+        except (AttributeError, TypeError):
+            continue
 
 def _prepare_snapshot_bundle_for_persistence(bundle: Any) -> Any:
     """Return a persistence-only bundle with the existing TI compaction applied.
@@ -2295,6 +2318,8 @@ class ClaimOperationsPersistencePort(Protocol):
         source_claim_hash: str,
         actor_user_id: int | None = None,
         lease_owner: str | None = None,
+        source_bundle_to_release: CanonicalSnapshotBundle | None = None,
+        release_bundle_after_serialization: bool = False,
     ) -> None:
         ...
 
@@ -6154,6 +6179,8 @@ class SQLAlchemyUCSApplicationPersistence:
         source_claim_hash: str,
         actor_user_id: int | None = None,
         lease_owner: str | None = None,
+        source_bundle_to_release: CanonicalSnapshotBundle | None = None,
+        release_bundle_after_serialization: bool = False,
     ) -> None:
         """
         Persist one exact claim/version snapshot.
@@ -6166,11 +6193,13 @@ class SQLAlchemyUCSApplicationPersistence:
         if workspace_id < 1 or claim_id < 1 or version_number < 1:
             raise ValueError("workspace_id, claim_id, and version_number must be positive.")
 
-        if bundle.composite_snapshot_id is None:
+        if composite_snapshot_id is None:
             raise ValueError(
                 "CanonicalSnapshotBundle requires composite_snapshot_id "
                 "for durable persistence."
             )
+        composite_snapshot_id = str(bundle.composite_snapshot_id)
+        bundle_generated_at = _parse_datetime(bundle.generated_at)
 
         method_started = perf_counter()
         preparation_started = perf_counter()
@@ -6271,7 +6300,7 @@ class SQLAlchemyUCSApplicationPersistence:
             )
         ti_manifest_started = perf_counter()
         trust_projection_json = _build_ti_projection_manifest(
-            composite_snapshot_id=bundle.composite_snapshot_id,
+            composite_snapshot_id=composite_snapshot_id,
             generated_at=payload.get("generated_at"),
             analytics_available=analytics_available,
             source_metric_inventory=_compact_source_metric_inventory_for_ti_projection(
@@ -6287,7 +6316,7 @@ class SQLAlchemyUCSApplicationPersistence:
             workspace_id=workspace_id,
             claim_id=claim_id,
             version_number=version_number,
-            composite_snapshot_id=bundle.composite_snapshot_id,
+            composite_snapshot_id=composite_snapshot_id,
             generated_at=payload.get("generated_at"),
             canonical_payload=payload,
         )
@@ -6329,11 +6358,11 @@ class SQLAlchemyUCSApplicationPersistence:
             "workspace_id": workspace_id,
             "claim_id": claim_id,
             "version_number": version_number,
-            "composite_snapshot_id": bundle.composite_snapshot_id,
+            "composite_snapshot_id": composite_snapshot_id,
             "evidence_snapshot_id": evidence_snapshot_id,
             "performance_snapshot_id": performance_snapshot_id,
             "verification_snapshot_id": verification_snapshot_id,
-            "generated_at": _parse_datetime(bundle.generated_at),
+            "generated_at": bundle_generated_at,
             "trust_projection_json": trust_projection_json,
             "public_claim_directory_projection_json": public_claim_directory_projection_json,
             "data_governance_context_json": data_governance_context_json,
@@ -6359,6 +6388,31 @@ class SQLAlchemyUCSApplicationPersistence:
                 flush=True,
             )
 
+        if release_bundle_after_serialization:
+            # The payload and read projections now own all canonical data. Drop
+            # the frozen bundle shells and shared source graph before the JSONB
+            # revision insert/flush.
+            _release_canonical_snapshot_bundle_references(bundle)
+            _release_canonical_snapshot_bundle_references(source_bundle_to_release)
+            if serialization_bundle is not bundle:
+                _release_canonical_snapshot_bundle_references(serialization_bundle)
+            serialization_bundle = None
+            bundle = None
+            source_bundle_to_release = None
+            import gc
+            released_objects = gc.collect()
+            from .memory_telemetry import trim_process_heap
+            heap_trim_result = trim_process_heap()
+            emit_memory_boundary("AFTER_SOURCE_BUNDLE_RELEASE_BEFORE_REVISION_APPEND")
+            print(
+                "[UCS DEBUG][PERSISTENCE][SOURCE_BUNDLE_RELEASE]",
+                {"workspace_id": workspace_id, "claim_id": claim_id,
+                 "version_number": version_number,
+                 "gc_collected_objects": released_objects,
+                 "heap_trim_result": heap_trim_result},
+                flush=True,
+            )
+
         from .snapshot_revision_repository import append_snapshot_revision
 
         if not str(revision_request_id or "").strip():
@@ -6380,7 +6434,7 @@ class SQLAlchemyUCSApplicationPersistence:
                 evidence_snapshot_id=evidence_snapshot_id,
                 performance_snapshot_id=performance_snapshot_id,
                 verification_snapshot_id=verification_snapshot_id,
-                generated_at=_parse_datetime(bundle.generated_at),
+                generated_at=bundle_generated_at,
                 actor_user_id=actor_user_id,
                 lease_owner=lease_owner,
                 include_bundle_json=False,
@@ -7960,13 +8014,15 @@ class ClaimOperationsService:
         source_claim_hash: str,
         actor_user_id: int | None = None,
         lease_owner: str | None = None,
-    ) -> CanonicalSnapshotBundle:
+        release_bundle_after_persistence: bool = False,
+    ) -> CanonicalSnapshotBundle | SnapshotPersistenceReceipt:
         """Append one immutable revision, commit it, then publish the hot cache."""
         if self.persistence is None:
             raise RuntimeError("ClaimOperationsService requires a persistence port for snapshot persistence.")
         from .snapshot_revision_repository import derive_snapshot_revision_id
         revision_id = derive_snapshot_revision_id(revision_request_id)
         composite_id = f"ucs-v2r:{int(claim_id)}:{int(version_number)}:{revision_id}"
+        bundle_generated_at = bundle.generated_at
         revision_bundle = replace(bundle, composite_snapshot_id=composite_id)
 
         save_started = perf_counter()
@@ -7980,6 +8036,8 @@ class ClaimOperationsService:
             source_claim_hash=source_claim_hash,
             actor_user_id=actor_user_id,
             lease_owner=lease_owner,
+            source_bundle_to_release=(bundle if release_bundle_after_persistence else None),
+            release_bundle_after_serialization=release_bundle_after_persistence,
         )
         persistence_call_seconds = perf_counter() - persistence_call_started
 
@@ -7991,6 +8049,20 @@ class ClaimOperationsService:
         commit_started = perf_counter()
         commit()
         commit_seconds = perf_counter() - commit_started
+
+        if release_bundle_after_persistence:
+            # The durable request ledger is the worker's completion surface.
+            # Do not reconstruct/cache another full canonical bundle here.
+            self.snapshot_cache.invalidate(
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=version_number,
+            )
+            return SnapshotPersistenceReceipt(
+                composite_snapshot_id=composite_id,
+                snapshot_revision_id=revision_id,
+                generated_at=(str(bundle_generated_at) if bundle_generated_at is not None else None),
+            )
 
         published_bundle = _with_snapshot_provenance(
             revision_bundle,
