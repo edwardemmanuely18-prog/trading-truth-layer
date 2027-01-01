@@ -242,6 +242,10 @@ class ProofAlternativeRegistry:
         provenance_valid: bool = False,
         authority_valid: bool = False,
         integrity_valid: bool = False,
+        observed_source_profile_id: str | None = None,
+        observed_source_schema_version: str | None = None,
+        observed_source_adapter_ref: str | None = None,
+        observed_source_adapter_family: str | None = None,
     ) -> ProofAlternativeDecision:
         """Evaluate alternatives with OR between them and AND within each alternative.
 
@@ -273,6 +277,14 @@ class ProofAlternativeRegistry:
                 reasons.append("SOURCE_AUTHORITY_NOT_VALIDATED")
             if not integrity_valid:
                 reasons.append("EVIDENCE_INTEGRITY_NOT_VALIDATED")
+            if alternative.source_profile_id and alternative.source_profile_id != observed_source_profile_id:
+                reasons.append("SOURCE_PROFILE_MISMATCH")
+            if alternative.source_schema_version and alternative.source_schema_version != observed_source_schema_version:
+                reasons.append("SOURCE_SCHEMA_VERSION_MISMATCH")
+            if alternative.source_adapter_ref and alternative.source_adapter_ref != observed_source_adapter_ref:
+                reasons.append("SOURCE_ADAPTER_REF_MISMATCH")
+            if alternative.source_adapter_family != _token(observed_source_adapter_family):
+                reasons.append("SOURCE_ADAPTER_FAMILY_MISMATCH")
             if alternative.proof_kind in {PROOF_KIND_RAW_RECORD, PROOF_KIND_RAW_AND_SOURCE_METRIC}:
                 if not set(alternative.native_record_types).issubset(records):
                     reasons.append("REQUIRED_NATIVE_RECORD_TYPES_MISSING")
