@@ -305,7 +305,12 @@ def evaluate_provider_runtime_readiness(
         missing = [
             capability
             for capability in required
-            if capabilities.get(capability) != "implemented"
+            if capabilities.get(capability) in {"partial", "not_implemented"}
+        ]
+        unknown = [
+            capability
+            for capability in required
+            if capabilities.get(capability, "unknown") == "unknown"
         ]
         if adapter["status"] == "absent":
             state = "not_implemented"
@@ -315,7 +320,7 @@ def evaluate_provider_runtime_readiness(
             state = "implementation_incomplete"
         elif missing:
             state = "capability_gap"
-        elif verification["status"] not in VERIFIED_TEST_STATES:
+        elif unknown or verification["status"] not in VERIFIED_TEST_STATES:
             state = "verification_pending"
         elif adapter["status"] != "present":
             state = "verification_pending"
@@ -323,7 +328,15 @@ def evaluate_provider_runtime_readiness(
             state = "adapter_contract_verified"
 
     registered = bool(runtime_registered)
-    eligible = state == "adapter_contract_verified"
+    adapter_verified = state == "adapter_contract_verified"
+    # Roadmap/legacy identity maturity is not runtime readiness. Only identities
+    # whose contract stage permits connection work can pass the enrollment gate.
+    connection_maturity_eligible = identity.maturity in {
+        "validated_existing",
+        "in_progress",
+        "existing_implementation",
+    }
+    eligible = adapter_verified and connection_maturity_eligible
     return {
         "provider_id": identity.provider_id,
         "engine_id": identity.engine_id,
@@ -335,6 +348,7 @@ def evaluate_provider_runtime_readiness(
         "capabilities": dict(capabilities),
         "required_capabilities": list(required),
         "missing_required_capabilities": missing,
+        "unknown_required_capabilities": unknown if record else list(required),
         "verification_status": verification.get("status") if record else "not_verified",
         "verification_evidence": list(verification.get("evidence") or []) if record else [],
         "verification_scope": verification.get("scope") if record else None,
@@ -343,6 +357,8 @@ def evaluate_provider_runtime_readiness(
         "runtime_registered": registered,
         "runtime_state": "registered" if registered else "not_registered",
         "connection_state": connection_state,
+        "adapter_contract_verified": adapter_verified,
+        "identity_maturity_eligible": connection_maturity_eligible,
         "connection_test_eligible": eligible,
         "new_connection_eligible": eligible,
         "can_acquire_evidence": eligible and registered and connection_state == "connected",
