@@ -4076,8 +4076,8 @@ class SQLAlchemyUCSApplicationPersistence:
 
         def add_graph_preview(graph):
             graph = func.coalesce(graph, jsonb_empty_object)
-            graph = add_array_preview(graph, "nodes", 75)
-            graph = add_array_preview(graph, "edges", 125)
+            graph = add_array_preview(graph, "nodes", 25)
+            graph = add_array_preview(graph, "edges", 40)
             return set_json(
                 graph,
                 ("preview_truncated",),
@@ -4132,7 +4132,7 @@ class SQLAlchemyUCSApplicationPersistence:
             "observed_or_materialized_edges",
             "declared_analytical_and_source_context_relationships",
         ):
-            root_relationships = add_array_preview(root_relationships, relationship_array, 50)
+            root_relationships = add_array_preview(root_relationships, relationship_array, 20)
         claim_evidence_intelligence = set_json(
             claim_evidence_intelligence,
             ("relationship_dependencies",),
@@ -4144,7 +4144,7 @@ class SQLAlchemyUCSApplicationPersistence:
             add_array_preview(
                 claim_evidence_intelligence["evidence_timeline"],
                 "items",
-                75,
+                25,
             ),
         )
 
@@ -4154,12 +4154,12 @@ class SQLAlchemyUCSApplicationPersistence:
         )
         relationship_section = add_section_preview(
             sections["relationship_dependencies"],
-            item_limit=50,
+            item_limit=20,
             graph_limit=True,
         )
         timeline_section = add_section_preview(
             sections["evidence_timeline"],
-            item_limit=75,
+            item_limit=25,
         )
         sections = set_json(
             sections,
@@ -4190,7 +4190,7 @@ class SQLAlchemyUCSApplicationPersistence:
             jsonb_empty_object,
         )
         projected_items = projected_inventory["items"]
-        projected_items_preview = bounded_array(projected_items, 50)
+        projected_items_preview = bounded_array(projected_items, 20)
         projected_items_total = array_count(projected_items)
         projected_items_returned = array_count(projected_items_preview)
         projected_items_truncated = or_(
@@ -4215,7 +4215,7 @@ class SQLAlchemyUCSApplicationPersistence:
         raw_inventory_preview = add_array_preview(
             bundle["analytics"]["source_metric_inventory"],
             "items",
-            25,
+            20,
         )
         compact_inventory = case(
             (
