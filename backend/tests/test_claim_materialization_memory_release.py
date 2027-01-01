@@ -10,6 +10,8 @@ from app.services.claim_operations_v2.evidence_eligibility import (
 from app.services.claim_operations_v2.claim_materialization import (
     ClaimMaterializationService,
 )
+from app.services import evidence_registry_v2_service as evidence_registry_service
+from unittest.mock import patch
 from app.services.claim_operations_v2.models import (
     ClaimScope,
     ClaimType,
@@ -230,6 +232,52 @@ class ClaimMaterializationMemoryReleaseTests(unittest.TestCase):
         self.assertIn("for obj in objects", method_source)
         self.assertIn("evidence_items.sort(key=lambda item: item[2])", method_source)
         self.assertIn("[UCS DEBUG][ELIGIBILITY][MEMORY_CHECKPOINT]", method_source)
+
+    def test_registry_query_does_not_treat_claim_period_as_registered_at(self) -> None:
+        captured = {}
+
+        def fake_stream(workspace_id, **kwargs):
+            captured["workspace_id"] = workspace_id
+            captured.update(kwargs)
+            return iter(())
+
+        claim_scope = {
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "source_ids": ("source-1",),
+        }
+        with patch.object(
+            evidence_registry_service,
+            "_iter_claim_workspace_records",
+            side_effect=fake_stream,
+        ):
+            context = evidence_registry_service.get_v2_claim_registry_context(
+                1,
+                claim_id=51,
+                claim_type=ClaimType.INFRASTRUCTURE,
+                scope=claim_scope,
+                required_evidence_types=("TERMINAL", "SOURCE_METRIC"),
+            )
+
+        self.assertEqual(captured["workspace_id"], 1)
+        self.assertEqual(
+            captured["required_evidence_types"],
+            ["TERMINAL", "SOURCE_METRIC"],
+        )
+        self.assertIsNone(captured["registered_at_start"])
+        self.assertIsNone(captured["registered_at_end"])
+        self.assertEqual(
+            context["metadata"]["query_mode"],
+            "CLAIM_SCOPED_EVIDENCE_TYPES",
+        )
+        self.assertEqual(
+            context["metadata"]["temporal_scope_enforcement"],
+            "DOWNSTREAM_EVIDENCE_EVENT_TIME",
+        )
+        self.assertIs(
+            context["metadata"]["registered_at_used_as_event_time"],
+            False,
+        )
 
     def test_registry_query_uses_saved_claim_requirement_profile_without_record_cap(self) -> None:
         def requirement(evidence_type: str, origin: EvidenceOrigin = EvidenceOrigin.ACQUISITION):
