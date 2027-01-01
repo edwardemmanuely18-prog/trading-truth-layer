@@ -109,6 +109,8 @@ from app.api.routes.claim_disputes import router as claim_disputes_router
 from app.api.routes.dashboard import router as dashboard_router
 from app.api.routes import workspace_members
 
+_emit_startup_memory("core_workspace_routes_loaded")
+
 from app.api.routes import (
     evidence_registry,
 )
@@ -172,6 +174,8 @@ from app.api.routes import institutional_evidence_connectivity
 
 from app.api.routes import institutional_accounts
 
+_emit_startup_memory("governance_and_integration_routes_loaded")
+
 from app.api.routes.claim_operations_v2 import (
     router as claim_operations_v2_router,
 )
@@ -189,12 +193,15 @@ from app.api.routes.ucs_audit_v2 import (
     router as ucs_audit_v2_router,
 )
 
+_emit_startup_memory("verification_and_audit_routes_loaded")
+
 from app.api.routes import investigation_center_v2
 
 from app.api.routes.artifact_integrity_assurance_v2 import (
     router as artifact_integrity_assurance_v2_router,
 )
 
+_emit_startup_memory("assurance_routes_loaded")
 
 from app.api.routes import temporal_trust_v2
 
@@ -213,6 +220,8 @@ _emit_startup_memory("ptl_routes_loaded")
 from app.services.market_environment.api.routes import router as market_environment_router
 from app.api.routes.event_intelligence_v2 import router as event_intelligence_v2_router
 # END MARKET ENVIRONMENT V2 ROUTER
+
+_emit_startup_memory("market_environment_routes_loaded")
 
 from app.core.security import hash_password
 

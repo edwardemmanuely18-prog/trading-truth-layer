@@ -168,7 +168,36 @@ def get_effective_entitlement_projection(
     start or expired end boundary takes effect even when no webhook arrives at
     that exact instant. RLS remains the tenant isolation boundary.
     """
-    now = effective_at or datetime.now(timezone.utc)
+    # Request-scoped reuse is deliberately opt-in and is enabled only by the
+    # read-only Dashboard Overview route. The first entitlement evaluation fixes
+    # one instant for the entire request, so grants that start/expire during a
+    # long projection cannot produce internally contradictory access decisions.
+    request_cache = None
+    cache_key = None
+    request_effective_at = effective_at
+    session_info = getattr(db, "info", None)
+    if isinstance(session_info, dict) and session_info.get(
+        "ttl_dashboard_overview_entitlement_cache_enabled"
+    ) is True:
+        request_effective_at = request_effective_at or session_info.setdefault(
+            "ttl_dashboard_overview_entitlement_effective_at",
+            datetime.now(timezone.utc),
+        )
+        if request_effective_at.tzinfo is None:
+            raise ValueError("effective_at must be timezone-aware")
+        cache_key = (
+            int(workspace_id),
+            request_effective_at.astimezone(timezone.utc),
+        )
+        request_cache = session_info.setdefault(
+            "ttl_dashboard_overview_entitlement_projection_cache",
+            {},
+        )
+        if cache_key in request_cache:
+            with timed_stage("entitlement.request_projection_cache_hit"):
+                return request_cache[cache_key]
+
+    now = request_effective_at or datetime.now(timezone.utc)
     if now.tzinfo is None:
         raise ValueError("effective_at must be timezone-aware")
     with timed_stage("entitlement.snapshot_integrity_check"):
@@ -182,7 +211,7 @@ def get_effective_entitlement_projection(
             normalized_key = str(key)
             if normalized_key not in effective:
                 blocked.setdefault(normalized_key, str(reason))
-    return {
+    projection = {
         "workspace_id": int(workspace_id),
         "effective_at": now.astimezone(timezone.utc),
         "snapshot": snapshot,
@@ -193,6 +222,9 @@ def get_effective_entitlement_projection(
         "projection_source": "time_effective_grants_with_verified_snapshot",
         "calculation_version": "ttl-entitlements-v2.2",
     }
+    if request_cache is not None and cache_key is not None:
+        request_cache[cache_key] = projection
+    return projection
 
 
 def evaluate_feature_entitlement(
