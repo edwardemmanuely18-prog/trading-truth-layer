@@ -224,7 +224,7 @@ class EvidenceAcquisitionService:
             for value in names:
                 name = str(value or "").strip()
                 if name:
-                    engine_registry_keys.add((engine_key, canonical_provider_key(name)))
+                    engine_registry_keys.add((engine_key, canonical_provider_key(name, engine_key)))
 
         desktop_engine = getattr(self.bridge, "desktop_engine", None)
         desktop_registry = getattr(desktop_engine, "registry", None)
