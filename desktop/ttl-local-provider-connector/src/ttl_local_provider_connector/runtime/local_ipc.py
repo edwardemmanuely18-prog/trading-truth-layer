@@ -8,6 +8,7 @@ never written to the endpoint file, environment, command line or logs.
 from __future__ import annotations
 
 import base64
+import csv
 import hashlib
 import hmac
 import json
@@ -15,6 +16,7 @@ import os
 import secrets
 import socket
 import socketserver
+import subprocess
 import struct
 import threading
 import uuid
@@ -174,6 +176,37 @@ def _endpoint_mac(secret: bytes, record: Mapping[str, Any]) -> str:
     ).hexdigest()
 
 
+def _apply_windows_acl(path: Path, *, directory: bool) -> None:
+    """Restrict endpoint metadata to the current user and LocalSystem."""
+    if os.name != "nt":
+        return
+    try:
+        result = subprocess.run(
+            ["whoami.exe", "/user", "/fo", "csv", "/nh"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+            shell=False,
+        )
+        rows = list(csv.reader(result.stdout.splitlines()))
+        sid = rows[0][-1].strip() if rows and rows[0] else ""
+        if not sid.startswith("S-1-"):
+            raise ValueError("current user SID unavailable")
+        user_right = f"*{sid}:" + ("(OI)(CI)F" if directory else "F")
+        system_right = "*S-1-5-18:" + ("(OI)(CI)F" if directory else "F")
+        subprocess.run(
+            ["icacls.exe", str(path), "/inheritance:r", "/grant:r", user_right, system_right],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=10.0,
+            shell=False,
+        )
+    except Exception as exc:
+        raise LocalIPCError("ipc_windows_acl_unavailable") from exc
+
+
 def _ensure_private_directory(directory: Path) -> None:
     if directory.is_symlink():
         raise LocalIPCError("ipc_endpoint_directory_symlink_rejected")
@@ -183,6 +216,8 @@ def _ensure_private_directory(directory: Path) -> None:
             raise LocalIPCError("ipc_endpoint_directory_invalid")
         if os.name != "nt":
             os.chmod(directory, 0o700)
+        else:
+            _apply_windows_acl(directory, directory=True)
     except LocalIPCError:
         raise
     except OSError as exc:
@@ -208,9 +243,13 @@ def _write_endpoint_file(path: Path, payload: Mapping[str, Any]) -> None:
             os.fsync(handle.fileno())
         if os.name != "nt":
             os.chmod(temporary, 0o600)
+        else:
+            _apply_windows_acl(temporary, directory=False)
         os.replace(temporary, path)
         if os.name != "nt":
             os.chmod(path, 0o600)
+        else:
+            _apply_windows_acl(path, directory=False)
     except LocalIPCError:
         raise
     except OSError as exc:
@@ -726,11 +765,14 @@ class LocalIPCClient:
             timeout_seconds=timeout_seconds,
         )
 
-    def execute(self, operation: str) -> dict[str, Any]:
+    def execute(self, operation: str, *, request_id: str | None = None) -> dict[str, Any]:
         if not isinstance(operation, str) or operation not in IPC_READ_ONLY_OPERATIONS:
             raise LocalIPCError("ipc_operation_not_allowed")
         endpoint = read_verified_endpoint(self.endpoint_file, secret=self._secret)
-        request_id = str(uuid.uuid4())
+        try:
+            request_id = str(uuid.UUID(request_id)) if request_id is not None else str(uuid.uuid4())
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise LocalIPCError("ipc_request_invalid") from exc
         try:
             with socket.create_connection(
                 (endpoint["host"], endpoint["port"]),
