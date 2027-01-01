@@ -371,11 +371,19 @@ def evaluate_provider_runtime_readiness(
     adapter_verified = state == "adapter_contract_verified"
     # Roadmap/legacy identity maturity is not runtime readiness. Only identities
     # whose contract stage permits connection work can pass the enrollment gate.
-    connection_maturity_eligible = identity.maturity in {
-        "validated_existing",
-        "in_progress",
-        "existing_implementation",
-    }
+    connection_maturity_eligible = (
+        identity.maturity in {
+            "validated_existing",
+            "in_progress",
+            "existing_implementation",
+            "legacy_compatibility",
+        }
+        and identity.provider_id not in {
+            "ibkr_desktop_legacy",
+            "trading_technologies_desktop_legacy",
+            "bank",
+        }
+    )
     eligible = adapter_verified and connection_maturity_eligible
     return {
         "provider_id": identity.provider_id,
