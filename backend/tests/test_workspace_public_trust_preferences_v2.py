@@ -63,10 +63,10 @@ def test_public_trust_migration_is_additive_default_false_and_workspace_rls_scop
         assert "server_default=sa.false()" in source
 
 
-def test_settings_maturity_remains_partial_until_productwide_acceptance():
+def test_settings_maturity_is_operational_after_productwide_acceptance():
     service = Path(__file__).resolve().parents[1] / "app" / "services" / "workspace_settings_v2" / "service.py"
     source = service.read_text(encoding="utf-8")
-    assert '"public_trust_preferences": "partial"' in source
+    assert '"public_trust_preferences": "operational"' in source
     assert "four default-off workspace gates" in source
 
 
