@@ -57,9 +57,18 @@ logger = logging.getLogger(__name__)
 
 # Bounded request lifetimes force a fresh Authorization V2 check on reconnect.
 _SSE_POLL_SECONDS = 2.0
+_SSE_MAX_IDLE_POLL_SECONDS = 5.0
 _SSE_HEARTBEAT_SECONDS = 15.0
 _SSE_MAX_CONNECTION_SECONDS = 55.0
 _SSE_MAX_EVENTS_PER_POLL = 100
+
+
+def _next_sse_poll_interval(current_interval: float, *, had_events: bool) -> float:
+    """Back off idle inbox polling while quickly returning to normal on activity."""
+    if had_events:
+        return _SSE_POLL_SECONDS
+    bounded_current = max(_SSE_POLL_SECONDS, float(current_interval))
+    return min(bounded_current * 2.0, _SSE_MAX_IDLE_POLL_SECONDS)
 
 
 def _fetch_notifications_updates_in_verified_scope(
@@ -213,6 +222,7 @@ def stream_notifications(
         started_at = time.monotonic()
         last_heartbeat = started_at
         current_cursor = resume_cursor
+        current_poll_interval = _SSE_POLL_SECONDS
 
         # Release the dependency's connection before entering the long-lived
         # response. The Session info retains the verified request scope until
@@ -230,6 +240,7 @@ def stream_notifications(
                     break
 
                 batch = await anyio.to_thread.run_sync(fetch_updates, current_cursor)
+                had_events = bool(batch["events"])
                 for event_item in batch["events"]:
                     event_cursor = encode_inbox_cursor(
                         created_at=event_item["created_at"],
@@ -247,13 +258,18 @@ def stream_notifications(
                     )
                     current_cursor = event_cursor
                 if batch["has_more"]:
+                    current_poll_interval = _SSE_POLL_SECONDS
                     continue
 
                 now = time.monotonic()
                 if now - last_heartbeat >= _SSE_HEARTBEAT_SECONDS:
                     yield ": heartbeat\n\n"
                     last_heartbeat = now
-                await asyncio.sleep(_SSE_POLL_SECONDS)
+                await asyncio.sleep(current_poll_interval)
+                current_poll_interval = _next_sse_poll_interval(
+                    current_poll_interval,
+                    had_events=had_events,
+                )
         except asyncio.CancelledError:
             raise
         except Exception:
