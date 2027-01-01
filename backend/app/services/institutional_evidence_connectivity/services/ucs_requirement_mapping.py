@@ -332,7 +332,7 @@ class UCSRequirementMapping:
         return self.mapping_id
 
     @property
-    def source_qualification(self) -> tuple[str | None, str | None, str | None]:
+    def source_qualification(self) -> tuple[str | None, int, str | None, str | None]:
         return (
             self.source_profile_id,
             self.source_evidence_profile_version,
@@ -511,7 +511,7 @@ class UCSRequirementMappingRegistry:
             raise UCSRequirementMappingError("registry_version is required")
         entries = tuple(mappings)
         seen_ids: set[str] = set()
-        qualifications_by_signature: dict[tuple[Any, ...], set[tuple[str | None, str | None, str | None]]] = {}
+        qualifications_by_signature: dict[tuple[Any, ...], set[tuple[Any, ...]]] = {}
         grouped: dict[tuple[Any, ...], list[UCSRequirementMapping]] = {}
         for entry in entries:
             if entry.registry_version != self.registry_version:
