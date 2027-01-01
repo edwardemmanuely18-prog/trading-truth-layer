@@ -74,4 +74,5 @@ jobs:
             app/services/institutional_evidence_connectivity/tests/test_ucs_requirement_mapping.py \
             app/services/institutional_evidence_connectivity/tests/test_capability_routing.py \
             app/services/institutional_evidence_connectivity/tests/test_institutional_uea_adapter.py \
+            app/services/institutional_evidence_connectivity/tests/test_uea_metric_registry.py \
             app/services/institutional_evidence_connectivity/tests/test_iec_claim_acquisition_route.py
