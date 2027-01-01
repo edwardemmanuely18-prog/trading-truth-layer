@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from typing import Any, Mapping
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
+import orjson
+from psycopg.types.json import Jsonb
 from sqlalchemy import func, text
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -30,6 +32,124 @@ from app.models.ucs_claim_snapshot_revision import (
 
 
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+
+
+
+
+_SNAPSHOT_REVISION_INSERT_SQL = text(
+    """
+    INSERT INTO public.ucs_claim_snapshot_revisions (
+        snapshot_revision_id,
+        workspace_id,
+        claim_id,
+        version_number,
+        revision_number,
+        request_id,
+        operation_id,
+        composite_snapshot_id,
+        source_claim_hash,
+        supersedes_snapshot_revision_id,
+        supersedes_composite_snapshot_id,
+        evidence_snapshot_id,
+        performance_snapshot_id,
+        verification_snapshot_id,
+        generated_at,
+        bundle_json,
+        trust_projection_json,
+        public_claim_directory_projection_json,
+        data_governance_context_json
+    ) VALUES (
+        :snapshot_revision_id,
+        :workspace_id,
+        :claim_id,
+        :version_number,
+        :revision_number,
+        :request_id,
+        :operation_id,
+        :composite_snapshot_id,
+        :source_claim_hash,
+        :supersedes_snapshot_revision_id,
+        :supersedes_composite_snapshot_id,
+        :evidence_snapshot_id,
+        :performance_snapshot_id,
+        :verification_snapshot_id,
+        :generated_at,
+        :bundle_json,
+        :trust_projection_json,
+        :public_claim_directory_projection_json,
+        :data_governance_context_json
+    )
+    RETURNING recorded_at
+    """
+)
+
+
+def _orjson_jsonb_dumps(value: Any) -> str:
+    """Serialize one revision JSON document using a compact, single-pass encoder.
+
+    Psycopg accepts a per-value JSONB dumper, so this optimization is scoped to
+    the immutable revision write and does not change the application's global
+    SQLAlchemy JSON serializer. Decode only the completed UTF-8 buffer because
+    the pinned psycopg 3.3 adapter expects a string-returning dumps callable.
+    PostgreSQL stores JSONB values, so whitespace and object-key ordering are
+    not part of the persisted document contract.
+    """
+    try:
+        return orjson.dumps(
+            value,
+            option=orjson.OPT_NON_STR_KEYS,
+        ).decode("utf-8")
+    except orjson.JSONEncodeError as exc:
+        raise TypeError("Snapshot revision JSONB value is not JSON serializable.") from exc
+
+
+def _jsonb_insert_parameter(value: Any) -> Jsonb | None:
+    """Wrap a single document with the revision-specific Psycopg serializer."""
+    if value is None:
+        return None
+    return Jsonb(value, dumps=_orjson_jsonb_dumps)
+
+
+def _insert_snapshot_revision_postgresql(db: Session, revision: Any) -> None:
+    """Insert a complete revision without SQLAlchemy's large JSONB bind copies.
+
+    This is deliberately a single-row INSERT in the caller's existing
+    transaction. The database still applies the same constraints, defaults,
+    and triggers; the full JSON documents are sent as ordinary PostgreSQL
+    JSONB parameters. The returned database timestamp is copied onto the
+    lightweight resolution object used by the existing return contract.
+    """
+    # Preserve the previous ORM flush boundary for all other pending work.
+    db.flush()
+    result = db.execute(
+        _SNAPSHOT_REVISION_INSERT_SQL,
+        {
+            "snapshot_revision_id": revision.snapshot_revision_id,
+            "workspace_id": revision.workspace_id,
+            "claim_id": revision.claim_id,
+            "version_number": revision.version_number,
+            "revision_number": revision.revision_number,
+            "request_id": revision.request_id,
+            "operation_id": revision.operation_id,
+            "composite_snapshot_id": revision.composite_snapshot_id,
+            "source_claim_hash": revision.source_claim_hash,
+            "supersedes_snapshot_revision_id": revision.supersedes_snapshot_revision_id,
+            "supersedes_composite_snapshot_id": revision.supersedes_composite_snapshot_id,
+            "evidence_snapshot_id": revision.evidence_snapshot_id,
+            "performance_snapshot_id": revision.performance_snapshot_id,
+            "verification_snapshot_id": revision.verification_snapshot_id,
+            "generated_at": revision.generated_at,
+            "bundle_json": _jsonb_insert_parameter(revision.bundle_json),
+            "trust_projection_json": _jsonb_insert_parameter(revision.trust_projection_json),
+            "public_claim_directory_projection_json": _jsonb_insert_parameter(
+                revision.public_claim_directory_projection_json
+            ),
+            "data_governance_context_json": _jsonb_insert_parameter(
+                revision.data_governance_context_json
+            ),
+        },
+    )
+    revision.recorded_at = result.scalar_one()
 
 
 class SnapshotRevisionResolutionError(RuntimeError):
@@ -1118,10 +1238,15 @@ def append_snapshot_revision(
          "memory": process_memory_snapshot()},
         flush=True,
     )
-    db.add(revision)
-    db.flush()
-    if not include_bundle_json:
-        db.expire(revision, ["bundle_json"])
+    if dialect == "postgresql":
+        _insert_snapshot_revision_postgresql(db, revision)
+    else:
+        # Keep the existing SQLAlchemy/SQLite path for test and compatibility
+        # dialects. Production PostgreSQL uses per-value Jsonb adapters above.
+        db.add(revision)
+        db.flush()
+        if not include_bundle_json:
+            db.expire(revision, ["bundle_json"])
     print(
         "[UCS DEBUG][PERSISTENCE][MEMORY_BOUNDARY]",
         {"stage": "AFTER_IMMUTABLE_REVISION_FLUSH", "workspace_id": workspace_id,
