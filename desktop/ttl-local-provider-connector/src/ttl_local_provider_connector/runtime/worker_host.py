@@ -184,7 +184,8 @@ class WorkerProcessHost:
         self._definitions = MappingProxyType(normalized)
         self._limit = max_concurrency
         self._queue_limit = queue_limit
-        self._semaphore = asyncio.Semaphore(max_concurrency)
+        self._admission = asyncio.Condition()
+        self._active = 0
         self._lifecycle_lock = asyncio.Lock()
         self._processes: set[asyncio.subprocess.Process] = set()
         self._closed = False
@@ -214,9 +215,8 @@ class WorkerProcessHost:
         )
 
     async def execute(self, request: WorkerRequest) -> WorkerResponse:
-        if self._closed:
-            raise WorkerExecutionError("worker_host_closed")
         if not isinstance(request, WorkerRequest):
+            self._record_failure("invalid_worker_request")
             raise WorkerExecutionError("invalid_worker_request")
 
         definition = self._definitions.get(request.provider_id)
@@ -227,33 +227,45 @@ class WorkerProcessHost:
             self._record_failure("operation_not_enabled")
             raise WorkerExecutionError("operation_not_enabled")
 
-        if self._semaphore.locked() and self._queued >= self._queue_limit:
-            self._record_failure("worker_queue_full")
-            raise WorkerExecutionError("worker_queue_full")
-        self._queued += 1
-        queued = True
-        try:
-            async with self._semaphore:
+        async with self._admission:
+            if self._closed:
+                self._record_failure("worker_host_closed")
+                raise WorkerExecutionError("worker_host_closed")
+            if self._active >= self._limit and self._queued >= self._queue_limit:
+                self._record_failure("worker_queue_full")
+                raise WorkerExecutionError("worker_queue_full")
+
+            self._queued += 1
+            try:
+                await self._admission.wait_for(
+                    lambda: self._closed or self._active < self._limit
+                )
+            finally:
                 self._queued -= 1
-                queued = False
-                if self._closed:
-                    raise WorkerExecutionError("worker_host_closed")
-                self._last_started = _timestamp()
-                try:
-                    # One deadline bounds process creation, pipe backpressure,
-                    # response framing, stderr draining and process exit.
-                    async with asyncio.timeout(definition.timeout_seconds):
-                        response = await self._execute_one(definition, request)
-                except asyncio.TimeoutError as exc:
-                    raise WorkerExecutionError("worker_timeout") from exc
-                if response.outcome == "succeeded":
-                    self._succeeded += 1
-                    self._last_error = None
-                else:
-                    self._failed += 1
-                    self._last_error = f"worker_outcome_{response.outcome}"
-                self._last_completed = _timestamp()
-                return response
+
+            if self._closed:
+                self._record_failure("worker_host_closed")
+                raise WorkerExecutionError("worker_host_closed")
+            self._active += 1
+
+        try:
+            self._last_started = _timestamp()
+            try:
+                # One deadline bounds process creation, pipe backpressure,
+                # response framing, stderr draining and process exit.
+                async with asyncio.timeout(definition.timeout_seconds):
+                    response = await self._execute_one(definition, request)
+            except asyncio.TimeoutError as exc:
+                raise WorkerExecutionError("worker_timeout") from exc
+
+            if response.outcome == "succeeded":
+                self._succeeded += 1
+                self._last_error = None
+            else:
+                self._failed += 1
+                self._last_error = f"worker_outcome_{response.outcome}"
+            self._last_completed = _timestamp()
+            return response
         except WorkerExecutionError as exc:
             self._failed += 1
             self._last_error = exc.code
@@ -270,8 +282,9 @@ class WorkerProcessHost:
             self._last_completed = _timestamp()
             raise WorkerExecutionError("worker_runtime_error") from exc
         finally:
-            if queued:
-                self._queued -= 1
+            async with self._admission:
+                self._active -= 1
+                self._admission.notify_all()
 
     def _record_failure(self, code: str) -> None:
         self._failed += 1
@@ -479,8 +492,10 @@ class WorkerProcessHost:
             pass
 
     async def close(self) -> None:
-        """Stop accepting requests and terminate any active worker processes."""
-        async with self._lifecycle_lock:
+        """Stop accepting work, wake queued requests and terminate active workers."""
+        async with self._admission:
             self._closed = True
+            self._admission.notify_all()
+        async with self._lifecycle_lock:
             processes = tuple(self._processes)
         await asyncio.gather(*(self._terminate(process) for process in processes))
