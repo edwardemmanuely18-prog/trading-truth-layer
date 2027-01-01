@@ -3622,17 +3622,37 @@ class ClaimMaterializationService:
                 flush=True,
             )
 
-        bundle = self.claim_service.save_snapshot(
-            workspace_id=workspace_id,
-            claim_id=claim_id,
-            version_number=version_number,
-            bundle=bundle,
-            revision_request_id=revision_request_id,
-            source_claim_hash=source_claim_hash,
-            actor_user_id=actor_user_id,
-            release_bundle_after_persistence=not retain_evidence_details,
-            **({"lease_owner": lease_owner} if lease_owner else {}),
-        )
+        save_snapshot = self.claim_service.save_snapshot
+        save_snapshot_kwargs: dict[str, Any] = {
+            "workspace_id": workspace_id,
+            "claim_id": claim_id,
+            "version_number": version_number,
+            "bundle": bundle,
+            "revision_request_id": revision_request_id,
+            "source_claim_hash": source_claim_hash,
+            "actor_user_id": actor_user_id,
+        }
+        if lease_owner:
+            save_snapshot_kwargs["lease_owner"] = lease_owner
+        # The production persistence service exposes the worker-only release
+        # option. Lightweight adapters and legacy test spies keep the original
+        # save_snapshot signature and must not be forced to accept new kwargs.
+        try:
+            save_snapshot_parameters = inspect.signature(save_snapshot).parameters
+            supports_snapshot_release = (
+                "release_bundle_after_persistence" in save_snapshot_parameters
+                or any(
+                    parameter.kind is inspect.Parameter.VAR_KEYWORD
+                    for parameter in save_snapshot_parameters.values()
+                )
+            )
+        except (TypeError, ValueError):
+            supports_snapshot_release = False
+        if supports_snapshot_release:
+            save_snapshot_kwargs["release_bundle_after_persistence"] = (
+                not retain_evidence_details
+            )
+        bundle = save_snapshot(**save_snapshot_kwargs)
         # The revision writer owns the final composite identity. Every later
         # Temporal Trust observation and returned result uses that exact ID.
         composite_id = bundle.composite_snapshot_id
