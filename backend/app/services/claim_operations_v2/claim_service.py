@@ -4096,6 +4096,21 @@ class SQLAlchemyUCSApplicationPersistence:
         # lineage. Bound both the top-level graph and the page's duplicated
         # section projections before SQLAlchemy sees the JSONB payload.
         claim_intelligence = bundle["claim_intelligence"]
+        claim_intelligence_relationships = func.coalesce(
+            claim_intelligence["relationship_dependencies"],
+            jsonb_empty_object,
+        )
+        claim_intelligence_relationships = set_json(
+            claim_intelligence_relationships,
+            ("graph",),
+            add_graph_preview(claim_intelligence_relationships["graph"]),
+        )
+        claim_intelligence = set_json(
+            claim_intelligence,
+            ("relationship_dependencies",),
+            claim_intelligence_relationships,
+        )
+
         claim_evidence_intelligence = func.coalesce(
             claim_intelligence["claim_evidence_intelligence"],
             jsonb_empty_object,
@@ -4119,6 +4134,15 @@ class SQLAlchemyUCSApplicationPersistence:
             claim_evidence_intelligence,
             ("relationship_dependencies",),
             root_relationships,
+        )
+        claim_evidence_intelligence = set_json(
+            claim_evidence_intelligence,
+            ("evidence_timeline",),
+            add_array_preview(
+                claim_evidence_intelligence["evidence_timeline"],
+                "items",
+                75,
+            ),
         )
 
         sections = func.coalesce(
