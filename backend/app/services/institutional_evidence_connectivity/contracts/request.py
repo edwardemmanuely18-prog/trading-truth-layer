@@ -92,6 +92,7 @@ class EvidenceRequirement:
     proof_alternative_group_id: str | None = None
     proof_alternative_id: str | None = None
     source_profile_id: str | None = None
+    source_evidence_profile_version: int | None = None
     source_schema_version: str | None = None
     source_adapter_ref: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
@@ -134,9 +135,23 @@ class EvidenceRequirement:
             value = getattr(self, name)
             if value is not None:
                 require_non_empty(value, name)
-        source_selectors = (self.source_profile_id, self.source_schema_version, self.source_adapter_ref)
+        source_selectors = (
+            self.source_profile_id,
+            self.source_evidence_profile_version,
+            self.source_schema_version,
+            self.source_adapter_ref,
+        )
         if any(value is not None for value in source_selectors) and self.proof_alternative_id is None:
             raise ContractValidationError("source-qualified selectors require an explicit proof alternative")
+        if any(value is not None for value in source_selectors):
+            if (
+                isinstance(self.source_evidence_profile_version, bool)
+                or not isinstance(self.source_evidence_profile_version, int)
+                or self.source_evidence_profile_version < 1
+            ):
+                raise ContractValidationError(
+                    "source_evidence_profile_version must be a positive integer for a source-qualified requirement"
+                )
         for name in ("source_profile_id", "source_schema_version", "source_adapter_ref"):
             value = getattr(self, name)
             if value is not None:
