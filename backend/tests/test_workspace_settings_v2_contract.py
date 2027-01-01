@@ -350,10 +350,12 @@ def test_settings_overview_exposes_server_owned_maturity_for_all_settings_domain
         "regional_reporting": "operational",
         "public_trust_preferences": "partial",
         "notifications": "operational",
-        "data_governance": "partial",
+        "data_governance": "operational",
         "workspace_lifecycle": "operational",
     }
     assert "workspace_lifecycle" in result["configuration"]
+    assert result["configuration"]["data_governance"] == "retention_legal_hold_archival_and_controlled_disposition_fail_closed_no_source_adapter_enabled"
+    assert result["implementation_status"]["public_trust_preferences"] == "partial"
 
 
 from app.schemas.workspace_settings_v2 import WorkspaceRegionalSettingsUpdate
