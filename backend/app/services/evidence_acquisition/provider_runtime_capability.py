@@ -19,10 +19,8 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .provider_identity import (
-    ProviderIdentityError,
     TransportIdentity,
     load_provider_identity_catalogue,
-    normalize_engine_id,
     resolve_provider_identity,
 )
 
@@ -208,6 +206,35 @@ def load_provider_runtime_capability_catalogue() -> dict[str, Any]:
             raise RuntimeError(f"Unknown transport capability ID: {transport_id!r}")
         if item.get("provider_connection_eligible") is not False:
             raise RuntimeError(f"Transport {transport_id!r} cannot be provider-connection eligible.")
+        adapter = item.get("adapter") or {}
+        module = str(adapter.get("module") or "").strip()
+        entrypoint = str(adapter.get("entrypoint") or "").strip()
+        source = root / module
+        if not module or not entrypoint or not source.is_file():
+            raise RuntimeError(
+                f"Transport adapter source is missing for {transport_id!r}: {module!r}"
+            )
+        try:
+            parsed = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+        except (OSError, SyntaxError) as exc:
+            raise RuntimeError(
+                f"Transport adapter source cannot be inspected for {transport_id!r}."
+            ) from exc
+        declared_classes = {
+            node.name for node in ast.walk(parsed) if isinstance(node, ast.ClassDef)
+        }
+        if entrypoint not in declared_classes:
+            raise RuntimeError(
+                f"Transport adapter entrypoint {entrypoint!r} is not declared in {module!r}."
+            )
+        verification = item.get("verification") or {}
+        if verification.get("status") not in VERIFICATION_STATES:
+            raise RuntimeError(f"Invalid transport verification state for {transport_id!r}.")
+        for evidence_path in verification.get("evidence") or []:
+            if not (root / str(evidence_path)).is_file():
+                raise RuntimeError(
+                    f"Transport verification evidence is missing: {evidence_path}"
+                )
         seen_transports.add(transport_id)
     if seen_transports != identity_transport_ids:
         raise RuntimeError(
@@ -291,6 +318,7 @@ def evaluate_provider_runtime_readiness(
     if record is None:
         state = "unknown"
         missing: list[str] = []
+        unknown: list[str] = []
         adapter: Mapping[str, Any] = {}
         verification: Mapping[str, Any] = {}
         capabilities: Mapping[str, str] = {}
