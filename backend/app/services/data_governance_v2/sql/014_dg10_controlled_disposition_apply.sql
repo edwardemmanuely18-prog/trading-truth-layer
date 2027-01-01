@@ -414,6 +414,10 @@ BEGIN
   IF NEW.status='EXECUTION_BLOCKED' AND v_actor IN (OLD.requested_by_user_id,OLD.decided_by_user_id) THEN
     RAISE EXCEPTION 'DG-10 execution attempt must be independent of requester and approver';
   END IF;
+  IF NEW.status='CANCELLED'
+     AND v_actor NOT IN (OLD.requested_by_user_id,COALESCE(OLD.decided_by_user_id,-1)) THEN
+    RAISE EXCEPTION 'DG-10 cancellation must be performed by requester or independent approver';
+  END IF;
   RETURN NEW;
 END;
 $function$;
