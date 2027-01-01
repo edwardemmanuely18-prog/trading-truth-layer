@@ -58,7 +58,7 @@ def test_valid_manifest_parses_as_metadata_only():
         ("pack_id", "desktop"),
         ("engine_id", "financial"),
         ("operations", ["verify", "place_order"]),
-        ("supported_platforms", ["linux-x64"]),
+        ("supported_platforms", ["freebsd-x64"]),
         ("plugin_version", "latest"),
         ("connector_protocol_version", "1"),
     ],
