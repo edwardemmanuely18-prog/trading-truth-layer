@@ -4039,7 +4039,7 @@ class SQLAlchemyUCSApplicationPersistence:
             return text(f"ARRAY[{quoted}]::text[]")
 
         def set_json(target, keys: tuple[str, ...], value):
-            return func.jsonb_set(target, path(keys), value, True)
+            return cast(func.jsonb_set(target, path(keys), cast(value, JSONB), True), JSONB)
 
         def array_count(value):
             return func.coalesce(
@@ -4052,9 +4052,12 @@ class SQLAlchemyUCSApplicationPersistence:
 
         def bounded_array(value, limit: int):
             return func.coalesce(
-                func.jsonb_path_query_array(
-                    value,
-                    text(f"'$[0 to {limit - 1}]'::jsonpath"),
+                cast(
+                    func.jsonb_path_query_array(
+                        value,
+                        text(f"'$[0 to {limit - 1}]'::jsonpath"),
+                    ),
+                    JSONB,
                 ),
                 jsonb_empty_array,
             )
