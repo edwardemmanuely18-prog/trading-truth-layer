@@ -256,3 +256,54 @@ class RecordArchiveCreate(BaseModel):
         if "\x00" in self.source_relation or "\x00" in self.source_record_key or "\x00" in self.binding_reason:
             raise ValueError("Archive binding values must not contain NUL characters.")
         return self
+
+
+class DispositionRequestCreate(BaseModel):
+    """Explicit, idempotent request for review of one verified DG-09 archive."""
+    model_config = ConfigDict(extra="forbid")
+
+    archive_id: UUID
+    idempotency_key: str = Field(min_length=16, max_length=256)
+    request_reason: str = Field(min_length=10, max_length=2000)
+    legal_basis_type: Literal[
+        "LAW", "REGULATION", "COURT_ORDER", "CONTRACT", "INSTITUTIONAL_POLICY", "OTHER"
+    ]
+    legal_basis_reference: str = Field(min_length=3, max_length=300)
+
+    @field_validator("idempotency_key", "request_reason", "legal_basis_reference", mode="before")
+    @classmethod
+    def trim_disposition_request_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def validate_disposition_request_text(self):
+        if len(self.idempotency_key) < 16 or len(self.request_reason) < 10:
+            raise ValueError("A strong idempotency key and substantive reason are required.")
+        if "\x00" in self.idempotency_key or "\x00" in self.request_reason or "\x00" in self.legal_basis_reference:
+            raise ValueError("Disposition request text must not contain NUL characters.")
+        return self
+
+
+class DispositionDecisionCreate(BaseModel):
+    """Independent disposition approval or rejection."""
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["APPROVE", "REJECT"]
+    reason: str = Field(min_length=5, max_length=1000)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def trim_disposition_decision_reason(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class DispositionCancelCreate(BaseModel):
+    """Cancel a non-terminal disposition request with an auditable reason."""
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=5, max_length=1000)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def trim_disposition_cancel_reason(cls, value):
+        return value.strip() if isinstance(value, str) else value

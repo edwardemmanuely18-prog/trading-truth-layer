@@ -32,6 +32,9 @@ from app.services.authorization_v2.capabilities import (
     DATA_GOVERNANCE_READ,
     DATA_GOVERNANCE_CLASSIFICATION_MANAGE,
     DATA_GOVERNANCE_RETENTION_MANAGE,
+    DATA_GOVERNANCE_DISPOSITION_REQUEST,
+    DATA_GOVERNANCE_DISPOSITION_DECIDE,
+    DATA_GOVERNANCE_DISPOSITION_EXECUTE,
 )
 from app.schemas.data_governance_v2 import (
     DataGovernanceClassificationUpdate,
@@ -42,6 +45,9 @@ from app.schemas.data_governance_v2 import (
     RetentionPolicyActivationCreate,
     RetentionEvaluationRequest,
     RecordArchiveCreate,
+    DispositionRequestCreate,
+    DispositionDecisionCreate,
+    DispositionCancelCreate,
 )
 from app.services.data_governance_v2 import (
     DataGovernanceConflict,
@@ -62,6 +68,10 @@ from app.services.data_governance_v2 import (
     get_workspace_retention_evaluation_history_page,
     ArchiveNotFound, ArchiveConflict, ArchiveNotReady,
     create_record_archive, get_record_archive, list_record_archives,
+    DispositionNotFound, DispositionConflict, DispositionNotEligible,
+    assess_disposition_eligibility, create_disposition_request,
+    list_dispositions, get_disposition, decide_disposition_request,
+    cancel_disposition_request, execute_disposition,
 )
 from app.services.data_governance_v2.support_acquisition import (
     get_workspace_source_support_record_page,
@@ -835,3 +845,141 @@ def post_workspace_record_archive(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+
+
+# DATA GOVERNANCE DG-10 — controlled disposition review and execution boundary.
+@router.get("/workspaces/{workspace_id}/settings/v2/data-governance/dispositions/eligibility/{archive_id}")
+def read_workspace_disposition_eligibility(
+    workspace_id: int,
+    archive_id: UUID,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_v2_capability_and_optional_mapped_entitlement(
+        DATA_GOVERNANCE_READ, "feature.administration.page.settings.access", "subdomain", "administration:settings")),
+):
+    try:
+        return assess_disposition_eligibility(db, workspace_id=workspace_id, archive_id=archive_id)
+    except DispositionNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DispositionConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/workspaces/{workspace_id}/settings/v2/data-governance/dispositions")
+def read_workspace_dispositions(
+    workspace_id: int,
+    status: str | None = Query(default=None, min_length=3, max_length=32),
+    page_size: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100000),
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_v2_capability_and_optional_mapped_entitlement(
+        DATA_GOVERNANCE_READ, "feature.administration.page.settings.access", "subdomain", "administration:settings")),
+):
+    try:
+        return list_dispositions(db, workspace_id=workspace_id, status=status, page_size=page_size, offset=offset)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/workspaces/{workspace_id}/settings/v2/data-governance/dispositions/{disposition_id}")
+def read_workspace_disposition(
+    workspace_id: int,
+    disposition_id: UUID,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_v2_capability_and_optional_mapped_entitlement(
+        DATA_GOVERNANCE_READ, "feature.administration.page.settings.access", "subdomain", "administration:settings")),
+):
+    try:
+        return get_disposition(db, workspace_id=workspace_id, disposition_id=disposition_id)
+    except DispositionNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/workspaces/{workspace_id}/settings/v2/data-governance/dispositions")
+def post_workspace_disposition_request(
+    workspace_id: int,
+    payload: DispositionRequestCreate,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_v2_capability_and_optional_mapped_entitlement(
+        DATA_GOVERNANCE_DISPOSITION_REQUEST, "feature.administration.page.settings.access", "subdomain", "administration:settings")),
+):
+    try:
+        return create_disposition_request(
+            db, workspace_id=workspace_id, actor_user_id=access.user_id,
+            archive_id=payload.archive_id, idempotency_key=payload.idempotency_key,
+            request_reason=payload.request_reason, legal_basis_type=payload.legal_basis_type,
+            legal_basis_reference=payload.legal_basis_reference,
+        )
+    except DispositionNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DispositionNotEligible as exc:
+        raise HTTPException(status_code=409, detail={"code": "disposition_not_eligible", "message": str(exc)}) from exc
+    except DispositionConflict as exc:
+        raise HTTPException(status_code=409, detail={"code": "disposition_conflict", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/workspaces/{workspace_id}/settings/v2/data-governance/dispositions/{disposition_id}/decision")
+def post_workspace_disposition_decision(
+    workspace_id: int,
+    disposition_id: UUID,
+    payload: DispositionDecisionCreate,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_v2_capability_and_optional_mapped_entitlement(
+        DATA_GOVERNANCE_DISPOSITION_DECIDE, "feature.administration.page.settings.access", "subdomain", "administration:settings")),
+):
+    try:
+        return decide_disposition_request(
+            db, workspace_id=workspace_id, disposition_id=disposition_id,
+            actor_user_id=access.user_id, decision=payload.decision, reason=payload.reason,
+        )
+    except DispositionNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DispositionNotEligible as exc:
+        raise HTTPException(status_code=409, detail={"code": "disposition_not_eligible", "message": str(exc)}) from exc
+    except DispositionConflict as exc:
+        raise HTTPException(status_code=409, detail={"code": "disposition_conflict", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/workspaces/{workspace_id}/settings/v2/data-governance/dispositions/{disposition_id}/cancel")
+def post_workspace_disposition_cancel(
+    workspace_id: int,
+    disposition_id: UUID,
+    payload: DispositionCancelCreate,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_v2_capability_and_optional_mapped_entitlement(
+        DATA_GOVERNANCE_DISPOSITION_REQUEST, "feature.administration.page.settings.access", "subdomain", "administration:settings")),
+):
+    try:
+        return cancel_disposition_request(
+            db, workspace_id=workspace_id, disposition_id=disposition_id,
+            actor_user_id=access.user_id, reason=payload.reason,
+        )
+    except DispositionNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DispositionConflict as exc:
+        raise HTTPException(status_code=409, detail={"code": "disposition_conflict", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/workspaces/{workspace_id}/settings/v2/data-governance/dispositions/{disposition_id}/execute")
+def post_workspace_disposition_execute(
+    workspace_id: int,
+    disposition_id: UUID,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_v2_capability_and_optional_mapped_entitlement(
+        DATA_GOVERNANCE_DISPOSITION_EXECUTE, "feature.administration.page.settings.access", "subdomain", "administration:settings")),
+):
+    try:
+        return execute_disposition(
+            db, workspace_id=workspace_id, disposition_id=disposition_id, actor_user_id=access.user_id,
+        )
+    except DispositionNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DispositionConflict as exc:
+        raise HTTPException(status_code=409, detail={"code": "disposition_conflict", "message": str(exc)}) from exc

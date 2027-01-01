@@ -59,3 +59,23 @@ __all__ += [
     "ArchiveNotFound", "ArchiveConflict", "ArchiveNotReady",
     "create_record_archive", "get_record_archive", "list_record_archives",
 ]
+
+
+from .disposition import (
+    DispositionNotFound,
+    DispositionConflict,
+    DispositionNotEligible,
+    assess_disposition_eligibility,
+    create_disposition_request,
+    list_dispositions,
+    get_disposition,
+    decide_disposition_request,
+    cancel_disposition_request,
+    execute_disposition,
+)
+__all__ += [
+    "DispositionNotFound", "DispositionConflict", "DispositionNotEligible",
+    "assess_disposition_eligibility", "create_disposition_request",
+    "list_dispositions", "get_disposition", "decide_disposition_request",
+    "cancel_disposition_request", "execute_disposition",
+]
