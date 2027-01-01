@@ -55,6 +55,17 @@ def test_loaded_module_counts_do_not_import_modules(monkeypatch):
         "performance_v2": 1,
         "ptl": 2,
         "artifact_integrity": 1,
+        "numpy": 0,
+        "pandas": 0,
+        "pillow": 0,
+        "playwright": 0,
+        "reportlab": 0,
+        "boto": 0,
+        "grpc": 0,
+        "twisted": 0,
+        "lxml": 0,
+        "yfinance": 0,
+        "ib_insync": 0,
     }
 
 
