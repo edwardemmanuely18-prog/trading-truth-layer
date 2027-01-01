@@ -53,13 +53,17 @@ class CapabilityResolver:
         # capability's explicit identity/schema/adapter facts. Absence is not a
         # wildcard once a selector has been approved on the requirement.
         source_selectors = (
-            ("source_profile_id", requirement.source_profile_id),
-            ("source_schema_version", requirement.source_schema_version),
-            ("adapter_ref", requirement.source_adapter_ref),
+            ("SOURCE_PROFILE", requirement.source_profile_id, capability.institutional_profile_id),
+            (
+                "SOURCE_SCHEMA_VERSION",
+                requirement.source_schema_version,
+                capability.metadata.get("source_schema_version") or capability.metadata.get("schema_version"),
+            ),
+            ("SOURCE_ADAPTER_REF", requirement.source_adapter_ref, capability.metadata.get("adapter_ref")),
         )
-        for field_name, expected in source_selectors:
-            if expected is not None and str(capability.metadata.get(field_name) or "").strip() != expected:
-                reasons.append(f"SOURCE_{field_name.upper()}_MISMATCH")
+        for reason_code, expected, observed in source_selectors:
+            if expected is not None and str(observed or "").strip() != expected:
+                reasons.append(f"{reason_code}_MISMATCH")
         if capability.evidence_basis == CapabilityEvidenceBasis.UNKNOWN:
             reasons.append("CAPABILITY_BASIS_UNKNOWN")
         elif capability.evidence_basis == CapabilityEvidenceBasis.DECLARED and not allow_declared:
