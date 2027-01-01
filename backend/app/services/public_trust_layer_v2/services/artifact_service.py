@@ -81,6 +81,7 @@ from app.services.reporting_v2.renderers.reportlab_allocator_renderer import Rep
 from app.services.reporting_v2.presentation import format_semantic_label, format_timestamp
 from app.services.reporting_v2.renderers.service import ReportRenderService
 from app.services.reporting_v2.storage.artifact_storage import LocalArtifactStorage
+from app.services.workspace_settings_v2.public_trust_preferences import require_workspace_public_trust_preference
 from app.services.artifact_integrity_v2.public_verification import (
     _public_verification_enabled,
     ensure_public_artifact_verification,
@@ -2897,6 +2898,7 @@ def load_recipient_artifact_bytes(
     one-time capability in the same DB transaction and must commit only after
     these bytes pass all scope, source and digest checks.
     """
+    require_workspace_public_trust_preference(db, workspace_id=workspace_id, preference="registered_recipient_file_distribution")
     row = (
         db.query(PTLArtifactV2)
         .filter(

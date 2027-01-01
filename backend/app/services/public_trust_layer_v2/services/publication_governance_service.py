@@ -36,6 +36,7 @@ from app.models.ptl_recipient_registry_v2 import (
     PTLWorkspaceRecipientRegistrationV2,
 )
 from app.services.public_trust_layer_v2.domain.snapshot import canonical_snapshot_sha256
+from app.services.workspace_settings_v2.public_trust_preferences import require_workspace_public_trust_preference
 
 
 class PTLGovernanceNotFound(LookupError):
@@ -658,6 +659,7 @@ def record_approval(
 
 @ptl_features_required('feature.public_trust.disclosure.manage', 'feature.public_trust.profile.publish')
 def publish_publication(db: Session, *, workspace_id: int, publication_id: UUID | str, snapshot_id: UUID | str, valid_from: datetime, valid_to: datetime | None, reason: str | None, actor_user_id: int) -> dict[str, Any]:
+    require_workspace_public_trust_preference(db, workspace_id=workspace_id, preference="public_profile_publication")
     snapshot = _snapshot(db, workspace_id, UUID(str(publication_id)), snapshot_id)
     if valid_from.tzinfo is None:
         valid_from = valid_from.replace(tzinfo=timezone.utc)

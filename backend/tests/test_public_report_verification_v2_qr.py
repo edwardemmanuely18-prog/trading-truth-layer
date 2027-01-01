@@ -73,9 +73,10 @@ def test_public_qr_route_returns_non_cacheable_locator_only_for_published_report
     monkeypatch.setattr(routes, "get_artifact_integrity_session", lambda: fake_db)
     monkeypatch.setattr(
         routes, "resolve_public_report_verification",
-        lambda db, *, report_id: {"report": {"report_id": report_id}} if db is fake_db else None,
+        lambda db, *, report_id, include_workspace_id=False: {"report": {"report_id": report_id}, "_workspace_id": 101} if db is fake_db else None,
     )
     monkeypatch.setattr(routes, "close_artifact_integrity_session", lambda db: closed.append(db))
+    monkeypatch.setattr(routes, "workspace_public_trust_preference_enabled", lambda db, *, workspace_id, preference: workspace_id == 101 and preference == "public_reports_and_certificates")
     monkeypatch.setenv("TTL_PUBLIC_REPORT_VERIFICATION_ORIGIN", "https://reports.example")
 
     def _build(origin, report_id):
@@ -84,7 +85,7 @@ def test_public_qr_route_returns_non_cacheable_locator_only_for_published_report
 
     monkeypatch.setattr(routes, "build_public_report_verification_qr_png", _build)
 
-    response = routes.get_public_report_verification_qr_v2(rid)
+    response = routes.get_public_report_verification_qr_v2(rid, db=object())
 
     assert response.media_type == "image/png"
     assert response.body.startswith(b"\x89PNG")

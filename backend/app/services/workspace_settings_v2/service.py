@@ -227,6 +227,7 @@ def build_settings_overview(
             "read_settings_audit": bool(can_read_audit),
             "read_institutional_profile": bool(can_read_institutional_profile),
             "manage_institutional_profile": bool(can_manage_institutional_profile),
+            "manage_public_trust": bool(can_manage_regional_reporting),
         },
         "activity": {
             "settings_change_history_visible": bool(can_read_audit),
@@ -257,7 +258,7 @@ def build_settings_overview(
             "institutional_profile": (
                 "configured" if _institutional_profile_has_values(institutional_profile) else "not_configured"
             ),
-            "public_trust_preferences": "ptl_read_only_subject_and_draft_overview_preferences_not_yet_configurable",
+            "public_trust_preferences": "four default-off workspace gates; product-wide capability with workspace-specific configuration",
             "notifications": "configured" if notification_policy_configured else "defaults_active",
             "data_governance": "retention_legal_hold_archival_and_controlled_disposition_fail_closed_no_source_adapter_enabled",
             "workspace_lifecycle": "controlled_operations_with_decommission_safety_gates",

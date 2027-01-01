@@ -13,6 +13,14 @@ from .service import (
     get_workspace_institutional_profile,
     update_workspace_institutional_profile,
 )
+from .public_trust_preferences import (
+    WorkspacePublicTrustSettingsConflict,
+    WorkspacePublicTrustSettingsNotFound,
+    get_workspace_public_trust_preferences,
+    update_workspace_public_trust_preferences,
+    require_workspace_public_trust_preference,
+    workspace_public_trust_preference_enabled,
+)
 
 __all__ = [
     "WorkspaceSettingsConflict",
@@ -26,4 +34,10 @@ __all__ = [
     "update_workspace_regional_preferences",
     "get_workspace_institutional_profile",
     "update_workspace_institutional_profile",
+    "WorkspacePublicTrustSettingsConflict",
+    "WorkspacePublicTrustSettingsNotFound",
+    "get_workspace_public_trust_preferences",
+    "update_workspace_public_trust_preferences",
+    "require_workspace_public_trust_preference",
+    "workspace_public_trust_preference_enabled",
 ]

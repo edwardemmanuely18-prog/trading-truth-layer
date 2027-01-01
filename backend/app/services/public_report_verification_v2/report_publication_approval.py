@@ -21,6 +21,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.rls_context import context_values
+from app.services.workspace_settings_v2.public_trust_preferences import require_workspace_public_trust_preference
 from app.services.administration_v2.access_catalog import WORKSPACE_OWNER_BASELINE_CODES
 from app.services.artifact_integrity_v2.canonical import canonical_json_sha256
 
@@ -772,6 +773,7 @@ def publish_report_from_approved_review_v2(
     are lifted, and only after the immutable review ledger fully verifies.
     """
     approval_session = authorization_session or session
+    require_workspace_public_trust_preference(approval_session, workspace_id=workspace_id, preference="public_reports_and_certificates")
     decision = get_approved_report_authorization_decision_v2(
         approval_session, workspace_id=workspace_id, review_id=review_id,
         actor_user_id=actor_user_id,

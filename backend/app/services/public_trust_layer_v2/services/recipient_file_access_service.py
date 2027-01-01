@@ -23,6 +23,7 @@ from app.models.ptl_recipient_registry_v2 import (
 )
 from app.models.public_trust_layer_v2 import PTLArtifactV2
 from app.services.public_trust_layer_v2.services.publication_governance_service import normalize_recipient_reference
+from app.services.workspace_settings_v2.public_trust_preferences import require_workspace_public_trust_preference
 from app.services.artifact_integrity_v2.verification import (
     ArtifactIntegrityVerificationError,
     verify_registered_artifact,
@@ -62,6 +63,7 @@ def _event(db: Session, *, workspace_id: int, request_id: UUID, event_type: str,
 def create_file_access_request(db: Session, *, workspace_id: int, artifact_id: UUID,
                                artifact_version: int, registration_id: UUID,
                                requester_user_id: int, purpose: str) -> dict[str, Any]:
+    require_workspace_public_trust_preference(db, workspace_id=workspace_id, preference="registered_recipient_file_distribution")
     purpose = str(purpose or "").strip()
     if not purpose or len(purpose) > 1000:
         raise PTLFileAccessError("A request purpose of 1–1,000 characters is required.")
@@ -245,6 +247,8 @@ def decide_file_access_request(db: Session, *, workspace_id: int, request_id: UU
     decision, reason = str(decision).upper(), str(reason or "").strip()
     if decision not in {"APPROVED", "REJECTED"} or not reason or len(reason) > 2000:
         raise PTLFileAccessError("A valid approval decision and reason are required.")
+    if decision == "APPROVED":
+        require_workspace_public_trust_preference(db, workspace_id=workspace_id, preference="registered_recipient_file_distribution")
     try:
         row = (db.query(PTLArtifactAccessRequestV2).filter_by(
             workspace_id=workspace_id, request_id=request_id
@@ -665,6 +669,7 @@ def issue_private_report_distribution_grant(
     purpose: str,
     validity_minutes: int = 14,
 ) -> dict[str, Any]:
+    require_workspace_public_trust_preference(db, workspace_id=workspace_id, preference="registered_recipient_file_distribution")
     purpose = str(purpose or "").strip()
     if not purpose or len(purpose) > 1000:
         raise PTLFileAccessError("A distribution purpose of 1–1,000 characters is required.")

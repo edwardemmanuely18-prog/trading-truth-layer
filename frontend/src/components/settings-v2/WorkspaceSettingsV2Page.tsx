@@ -28,6 +28,7 @@ import { useWorkspaceTime } from "../WorkspaceTimeProvider";
 import { formatWorkspaceDateTime } from "../../lib/workspace-time";
 import DataGovernancePanel from "./DataGovernancePanel";
 import PublicTrustSettingsPanel from "./PublicTrustSettingsPanel";
+import WorkspacePublicTrustPreferencesControls from "./WorkspacePublicTrustPreferencesControls";
 import WorkspaceLifecyclePanel from "./WorkspaceLifecyclePanel";
 import {
   getWorkspaceSettingsV2Overview,
@@ -1198,7 +1199,7 @@ export default function WorkspaceSettingsV2Page() {
               ) : null}
 
               {activeSection === "public-trust" && workspaceId ? (
-                <PublicTrustSettingsPanel key={workspaceId} workspaceId={workspaceId} />
+                <div className="space-y-6"><WorkspacePublicTrustPreferencesControls workspaceId={workspaceId} canManage={overview?.permissions.manage_public_trust === true} /><PublicTrustSettingsPanel key={workspaceId} workspaceId={workspaceId} /></div>
               ) : null}
 
               {activeSection === "profile" && overview ? (

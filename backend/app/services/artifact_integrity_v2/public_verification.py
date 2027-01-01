@@ -630,6 +630,7 @@ def issue_public_artifact_verification(
     persistence = integrity_session if integrity_session is not None else session
     if not _public_verification_enabled():
         raise PublicArtifactVerificationUnavailable("Public artifact verification is disabled by configuration.")
+    require_workspace_public_trust_preference(session, workspace_id=workspace_id, preference="public_artifact_verification")
     try:
         ptl = session.execute(_SELECT_PTL_ARTIFACT, {
             "workspace_id": workspace_id,
@@ -845,6 +846,8 @@ def ensure_public_artifact_verification(
     before PDF rendering. This helper verifies that source row and the exact
     AIV2 Ed25519 manifest, then appends the grant and ISSUED event on AIV2.
     """
+    if not workspace_public_trust_preference_enabled(session, workspace_id=workspace_id, preference="public_artifact_verification"):
+        return {"status": "DISABLED", "idempotent": True}
     return issue_public_artifact_verification(
         session,
         integrity_session=integrity_session,
@@ -1077,7 +1080,7 @@ def resolve_public_artifact_integrity_projections(
 
 
 def resolve_public_artifact_integrity_projection_by_reference(
-    session: Session, *, verification_id: UUID | str,
+    session: Session, *, verification_id: UUID | str, include_workspace_id: bool = False,
 ) -> dict[str, Any] | None:
     """Resolve one opaque artifact proof reference without requiring a TVS certificate.
 
@@ -1108,6 +1111,7 @@ def resolve_public_artifact_integrity_projection_by_reference(
         ):
             return {
                 "verification_id": str(grant["verification_id"]),
+                **({"_workspace_id": int(grant["workspace_id"])} if include_workspace_id else {}),
                 "verification_status": "NOT_VERIFIED",
                 "signature_valid": False,
                 "signing_key_trusted_at_issuance": False,
@@ -1130,6 +1134,7 @@ def resolve_public_artifact_integrity_projection_by_reference(
         if record is None:
             return {
                 "verification_id": str(grant["verification_id"]),
+                **({"_workspace_id": int(grant["workspace_id"])} if include_workspace_id else {}),
                 "verification_status": "NOT_VERIFIED",
                 "signature_valid": False,
                 "signing_key_trusted_at_issuance": False,
@@ -1166,6 +1171,7 @@ def resolve_public_artifact_integrity_projection_by_reference(
             )
             return {
                 "verification_id": str(grant["verification_id"]),
+                **({"_workspace_id": int(grant["workspace_id"])} if include_workspace_id else {}),
                 "verification_status": "VERIFIED" if verified else "NOT_VERIFIED",
                 "signature_valid": result.signature_valid,
                 "signing_key_trusted_at_issuance": bool(result.trusted),
@@ -1188,6 +1194,7 @@ def resolve_public_artifact_integrity_projection_by_reference(
         except Exception:
             return {
                 "verification_id": str(grant["verification_id"]),
+                **({"_workspace_id": int(grant["workspace_id"])} if include_workspace_id else {}),
                 "verification_status": "NOT_VERIFIED",
                 "signature_valid": False,
                 "signing_key_trusted_at_issuance": False,

@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_ucs_service
 from app.core.db import get_db
+from app.services.workspace_settings_v2.public_trust_preferences import workspace_public_trust_preference_enabled, workspace_public_trust_preference_enabled_isolated
 from app.core.rls_context import attach_verified_public_verification_rls_context
 from app.services.artifact_integrity_v2.database import (
     ArtifactIntegrityDatabaseUnavailable,
@@ -113,6 +114,14 @@ def get_public_ucs_verification(
 
     resolve_ms = (perf_counter() - resolve_started) * 1000.0
     payload = asdict(record)
+    workspace_locator = verifier._locate_snapshot(certificate_id)
+    if workspace_locator is None or not workspace_public_trust_preference_enabled_isolated(
+        workspace_id=int(workspace_locator[0]), preference="public_reports_and_certificates"
+    ):
+        raise HTTPException(status_code=404, detail="The requested TTL verification record could not be located.")
+    public_artifact_proofs_enabled = workspace_public_trust_preference_enabled_isolated(
+        workspace_id=int(workspace_locator[0]), preference="public_artifact_verification"
+    )
     payload["notices"] = list(record.notices)
     integrity_session_acquire_ms = 0.0
     capability_transfer_ms = 0.0
@@ -124,7 +133,7 @@ def get_public_ucs_verification(
         # capability on the Production Session. Transfer only that capability
         # to an independent AIV2 Session for registry/grant/signing-key reads.
         import os
-        if os.getenv("TTL_ARTIFACT_PUBLIC_VERIFICATION_V2_MODE", "DISABLED").strip().upper() == "ENABLED":
+        if os.getenv("TTL_ARTIFACT_PUBLIC_VERIFICATION_V2_MODE", "DISABLED").strip().upper() == "ENABLED" and public_artifact_proofs_enabled:
             integrity_db = None
             try:
                 _integrity_stage_started = perf_counter()
@@ -213,6 +222,7 @@ def get_public_ucs_verification(
 @router.get("/public/verify/artifact/{verification_id}")
 def get_public_artifact_verification_by_reference(
     verification_id: UUID,
+    db: Session = Depends(get_db),
 ) -> JSONResponse:
     """Verify one PTL report artifact by its opaque, artifact-specific QR reference.
 
@@ -224,9 +234,12 @@ def get_public_artifact_verification_by_reference(
     try:
         integrity_db = get_artifact_integrity_session()
         proof = resolve_public_artifact_integrity_projection_by_reference(
-            integrity_db, verification_id=verification_id,
+            integrity_db, verification_id=verification_id, include_workspace_id=True,
         )
         if proof is None:
+            raise HTTPException(status_code=404, detail="The artifact verification proof was not found.")
+        proof_workspace_id = proof.pop("_workspace_id", None)
+        if proof_workspace_id is None or not workspace_public_trust_preference_enabled(db, workspace_id=int(proof_workspace_id), preference="public_artifact_verification"):
             raise HTTPException(status_code=404, detail="The artifact verification proof was not found.")
         response = JSONResponse(
             content=jsonable_encoder({
@@ -273,6 +286,11 @@ def get_public_ucs_verification_qr(
     eligibility_started = perf_counter()
     try:
         verifier.validate_public_locator(certificate_id)
+        workspace_locator = verifier._locate_snapshot(certificate_id)
+        if workspace_locator is None or not workspace_public_trust_preference_enabled_isolated(
+            workspace_id=int(workspace_locator[0]), preference="public_reports_and_certificates"
+        ):
+            raise PublicVerificationNotFound("The requested TTL verification record could not be located.")
         eligibility_ms = (perf_counter() - eligibility_started) * 1000.0
         qr_started = perf_counter()
         png = verifier.build_qr_png(certificate_id)

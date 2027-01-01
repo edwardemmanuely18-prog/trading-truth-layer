@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
+from app.services.workspace_settings_v2.public_trust_preferences import workspace_public_trust_preference_enabled
 from app.models.claim_schema import ClaimSchema
 from app.models.workspace import Workspace
 
@@ -152,6 +153,8 @@ def get_public_profile(
     workspace_id: int,
     db: Session = Depends(get_db)
 ):
+    if not workspace_public_trust_preference_enabled(db, workspace_id=workspace_id, preference="public_profile_publication"):
+        raise HTTPException(status_code=404, detail="Public profile not found")
     workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
 
     if not workspace:
