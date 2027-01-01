@@ -217,3 +217,166 @@ def test_entitlement_normalizer_propagates_ambiguous_provider_identity(monkeypat
     monkeypatch.setattr(acquisition_entitlement, "resolve_provider_identity", ambiguous)
     with pytest.raises(AmbiguousProviderIdentityError):
         normalize_provider_code("legacy ambiguous alias", engine_key="gateway")
+
+
+def test_runtime_provider_registry_uses_engine_qualified_canonical_identity():
+    from app.services.evidence_acquisition.runtime import EvidenceAcquisitionRuntime
+
+    runtime = EvidenceAcquisitionRuntime()
+    desktop_provider = object()
+    gateway_provider = object()
+
+    runtime.register_provider(
+        "TradeStation",
+        "desktop_trading",
+        desktop_provider,
+    )
+    runtime.register_provider(
+        "TradeStation",
+        "gateway",
+        gateway_provider,
+    )
+
+    assert runtime.statistics.registered_providers == 2
+    assert runtime.providers.get("TradeStation", "desktop_trading").provider is desktop_provider
+    assert runtime.providers.get("Trade Station", "gateway").provider is gateway_provider
+    with pytest.raises(KeyError, match="ambiguous across registered engines"):
+        runtime.providers.get("TradeStation")
+
+
+def test_runtime_provider_registry_rejects_duplicate_alias_within_engine():
+    from app.services.evidence_acquisition.runtime import EvidenceAcquisitionRuntime
+
+    runtime = EvidenceAcquisitionRuntime()
+    runtime.register_provider("MetaTrader 4", "desktop_trading", object())
+
+    with pytest.raises(ValueError, match="already registered"):
+        runtime.register_provider("MT4", "desktop_trading", object())
+
+
+def test_desktop_engine_registry_resolves_canonical_aliases_and_rejects_duplicates():
+    from app.services.evidence_acquisition.desktop_trading_engine.registry import (
+        ProviderDescriptor as DesktopProviderDescriptor,
+        ProviderRegistry as DesktopProviderRegistry,
+    )
+    from app.services.evidence_acquisition.desktop_trading_engine.translators import DesktopTranslator
+
+    registry = DesktopProviderRegistry()
+    registry.register(
+        DesktopProviderDescriptor(
+            name="MetaTrader 4",
+            version="test",
+            translator=DesktopTranslator(),
+        )
+    )
+
+    assert registry.exists("MT4") is True
+    assert registry.get("MT4").provider_id == "mt4"
+    with pytest.raises(Exception, match="already registered"):
+        registry.register(
+            DesktopProviderDescriptor(
+                name="MT4",
+                version="test",
+                translator=DesktopTranslator(),
+            )
+        )
+
+
+def test_gateway_engine_registry_resolves_aliases_and_keeps_transports_distinct():
+    from app.services.evidence_acquisition.gateway_engine.models import GatewayType
+    from app.services.evidence_acquisition.gateway_engine.registry import (
+        GatewayProviderRegistry,
+        ProviderDescriptor as GatewayProviderDescriptor,
+        ProviderRegistrationError,
+    )
+
+    registry = GatewayProviderRegistry()
+    ibkr = object()
+    descriptor = GatewayProviderDescriptor(
+        provider_name="Interactive Brokers",
+        gateway_type=GatewayType.UNKNOWN,
+    )
+    registry.register(descriptor, ibkr)
+
+    assert descriptor.provider_id == "ibkr"
+    assert descriptor.engine_id == "gateway"
+    assert registry.exists("IBKR") is True
+    assert registry.get("TWS") is ibkr
+
+    with pytest.raises(ProviderRegistrationError, match="already registered"):
+        registry.register(
+            GatewayProviderDescriptor(
+                provider_name="IBKR",
+                gateway_type=GatewayType.UNKNOWN,
+            ),
+            object(),
+        )
+
+    fix_descriptor = GatewayProviderDescriptor(
+        provider_name="FIX",
+        gateway_type=GatewayType.UNKNOWN,
+    )
+    assert fix_descriptor.identity_kind == "transport"
+    assert fix_descriptor.transport_id == "fix"
+    assert fix_descriptor.provider_id is None
+
+
+def test_financial_engine_registry_resolves_swift_aliases_without_duplicate_registration():
+    from app.services.evidence_acquisition.financial_engine.provider import (
+        FinancialProvider,
+        FinancialProviderRegistry,
+        ProviderCapability,
+        ProviderDescriptor as FinancialProviderDescriptor,
+    )
+
+    class FakeFinancialProvider(FinancialProvider):
+        def __init__(self, name: str):
+            super().__init__(connector=object())
+            self._descriptor = FinancialProviderDescriptor(
+                name=name,
+                display_name=name,
+                version="test",
+                description="test provider",
+                vendor="test",
+            )
+
+        def descriptor(self):
+            return self._descriptor
+
+        def capability(self):
+            return ProviderCapability()
+
+        def acquire(self):
+            return []
+
+    registry = FinancialProviderRegistry()
+    swift = FakeFinancialProvider("SWIFT")
+    registry.register(swift)
+
+    assert registry.provider("SWIFT API") is swift
+    with pytest.raises(ValueError, match="already registered"):
+        registry.register(FakeFinancialProvider("SWIFT API"))
+
+
+def test_new_provider_connection_boundary_rejects_transport_and_planned_provider():
+    from fastapi import HTTPException
+    from app.api.routes.provider_connections import _validate_new_provider_identity
+
+    # IBKR is in active implementation and remains eligible for Gateway
+    # connection testing/creation.
+    _validate_new_provider_identity("IBKR Gateway", engine_key="gateway")
+
+    with pytest.raises(HTTPException) as transport:
+        _validate_new_provider_identity("FIX", engine_key="gateway")
+    assert transport.value.status_code == 422
+    assert transport.value.detail["code"] == "provider_identity_is_transport"
+
+    with pytest.raises(HTTPException) as planned:
+        _validate_new_provider_identity("CQG", engine_key="gateway")
+    assert planned.value.status_code == 409
+    assert planned.value.detail["code"] == "provider_implementation_pending"
+
+    with pytest.raises(HTTPException) as wrong_engine:
+        _validate_new_provider_identity("MT4", engine_key="gateway")
+    assert wrong_engine.value.status_code == 422
+    assert wrong_engine.value.detail["code"] == "provider_identity_unknown"
