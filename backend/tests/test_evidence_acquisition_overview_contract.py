@@ -152,7 +152,7 @@ def _zero_evidence_db():
     return db
 
 
-def test_readonly_overview_exposes_all_16_supported_identities_without_inventing_runtime_or_connections(monkeypatch):
+def test_readonly_overview_exposes_the_canonical_identity_directory_without_inventing_runtime_or_connections(monkeypatch):
     from app.services.evidence_acquisition.service import EvidenceAcquisitionService
 
     monkeypatch.setattr(
@@ -165,21 +165,30 @@ def test_readonly_overview_exposes_all_16_supported_identities_without_inventing
     projection = service.overview_sources_readonly(41, db=_zero_evidence_db())
     definitions = projection["provider_definitions"]
 
-    assert len(definitions) == 16
+    assert len(definitions) == 28
     counts = {
         engine: sum(item["engine"] == engine for item in definitions)
         for engine in ("desktop_trading", "gateway", "financial")
     }
     assert counts == {
-        "desktop_trading": 10,
-        "gateway": 5,
-        "financial": 1,
+        "desktop_trading": 11,
+        "gateway": 10,
+        "financial": 7,
     }
     assert projection["workspace_connections"] == []
     assert all(item["catalogue_registered"] for item in definitions)
     assert all(not item["registry_registered"] for item in definitions)
     assert all(not item["certified"] for item in definitions)
     assert all(item["registry_state"] == "catalogue_only" for item in definitions)
+
+    by_id = {item["provider_id"]: item for item in definitions}
+    assert by_id["mt4"]["engine_id"] == "desktop_trading"
+    assert by_id["ibkr"]["engine_id"] == "gateway"
+    assert by_id["ibkr"]["maturity"] == "in_progress"
+    assert by_id["ibkr_desktop_legacy"]["target"] is False
+    assert by_id["swift"]["maturity"] == "existing_implementation"
+    assert by_id["addepar"]["maturity"] == "planned"
+    assert by_id["ibkr"]["identity_kind"] == "provider"
 
 
 def test_sources_endpoint_returns_unconfigured_catalogue_entries(monkeypatch):
