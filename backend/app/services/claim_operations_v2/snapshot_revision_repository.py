@@ -38,7 +38,7 @@ _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 _SNAPSHOT_REVISION_INSERT_SQL = text(
     """
-    INSERT INTO public.ucs_claim_snapshot_revisions (
+    INSERT INTO ucs_claim_snapshot_revisions (
         snapshot_revision_id,
         workspace_id,
         claim_id,
@@ -84,7 +84,7 @@ _SNAPSHOT_REVISION_INSERT_SQL = text(
 )
 
 
-def _orjson_jsonb_dumps(value: Any) -> str:
+def _orjson_jsonb_dumps(value: Any) -> bytes:
     """Serialize one revision JSON document using a compact, single-pass encoder.
 
     Psycopg accepts a per-value JSONB dumper, so this optimization is scoped to
@@ -98,7 +98,7 @@ def _orjson_jsonb_dumps(value: Any) -> str:
         return orjson.dumps(
             value,
             option=orjson.OPT_NON_STR_KEYS,
-        ).decode("utf-8")
+        )
     except orjson.JSONEncodeError as exc:
         raise TypeError("Snapshot revision JSONB value is not JSON serializable.") from exc
 
