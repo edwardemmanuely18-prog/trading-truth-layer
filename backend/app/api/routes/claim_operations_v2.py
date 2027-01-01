@@ -523,16 +523,21 @@ def _stop_snapshot_request_lease_heartbeat(control) -> None:
 
 
 def _durable_request_response_fields(db: Session, request: Any) -> dict[str, Any]:
-    revision = None
+    # Status polling needs only the immutable revision identity. Loading the ORM
+    # revision here would hydrate its full multi-megabyte JSONB evidence bundle
+    # while the materialization worker may still be releasing its own working set.
+    composite_snapshot_id = None
     if getattr(request, "snapshot_revision_id", None):
-        revision = db.query(UCSClaimSnapshotRevision).filter(
+        composite_snapshot_id = db.query(
+            UCSClaimSnapshotRevision.composite_snapshot_id
+        ).filter(
             UCSClaimSnapshotRevision.snapshot_revision_id == request.snapshot_revision_id,
             UCSClaimSnapshotRevision.workspace_id == request.workspace_id,
-        ).one_or_none()
+        ).scalar()
     return {
         "request_id": str(request.id),
         "snapshot_revision_id": str(request.snapshot_revision_id) if request.snapshot_revision_id else None,
-        "snapshot_id": str(revision.composite_snapshot_id) if revision is not None else None,
+        "snapshot_id": str(composite_snapshot_id) if composite_snapshot_id is not None else None,
         "durable_status": str(request.status),
         "lease_expires_at": (
             request.lease_expires_at.isoformat()
