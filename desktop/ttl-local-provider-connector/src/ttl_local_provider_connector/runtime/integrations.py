@@ -311,12 +311,13 @@ class IBKRBridgePort(Protocol):
 
 
 class IBKRBridgeRuntimeAdapter:
-    """Adapter over the existing local IBKR Bridge process and credential.
+    """In-process adapter over an existing TTLIBKRBridge instance.
 
-    This is deliberately not a worker subprocess: the IBKR Bridge is already a
-    separately supervised desktop process with its own OS-backed connection
-    credential, local TWS/Gateway session and canonical IBKR adapter. The
-    adapter delegates to that process and never reads or copies its credential.
+    It delegates to the Bridge object's serialized local operation port. It is
+    not an IPC client and cannot control a separately running Bridge executable.
+    The Bridge continues to own its OS-backed connection credential, local
+    TWS/Gateway session and canonical IBKR adapter; this adapter never reads or
+    copies the credential.
     """
 
     _OPERATIONS = {
