@@ -5007,9 +5007,52 @@ export interface EvidenceAcquisitionConnectionAggregate {
     latest_connection_record_updated_at: string | null;
 }
 
+export interface EvidenceAcquisitionAdapterReadiness {
+    provider_id?: string;
+    engine_id?: string;
+    identity_kind: "provider" | "transport" | "unknown";
+    transport_id?: string;
+    identity_maturity?: string;
+    adapter_status?: string;
+    adapter_module?: string | null;
+    adapter_entrypoint?: string | null;
+    capabilities?: Record<string, string>;
+    required_capabilities?: string[];
+    missing_required_capabilities?: string[];
+    unknown_required_capabilities?: string[];
+    verification_status?: string;
+    verification_evidence?: string[];
+    verification_scope?: string | null;
+    live_provider_connection: "not_verified" | string;
+    readiness_state: string;
+    runtime_registered: boolean;
+    runtime_state: string;
+    engine_registry_registered: boolean;
+    certified: boolean;
+    connection_state: string;
+    adapter_contract_verified?: boolean;
+    identity_maturity_eligible?: boolean;
+    connection_test_eligible: boolean;
+    new_connection_eligible: boolean;
+    can_acquire_evidence: boolean;
+}
+
 export interface EvidenceAcquisitionProviderDefinition {
     name: string;
     engine: string;
+    provider_id?: string | null;
+    engine_id?: string | null;
+    identity_kind?: "provider" | "transport" | "unknown";
+    transport_id?: string | null;
+    target?: boolean | null;
+    maturity?: string | null;
+    pack?: string | null;
+    legacy_provider_code?: string | null;
+    adapter_readiness?: EvidenceAcquisitionAdapterReadiness | null;
+    readiness_state?: string;
+    new_connection_eligible?: boolean;
+    connection_test_eligible?: boolean;
+    can_acquire_evidence?: boolean;
     provider_type: string;
     catalogue_registered: boolean;
     registry_registered: boolean;
@@ -5105,6 +5148,19 @@ export interface EvidenceAcquisitionOverview {
 export interface EvidenceAcquisitionSource {
     name: string;
     engine: string;
+    provider_id?: string | null;
+    engine_id?: string | null;
+    identity_kind?: "provider" | "transport" | "unknown";
+    transport_id?: string | null;
+    target?: boolean | null;
+    maturity?: string | null;
+    pack?: string | null;
+    legacy_provider_code?: string | null;
+    adapter_readiness?: EvidenceAcquisitionAdapterReadiness | null;
+    readiness_state?: string;
+    new_connection_eligible?: boolean;
+    connection_test_eligible?: boolean;
+    can_acquire_evidence?: boolean;
     provider_type: string;
     catalogue_registered: boolean;
     registry_registered: boolean;

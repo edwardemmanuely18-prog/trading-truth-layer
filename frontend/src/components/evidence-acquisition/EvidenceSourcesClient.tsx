@@ -306,6 +306,24 @@ function ProviderCard({
   const detailHref = detailRoute && source.configured_connections > 0
     ? "/workspace/" + workspaceId + "/sources/" + detailRoute + "/" + encodeURIComponent(source.name.toLowerCase())
     : null;
+  const readinessState = source.adapter_readiness?.readiness_state ?? source.readiness_state ?? "unknown";
+  const readinessLabels: Record<string, string> = {
+    adapter_contract_verified: "Adapter contract verified",
+    verification_pending: "Verification pending",
+    capability_gap: "Capability gap",
+    implementation_incomplete: "Implementation incomplete",
+    not_implemented: "Not implemented",
+    compatibility_only: "Compatibility only",
+    transport_only: "Transport only",
+    unknown: "Readiness unknown",
+  };
+  const readinessLabel = readinessLabels[readinessState] ?? humanize(readinessState);
+  const readinessTone: Tone = readinessState === "adapter_contract_verified"
+    ? "success"
+    : readinessState === "verification_pending" || readinessState === "capability_gap" || readinessState === "implementation_incomplete"
+      ? "warning"
+      : "neutral";
+  const readiness = source.adapter_readiness;
 
   return (
     <article className="flex h-full min-w-0 flex-col rounded-xl border border-slate-200 bg-white p-4 transition-colors hover:border-slate-300">
@@ -335,6 +353,32 @@ function ProviderCard({
           tone={source.certified ? "success" : "neutral"}
         />
         <StatusPill label={connectionDescription} tone={connectionTone} />
+        <StatusPill label={readinessLabel} tone={readinessTone} />
+        <StatusPill
+          label={readiness?.new_connection_eligible ? "New connection eligible" : "New connection blocked"}
+          tone={readiness?.new_connection_eligible ? "success" : "warning"}
+        />
+      </div>
+
+      <div className="mt-3 rounded-lg border border-slate-100 bg-slate-50 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[8px] font-bold uppercase tracking-[0.12em] text-slate-500">Adapter readiness</p>
+          <span className="text-[9px] text-slate-500">
+            {readiness?.verification_status ? humanize(readiness.verification_status) : "Verification not recorded"}
+          </span>
+        </div>
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          <MiniMetric label="Implemented capabilities" value={countLabel(Object.values(readiness?.capabilities ?? {}).filter((value) => value === "implemented").length)} />
+          <MiniMetric label="Required capability gaps" value={countLabel(readiness?.missing_required_capabilities?.length ?? 0)} />
+          <MiniMetric label="Unknown required capabilities" value={countLabel(readiness?.unknown_required_capabilities?.length ?? readiness?.required_capabilities?.length ?? 0)} />
+          <MiniMetric label="Verification evidence" value={countLabel(readiness?.verification_evidence?.length ?? 0)} />
+        </div>
+        <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[9px] text-slate-500">
+          <span>Runtime: {readiness?.runtime_state === "registered" ? "registered" : "not registered"}</span>
+          <span>Engine registry: {readiness?.engine_registry_registered ? "registered" : "not registered"}</span>
+          <span>Certification: {readiness?.certified ? "recorded" : "not recorded"}</span>
+          <span>Live provider connection: not verified by contract tests</span>
+        </div>
       </div>
 
       <div className="mt-4 grid grid-cols-2 gap-2">

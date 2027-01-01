@@ -1,0 +1,2269 @@
+{
+  "schema_version": 1,
+  "contract_id": "ttl.provider-runtime-capability",
+  "contract_version": "1.0.0",
+  "description": "Provider adapter capability and readiness contract. Capability implementation, test evidence, runtime registration and workspace connection state are separate facts. Test coverage does not claim live-provider verification.",
+  "readiness_states": [
+    "not_implemented",
+    "implementation_incomplete",
+    "capability_gap",
+    "verification_pending",
+    "adapter_contract_verified",
+    "compatibility_only",
+    "transport_only",
+    "unknown"
+  ],
+  "capability_states": [
+    "implemented",
+    "partial",
+    "not_implemented",
+    "not_applicable",
+    "unknown"
+  ],
+  "adapter_states": [
+    "present",
+    "present_unverified",
+    "partial",
+    "absent",
+    "compatibility_only"
+  ],
+  "verification_states": [
+    "contract_tested",
+    "offline_pipeline_tested",
+    "partial",
+    "not_verified"
+  ],
+  "engines": {
+    "desktop_trading": {
+      "required_capabilities": [
+        "connect",
+        "disconnect",
+        "connection_state",
+        "acquire_evidence",
+        "canonical_normalization"
+      ],
+      "capability_owners": {
+        "connect": "provider_adapter",
+        "disconnect": "provider_adapter",
+        "connection_state": "provider_adapter",
+        "acquire_evidence": "provider_adapter",
+        "canonical_normalization": "engine_normalizer"
+      }
+    },
+    "gateway": {
+      "required_capabilities": [
+        "initialize",
+        "connect",
+        "disconnect",
+        "close",
+        "connection_state",
+        "acquire_evidence",
+        "canonical_normalization"
+      ],
+      "capability_owners": {
+        "initialize": "gateway_adapter_base",
+        "connect": "gateway_adapter_base",
+        "disconnect": "gateway_adapter_base",
+        "close": "gateway_adapter_base",
+        "connection_state": "gateway_adapter_base",
+        "acquire_evidence": "provider_adapter",
+        "canonical_normalization": "engine_normalizer"
+      }
+    },
+    "financial": {
+      "required_capabilities": [
+        "connect",
+        "authenticate",
+        "disconnect",
+        "health_check",
+        "acquire_evidence",
+        "canonical_normalization"
+      ],
+      "capability_owners": {
+        "connect": "financial_connector_via_adapter",
+        "authenticate": "financial_connector_via_adapter",
+        "disconnect": "financial_connector_via_adapter",
+        "health_check": "financial_connector_via_adapter",
+        "acquire_evidence": "provider_adapter",
+        "canonical_normalization": "engine_normalizer"
+      }
+    }
+  },
+  "providers": [
+    {
+      "provider_id": "mt4",
+      "engine_id": "desktop_trading",
+      "adapter": {
+        "status": "present",
+        "module": "app/services/evidence_acquisition/desktop_trading_engine/adapters/mt4_adapter.py",
+        "entrypoint": "MT4Adapter"
+      },
+      "capabilities": {
+        "connect": "implemented",
+        "disconnect": "implemented",
+        "acquire_evidence": "implemented",
+        "canonical_normalization": "implemented",
+        "verification_snapshot": "implemented",
+        "connection_state": "implemented"
+      },
+      "authentication": {
+        "status": "implemented",
+        "modes": [
+          "terminal_account_credentials",
+          "bridge_pairing"
+        ]
+      },
+      "acquisition_surfaces": [
+        "accounts",
+        "balances",
+        "orders",
+        "executions",
+        "deals",
+        "trades",
+        "positions",
+        "market_data",
+        "history",
+        "activity"
+      ],
+      "verification": {
+        "status": "contract_tested",
+        "evidence": [
+          "tests/provider_connections/test_mt4_desktop_pipeline.py",
+          "tests/provider_connections/test_mt4_persistent_bridge.py",
+          "tests/provider_connections/test_mt4_bridge_endpoint_response.py"
+        ],
+        "scope": "automated_provider_contract_and_runtime_regressions",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "connect": {
+          "state": "implemented",
+          "owner": "provider_adapter",
+          "verification_evidence": [
+            "tests/provider_connections/test_mt4_desktop_pipeline.py",
+            "tests/provider_connections/test_mt4_persistent_bridge.py",
+            "tests/provider_connections/test_mt4_bridge_endpoint_response.py"
+          ]
+        },
+        "disconnect": {
+          "state": "implemented",
+          "owner": "provider_adapter",
+          "verification_evidence": [
+            "tests/provider_connections/test_mt4_desktop_pipeline.py",
+            "tests/provider_connections/test_mt4_persistent_bridge.py",
+            "tests/provider_connections/test_mt4_bridge_endpoint_response.py"
+          ]
+        },
+        "connection_state": {
+          "state": "implemented",
+          "owner": "provider_adapter",
+          "verification_evidence": [
+            "tests/provider_connections/test_mt4_desktop_pipeline.py",
+            "tests/provider_connections/test_mt4_persistent_bridge.py",
+            "tests/provider_connections/test_mt4_bridge_endpoint_response.py"
+          ]
+        },
+        "acquire_evidence": {
+          "state": "implemented",
+          "owner": "provider_adapter",
+          "verification_evidence": [
+            "tests/provider_connections/test_mt4_desktop_pipeline.py",
+            "tests/provider_connections/test_mt4_persistent_bridge.py",
+            "tests/provider_connections/test_mt4_bridge_endpoint_response.py"
+          ]
+        },
+        "canonical_normalization": {
+          "state": "implemented",
+          "owner": "engine_normalizer",
+          "verification_evidence": [
+            "tests/provider_connections/test_mt4_desktop_pipeline.py",
+            "tests/provider_connections/test_mt4_persistent_bridge.py",
+            "tests/provider_connections/test_mt4_bridge_endpoint_response.py"
+          ]
+        }
+      }
+    },
+    {
+      "provider_id": "mt5",
+      "engine_id": "desktop_trading",
+      "adapter": {
+        "status": "present",
+        "module": "app/services/evidence_acquisition/desktop_trading_engine/adapters/mt5_adapter.py",
+        "entrypoint": "MT5Adapter"
+      },
+      "capabilities": {
+        "connect": "implemented",
+        "disconnect": "implemented",
+        "acquire_evidence": "implemented",
+        "canonical_normalization": "implemented",
+        "verification_snapshot": "implemented",
+        "connection_state": "implemented"
+      },
+      "authentication": {
+        "status": "implemented",
+        "modes": [
+          "terminal_managed_authentication",
+          "connection_scoped_bridge_pairing"
+        ]
+      },
+      "acquisition_surfaces": [
+        "accounts",
+        "balances",
+        "orders",
+        "executions",
+        "deals",
+        "trades",
+        "positions",
+        "market_data",
+        "history",
+        "activity"
+      ],
+      "verification": {
+        "status": "contract_tested",
+        "evidence": [
+          "tests/provider_connections/test_mt5_persistent_bridge.py",
+          "tests/provider_connections/test_mt5_runtime_liveness.py",
+          "tests/provider_connections/test_mt5_hosted_runtime_compatibility.py",
+          "tests/desktop_trading_engine/test_mt5_native_bridge_pipeline.py",
+          "tests/ttl_windows_agent_v1/test_mt5_certification_gate.py"
+        ],
+        "scope": "automated_provider_contract_and_runtime_regressions",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "connect": {
+          "state": "implemented",
+          "owner": "provider_adapter",
+          "verification_evidence": [
+            "tests/provider_connections/test_mt5_persistent_bridge.py",
+            "tests/provider_connections/test_mt5_runtime_liveness.py",
+            "tests/provider_connections/test_mt5_hosted_runtime_compatibility.py",
+            "tests/desktop_trading_engine/test_mt5_native_bridge_pipeline.py",
+            "tests/ttl_windows_agent_v1/test_mt5_certification_gate.py"
+          ]
+        },
+        "disconnect": {
+          "state": "implemented",
+          "owner": "provider_adapter",
+          "verification_evidence": [
+            "tests/provider_connections/test_mt5_persistent_bridge.py",
+            "tests/provider_connections/test_mt5_runtime_liveness.py",
+            "tests/provider_connections/test_mt5_hosted_runtime_compatibility.py",
+            "tests/desktop_trading_engine/test_mt5_native_bridge_pipeline.py",
+            "tests/ttl_windows_agent_v1/test_mt5_certification_gate.py"
+          ]
+        },
+        "connection_state": {
+          "state": "implemented",
+          "owner": "provider_adapter",
+          "verification_evidence": [
+            "tests/provider_connections/test_mt5_persistent_bridge.py",
+            "tests/provider_connections/test_mt5_runtime_liveness.py",
+            "tests/provider_connections/test_mt5_hosted_runtime_compatibility.py",
+            "tests/desktop_trading_engine/test_mt5_native_bridge_pipeline.py",
+            "tests/ttl_windows_agent_v1/test_mt5_certification_gate.py"
+          ]
+        },
+        "acquire_evidence": {
+          "state": "implemented",
+          "owner": "provider_adapter",
+          "verification_evidence": [
+            "tests/provider_connections/test_mt5_persistent_bridge.py",
+            "tests/provider_connections/test_mt5_runtime_liveness.py",
+            "tests/provider_connections/test_mt5_hosted_runtime_compatibility.py",
+            "tests/desktop_trading_engine/test_mt5_native_bridge_pipeline.py",
+            "tests/ttl_windows_agent_v1/test_mt5_certification_gate.py"
+          ]
+        },
+        "canonical_normalization": {
+          "state": "implemented",
+          "owner": "engine_normalizer",
+          "verification_evidence": [
+            "tests/provider_connections/test_mt5_persistent_bridge.py",
+            "tests/provider_connections/test_mt5_runtime_liveness.py",
+            "tests/provider_connections/test_mt5_hosted_runtime_compatibility.py",
+            "tests/desktop_trading_engine/test_mt5_native_bridge_pipeline.py",
+            "tests/ttl_windows_agent_v1/test_mt5_certification_gate.py"
+          ]
+        }
+      }
+    },
+    {
+      "provider_id": "ctrader",
+      "engine_id": "desktop_trading",
+      "adapter": {
+        "status": "present",
+        "module": "app/services/evidence_acquisition/desktop_trading_engine/adapters/ctrader_adapter.py",
+        "entrypoint": "CTraderAdapter"
+      },
+      "capabilities": {
+        "connect": "implemented",
+        "disconnect": "implemented",
+        "acquire_evidence": "implemented",
+        "canonical_normalization": "implemented",
+        "verification_snapshot": "implemented",
+        "connection_state": "implemented"
+      },
+      "authentication": {
+        "status": "implemented",
+        "modes": [
+          "oauth2"
+        ]
+      },
+      "acquisition_surfaces": [
+        "accounts",
+        "balances",
+        "orders",
+        "executions",
+        "deals",
+        "trades",
+        "positions",
+        "market_data",
+        "history",
+        "activity"
+      ],
+      "verification": {
+        "status": "contract_tested",
+        "evidence": [
+          "tests/provider_connections/test_ctrader_desktop_pipeline.py",
+          "tests/provider_connections/test_ctrader_token_lifecycle.py",
+          "tests/provider_connections/test_ctrader_hosted_runtime_compatibility.py",
+          "tests/provider_connections/test_ctrader_multitenant_oauth_authorization.py"
+        ],
+        "scope": "automated_provider_contract_and_runtime_regressions",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "connect": {
+          "state": "implemented",
+          "owner": "provider_adapter",
+          "verification_evidence": [
+            "tests/provider_connections/test_ctrader_desktop_pipeline.py",
+            "tests/provider_connections/test_ctrader_token_lifecycle.py",
+            "tests/provider_connections/test_ctrader_hosted_runtime_compatibility.py",
+            "tests/provider_connections/test_ctrader_multitenant_oauth_authorization.py"
+          ]
+        },
+        "disconnect": {
+          "state": "implemented",
+          "owner": "provider_adapter",
+          "verification_evidence": [
+            "tests/provider_connections/test_ctrader_desktop_pipeline.py",
+            "tests/provider_connections/test_ctrader_token_lifecycle.py",
+            "tests/provider_connections/test_ctrader_hosted_runtime_compatibility.py",
+            "tests/provider_connections/test_ctrader_multitenant_oauth_authorization.py"
+          ]
+        },
+        "connection_state": {
+          "state": "implemented",
+          "owner": "provider_adapter",
+          "verification_evidence": [
+            "tests/provider_connections/test_ctrader_desktop_pipeline.py",
+            "tests/provider_connections/test_ctrader_token_lifecycle.py",
+            "tests/provider_connections/test_ctrader_hosted_runtime_compatibility.py",
+            "tests/provider_connections/test_ctrader_multitenant_oauth_authorization.py"
+          ]
+        },
+        "acquire_evidence": {
+          "state": "implemented",
+          "owner": "provider_adapter",
+          "verification_evidence": [
+            "tests/provider_connections/test_ctrader_desktop_pipeline.py",
+            "tests/provider_connections/test_ctrader_token_lifecycle.py",
+            "tests/provider_connections/test_ctrader_hosted_runtime_compatibility.py",
+            "tests/provider_connections/test_ctrader_multitenant_oauth_authorization.py"
+          ]
+        },
+        "canonical_normalization": {
+          "state": "implemented",
+          "owner": "engine_normalizer",
+          "verification_evidence": [
+            "tests/provider_connections/test_ctrader_desktop_pipeline.py",
+            "tests/provider_connections/test_ctrader_token_lifecycle.py",
+            "tests/provider_connections/test_ctrader_hosted_runtime_compatibility.py",
+            "tests/provider_connections/test_ctrader_multitenant_oauth_authorization.py"
+          ]
+        }
+      }
+    },
+    {
+      "provider_id": "ninjatrader",
+      "engine_id": "desktop_trading",
+      "adapter": {
+        "status": "present_unverified",
+        "module": "app/services/evidence_acquisition/desktop_trading_engine/adapters/ninjatrader_adapter.py",
+        "entrypoint": "NinjaTraderAdapter"
+      },
+      "capabilities": {
+        "connect": "unknown",
+        "disconnect": "unknown",
+        "acquire_evidence": "unknown",
+        "canonical_normalization": "unknown",
+        "connection_state": "unknown"
+      },
+      "authentication": {
+        "status": "unknown",
+        "modes": [
+          "native_addon_bridge"
+        ]
+      },
+      "acquisition_surfaces": [
+        "accounts",
+        "balances",
+        "orders",
+        "executions",
+        "deals",
+        "trades",
+        "positions",
+        "market_data",
+        "history",
+        "activity"
+      ],
+      "verification": {
+        "status": "not_verified",
+        "evidence": [],
+        "scope": "no_provider_specific_regression_evidence",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "connect": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "disconnect": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "connection_state": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "acquire_evidence": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "canonical_normalization": {
+          "state": "unknown",
+          "owner": "engine_normalizer",
+          "verification_evidence": []
+        }
+      }
+    },
+    {
+      "provider_id": "ibkr_desktop_legacy",
+      "engine_id": "desktop_trading",
+      "adapter": {
+        "status": "present_unverified",
+        "module": "app/services/evidence_acquisition/desktop_trading_engine/adapters/ibkr_adapter.py",
+        "entrypoint": "IBKRAdapter"
+      },
+      "capabilities": {
+        "connect": "unknown",
+        "disconnect": "unknown",
+        "acquire_evidence": "unknown",
+        "canonical_normalization": "unknown",
+        "connection_state": "unknown"
+      },
+      "authentication": {
+        "status": "unknown",
+        "modes": [
+          "tws_or_ib_gateway"
+        ]
+      },
+      "acquisition_surfaces": [
+        "accounts",
+        "balances",
+        "orders",
+        "executions",
+        "positions",
+        "market_data",
+        "history"
+      ],
+      "verification": {
+        "status": "not_verified",
+        "evidence": [],
+        "scope": "no_provider_specific_regression_evidence",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "connect": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "disconnect": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "connection_state": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "acquire_evidence": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "canonical_normalization": {
+          "state": "unknown",
+          "owner": "engine_normalizer",
+          "verification_evidence": []
+        }
+      }
+    },
+    {
+      "provider_id": "motivewave",
+      "engine_id": "desktop_trading",
+      "adapter": {
+        "status": "present_unverified",
+        "module": "app/services/evidence_acquisition/desktop_trading_engine/adapters/motivewave_adapter.py",
+        "entrypoint": "MotiveWaveAdapter"
+      },
+      "capabilities": {
+        "connect": "unknown",
+        "disconnect": "unknown",
+        "acquire_evidence": "unknown",
+        "canonical_normalization": "unknown",
+        "connection_state": "unknown"
+      },
+      "authentication": {
+        "status": "unknown",
+        "modes": [
+          "desktop_bridge"
+        ]
+      },
+      "acquisition_surfaces": [
+        "accounts",
+        "balances",
+        "orders",
+        "executions",
+        "positions",
+        "market_data",
+        "history"
+      ],
+      "verification": {
+        "status": "not_verified",
+        "evidence": [],
+        "scope": "no_provider_specific_regression_evidence",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "connect": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "disconnect": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "connection_state": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "acquire_evidence": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "canonical_normalization": {
+          "state": "unknown",
+          "owner": "engine_normalizer",
+          "verification_evidence": []
+        }
+      }
+    },
+    {
+      "provider_id": "multicharts",
+      "engine_id": "desktop_trading",
+      "adapter": {
+        "status": "present_unverified",
+        "module": "app/services/evidence_acquisition/desktop_trading_engine/adapters/multicharts_adapter.py",
+        "entrypoint": "MultiChartsAdapter"
+      },
+      "capabilities": {
+        "connect": "unknown",
+        "disconnect": "unknown",
+        "acquire_evidence": "unknown",
+        "canonical_normalization": "unknown",
+        "connection_state": "unknown"
+      },
+      "authentication": {
+        "status": "unknown",
+        "modes": [
+          "desktop_bridge"
+        ]
+      },
+      "acquisition_surfaces": [
+        "accounts",
+        "balances",
+        "orders",
+        "executions",
+        "positions",
+        "market_data",
+        "history"
+      ],
+      "verification": {
+        "status": "not_verified",
+        "evidence": [],
+        "scope": "no_provider_specific_regression_evidence",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "connect": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "disconnect": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "connection_state": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "acquire_evidence": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "canonical_normalization": {
+          "state": "unknown",
+          "owner": "engine_normalizer",
+          "verification_evidence": []
+        }
+      }
+    },
+    {
+      "provider_id": "quantower",
+      "engine_id": "desktop_trading",
+      "adapter": {
+        "status": "present_unverified",
+        "module": "app/services/evidence_acquisition/desktop_trading_engine/adapters/quantower_adapter.py",
+        "entrypoint": "QuantowerAdapter"
+      },
+      "capabilities": {
+        "connect": "unknown",
+        "disconnect": "unknown",
+        "acquire_evidence": "unknown",
+        "canonical_normalization": "unknown",
+        "connection_state": "unknown"
+      },
+      "authentication": {
+        "status": "unknown",
+        "modes": [
+          "desktop_bridge"
+        ]
+      },
+      "acquisition_surfaces": [
+        "accounts",
+        "balances",
+        "orders",
+        "executions",
+        "positions",
+        "market_data",
+        "history"
+      ],
+      "verification": {
+        "status": "not_verified",
+        "evidence": [],
+        "scope": "no_provider_specific_regression_evidence",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "connect": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "disconnect": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "connection_state": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "acquire_evidence": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "canonical_normalization": {
+          "state": "unknown",
+          "owner": "engine_normalizer",
+          "verification_evidence": []
+        }
+      }
+    },
+    {
+      "provider_id": "sierra_chart",
+      "engine_id": "desktop_trading",
+      "adapter": {
+        "status": "present_unverified",
+        "module": "app/services/evidence_acquisition/desktop_trading_engine/adapters/sierrachart_adapter.py",
+        "entrypoint": "SierraChartAdapter"
+      },
+      "capabilities": {
+        "connect": "unknown",
+        "disconnect": "unknown",
+        "acquire_evidence": "unknown",
+        "canonical_normalization": "unknown",
+        "connection_state": "unknown"
+      },
+      "authentication": {
+        "status": "unknown",
+        "modes": [
+          "desktop_bridge"
+        ]
+      },
+      "acquisition_surfaces": [
+        "accounts",
+        "balances",
+        "orders",
+        "executions",
+        "positions",
+        "market_data",
+        "history"
+      ],
+      "verification": {
+        "status": "not_verified",
+        "evidence": [],
+        "scope": "no_provider_specific_regression_evidence",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "connect": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "disconnect": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "connection_state": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "acquire_evidence": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "canonical_normalization": {
+          "state": "unknown",
+          "owner": "engine_normalizer",
+          "verification_evidence": []
+        }
+      }
+    },
+    {
+      "provider_id": "tradestation_desktop",
+      "engine_id": "desktop_trading",
+      "adapter": {
+        "status": "present_unverified",
+        "module": "app/services/evidence_acquisition/desktop_trading_engine/adapters/tradestation_adapter.py",
+        "entrypoint": "TradeStationAdapter"
+      },
+      "capabilities": {
+        "connect": "unknown",
+        "disconnect": "unknown",
+        "acquire_evidence": "unknown",
+        "canonical_normalization": "unknown",
+        "connection_state": "unknown"
+      },
+      "authentication": {
+        "status": "unknown",
+        "modes": [
+          "api_credentials"
+        ]
+      },
+      "acquisition_surfaces": [
+        "accounts",
+        "balances",
+        "orders",
+        "executions",
+        "positions",
+        "market_data",
+        "history"
+      ],
+      "verification": {
+        "status": "partial",
+        "evidence": [
+          "tests/provider_connections/test_tradestation_desktop_client.py"
+        ],
+        "scope": "supporting_client_tests_only",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "connect": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "disconnect": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "connection_state": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "acquire_evidence": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "canonical_normalization": {
+          "state": "unknown",
+          "owner": "engine_normalizer",
+          "verification_evidence": []
+        }
+      }
+    },
+    {
+      "provider_id": "trading_technologies_desktop_legacy",
+      "engine_id": "desktop_trading",
+      "adapter": {
+        "status": "present_unverified",
+        "module": "app/services/evidence_acquisition/desktop_trading_engine/adapters/tradingtechnologies_adapter.py",
+        "entrypoint": "TradingTechnologiesAdapter"
+      },
+      "capabilities": {
+        "connect": "unknown",
+        "disconnect": "unknown",
+        "acquire_evidence": "unknown",
+        "canonical_normalization": "unknown",
+        "connection_state": "unknown"
+      },
+      "authentication": {
+        "status": "unknown",
+        "modes": [
+          "api_credentials"
+        ]
+      },
+      "acquisition_surfaces": [
+        "accounts",
+        "balances",
+        "orders",
+        "executions",
+        "positions",
+        "market_data",
+        "history"
+      ],
+      "verification": {
+        "status": "not_verified",
+        "evidence": [],
+        "scope": "no_provider_specific_regression_evidence",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "connect": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "disconnect": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "connection_state": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "acquire_evidence": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "canonical_normalization": {
+          "state": "unknown",
+          "owner": "engine_normalizer",
+          "verification_evidence": []
+        }
+      }
+    },
+    {
+      "provider_id": "ibkr",
+      "engine_id": "gateway",
+      "adapter": {
+        "status": "present",
+        "module": "app/services/evidence_acquisition/gateway_engine/adapters/ibkr_gateway_adapter.py",
+        "entrypoint": "IBKRGatewayAdapter"
+      },
+      "capabilities": {
+        "initialize": "implemented",
+        "connect": "implemented",
+        "disconnect": "implemented",
+        "close": "implemented",
+        "acquire_evidence": "implemented",
+        "canonical_normalization": "implemented",
+        "connection_state": "implemented"
+      },
+      "authentication": {
+        "status": "implemented",
+        "modes": [
+          "tws_or_ib_gateway_api_session"
+        ]
+      },
+      "acquisition_surfaces": [
+        "accounts",
+        "account_summary",
+        "balances",
+        "orders",
+        "executions",
+        "positions",
+        "market_data"
+      ],
+      "verification": {
+        "status": "contract_tested",
+        "evidence": [
+          "tests/gateway_engine/test_ibkr_adapter_contract.py",
+          "tests/gateway_engine/test_ibkr_connection.py",
+          "tests/gateway_engine/test_ibkr_acquire.py",
+          "tests/gateway_engine/test_ibkr_accounts.py",
+          "tests/gateway_engine/test_ibkr_account_summary.py",
+          "tests/gateway_engine/test_ibkr_positions.py",
+          "tests/gateway_engine/test_ibkr_orders.py",
+          "tests/gateway_engine/test_ibkr_executions.py",
+          "tests/provider_connections/test_ibkr_gateway_lifecycle.py",
+          "tests/provider_connections/test_ibkr_persistent_bridge.py"
+        ],
+        "scope": "automated_provider_contract_and_runtime_regressions",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "initialize": {
+          "state": "implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": [
+            "tests/gateway_engine/test_ibkr_adapter_contract.py",
+            "tests/gateway_engine/test_ibkr_connection.py",
+            "tests/gateway_engine/test_ibkr_acquire.py",
+            "tests/gateway_engine/test_ibkr_accounts.py",
+            "tests/gateway_engine/test_ibkr_account_summary.py",
+            "tests/gateway_engine/test_ibkr_positions.py",
+            "tests/gateway_engine/test_ibkr_orders.py",
+            "tests/gateway_engine/test_ibkr_executions.py",
+            "tests/provider_connections/test_ibkr_gateway_lifecycle.py",
+            "tests/provider_connections/test_ibkr_persistent_bridge.py"
+          ]
+        },
+        "connect": {
+          "state": "implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": [
+            "tests/gateway_engine/test_ibkr_adapter_contract.py",
+            "tests/gateway_engine/test_ibkr_connection.py",
+            "tests/gateway_engine/test_ibkr_acquire.py",
+            "tests/gateway_engine/test_ibkr_accounts.py",
+            "tests/gateway_engine/test_ibkr_account_summary.py",
+            "tests/gateway_engine/test_ibkr_positions.py",
+            "tests/gateway_engine/test_ibkr_orders.py",
+            "tests/gateway_engine/test_ibkr_executions.py",
+            "tests/provider_connections/test_ibkr_gateway_lifecycle.py",
+            "tests/provider_connections/test_ibkr_persistent_bridge.py"
+          ]
+        },
+        "disconnect": {
+          "state": "implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": [
+            "tests/gateway_engine/test_ibkr_adapter_contract.py",
+            "tests/gateway_engine/test_ibkr_connection.py",
+            "tests/gateway_engine/test_ibkr_acquire.py",
+            "tests/gateway_engine/test_ibkr_accounts.py",
+            "tests/gateway_engine/test_ibkr_account_summary.py",
+            "tests/gateway_engine/test_ibkr_positions.py",
+            "tests/gateway_engine/test_ibkr_orders.py",
+            "tests/gateway_engine/test_ibkr_executions.py",
+            "tests/provider_connections/test_ibkr_gateway_lifecycle.py",
+            "tests/provider_connections/test_ibkr_persistent_bridge.py"
+          ]
+        },
+        "close": {
+          "state": "implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": [
+            "tests/gateway_engine/test_ibkr_adapter_contract.py",
+            "tests/gateway_engine/test_ibkr_connection.py",
+            "tests/gateway_engine/test_ibkr_acquire.py",
+            "tests/gateway_engine/test_ibkr_accounts.py",
+            "tests/gateway_engine/test_ibkr_account_summary.py",
+            "tests/gateway_engine/test_ibkr_positions.py",
+            "tests/gateway_engine/test_ibkr_orders.py",
+            "tests/gateway_engine/test_ibkr_executions.py",
+            "tests/provider_connections/test_ibkr_gateway_lifecycle.py",
+            "tests/provider_connections/test_ibkr_persistent_bridge.py"
+          ]
+        },
+        "connection_state": {
+          "state": "implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": [
+            "tests/gateway_engine/test_ibkr_adapter_contract.py",
+            "tests/gateway_engine/test_ibkr_connection.py",
+            "tests/gateway_engine/test_ibkr_acquire.py",
+            "tests/gateway_engine/test_ibkr_accounts.py",
+            "tests/gateway_engine/test_ibkr_account_summary.py",
+            "tests/gateway_engine/test_ibkr_positions.py",
+            "tests/gateway_engine/test_ibkr_orders.py",
+            "tests/gateway_engine/test_ibkr_executions.py",
+            "tests/provider_connections/test_ibkr_gateway_lifecycle.py",
+            "tests/provider_connections/test_ibkr_persistent_bridge.py"
+          ]
+        },
+        "acquire_evidence": {
+          "state": "implemented",
+          "owner": "provider_adapter",
+          "verification_evidence": [
+            "tests/gateway_engine/test_ibkr_adapter_contract.py",
+            "tests/gateway_engine/test_ibkr_connection.py",
+            "tests/gateway_engine/test_ibkr_acquire.py",
+            "tests/gateway_engine/test_ibkr_accounts.py",
+            "tests/gateway_engine/test_ibkr_account_summary.py",
+            "tests/gateway_engine/test_ibkr_positions.py",
+            "tests/gateway_engine/test_ibkr_orders.py",
+            "tests/gateway_engine/test_ibkr_executions.py",
+            "tests/provider_connections/test_ibkr_gateway_lifecycle.py",
+            "tests/provider_connections/test_ibkr_persistent_bridge.py"
+          ]
+        },
+        "canonical_normalization": {
+          "state": "implemented",
+          "owner": "engine_normalizer",
+          "verification_evidence": [
+            "tests/gateway_engine/test_ibkr_adapter_contract.py",
+            "tests/gateway_engine/test_ibkr_connection.py",
+            "tests/gateway_engine/test_ibkr_acquire.py",
+            "tests/gateway_engine/test_ibkr_accounts.py",
+            "tests/gateway_engine/test_ibkr_account_summary.py",
+            "tests/gateway_engine/test_ibkr_positions.py",
+            "tests/gateway_engine/test_ibkr_orders.py",
+            "tests/gateway_engine/test_ibkr_executions.py",
+            "tests/provider_connections/test_ibkr_gateway_lifecycle.py",
+            "tests/provider_connections/test_ibkr_persistent_bridge.py"
+          ]
+        }
+      }
+    },
+    {
+      "provider_id": "match_trader",
+      "engine_id": "gateway",
+      "adapter": {
+        "status": "absent",
+        "module": null,
+        "entrypoint": null
+      },
+      "capabilities": {
+        "initialize": "not_implemented",
+        "connect": "not_implemented",
+        "disconnect": "not_implemented",
+        "close": "not_implemented",
+        "acquire_evidence": "not_implemented",
+        "canonical_normalization": "not_implemented",
+        "connection_state": "not_implemented"
+      },
+      "authentication": {
+        "status": "not_implemented",
+        "modes": []
+      },
+      "acquisition_surfaces": [],
+      "verification": {
+        "status": "not_verified",
+        "evidence": [],
+        "scope": "no_provider_specific_regression_evidence",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "initialize": {
+          "state": "not_implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "connect": {
+          "state": "not_implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "disconnect": {
+          "state": "not_implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "close": {
+          "state": "not_implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "connection_state": {
+          "state": "not_implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "acquire_evidence": {
+          "state": "not_implemented",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "canonical_normalization": {
+          "state": "not_implemented",
+          "owner": "engine_normalizer",
+          "verification_evidence": []
+        }
+      }
+    },
+    {
+      "provider_id": "dxtrade",
+      "engine_id": "gateway",
+      "adapter": {
+        "status": "absent",
+        "module": null,
+        "entrypoint": null
+      },
+      "capabilities": {
+        "initialize": "not_implemented",
+        "connect": "not_implemented",
+        "disconnect": "not_implemented",
+        "close": "not_implemented",
+        "acquire_evidence": "not_implemented",
+        "canonical_normalization": "not_implemented",
+        "connection_state": "not_implemented"
+      },
+      "authentication": {
+        "status": "not_implemented",
+        "modes": []
+      },
+      "acquisition_surfaces": [],
+      "verification": {
+        "status": "not_verified",
+        "evidence": [],
+        "scope": "no_provider_specific_regression_evidence",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "initialize": {
+          "state": "not_implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "connect": {
+          "state": "not_implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "disconnect": {
+          "state": "not_implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "close": {
+          "state": "not_implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "connection_state": {
+          "state": "not_implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "acquire_evidence": {
+          "state": "not_implemented",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "canonical_normalization": {
+          "state": "not_implemented",
+          "owner": "engine_normalizer",
+          "verification_evidence": []
+        }
+      }
+    },
+    {
+      "provider_id": "rithmic",
+      "engine_id": "gateway",
+      "adapter": {
+        "status": "absent",
+        "module": null,
+        "entrypoint": null
+      },
+      "capabilities": {
+        "initialize": "not_implemented",
+        "connect": "not_implemented",
+        "disconnect": "not_implemented",
+        "close": "not_implemented",
+        "acquire_evidence": "not_implemented",
+        "canonical_normalization": "not_implemented",
+        "connection_state": "not_implemented"
+      },
+      "authentication": {
+        "status": "not_implemented",
+        "modes": []
+      },
+      "acquisition_surfaces": [],
+      "verification": {
+        "status": "not_verified",
+        "evidence": [],
+        "scope": "no_provider_specific_regression_evidence",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "initialize": {
+          "state": "not_implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "connect": {
+          "state": "not_implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "disconnect": {
+          "state": "not_implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "close": {
+          "state": "not_implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "connection_state": {
+          "state": "not_implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "acquire_evidence": {
+          "state": "not_implemented",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "canonical_normalization": {
+          "state": "not_implemented",
+          "owner": "engine_normalizer",
+          "verification_evidence": []
+        }
+      }
+    },
+    {
+      "provider_id": "cqg",
+      "engine_id": "gateway",
+      "adapter": {
+        "status": "absent",
+        "module": null,
+        "entrypoint": null
+      },
+      "capabilities": {
+        "initialize": "not_implemented",
+        "connect": "not_implemented",
+        "disconnect": "not_implemented",
+        "close": "not_implemented",
+        "acquire_evidence": "not_implemented",
+        "canonical_normalization": "not_implemented",
+        "connection_state": "not_implemented"
+      },
+      "authentication": {
+        "status": "not_implemented",
+        "modes": []
+      },
+      "acquisition_surfaces": [],
+      "verification": {
+        "status": "not_verified",
+        "evidence": [],
+        "scope": "no_provider_specific_regression_evidence",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "initialize": {
+          "state": "not_implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "connect": {
+          "state": "not_implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "disconnect": {
+          "state": "not_implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "close": {
+          "state": "not_implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "connection_state": {
+          "state": "not_implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "acquire_evidence": {
+          "state": "not_implemented",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "canonical_normalization": {
+          "state": "not_implemented",
+          "owner": "engine_normalizer",
+          "verification_evidence": []
+        }
+      }
+    },
+    {
+      "provider_id": "trading_technologies",
+      "engine_id": "gateway",
+      "adapter": {
+        "status": "absent",
+        "module": null,
+        "entrypoint": null
+      },
+      "capabilities": {
+        "initialize": "not_implemented",
+        "connect": "not_implemented",
+        "disconnect": "not_implemented",
+        "close": "not_implemented",
+        "acquire_evidence": "not_implemented",
+        "canonical_normalization": "not_implemented",
+        "connection_state": "not_implemented"
+      },
+      "authentication": {
+        "status": "not_implemented",
+        "modes": []
+      },
+      "acquisition_surfaces": [],
+      "verification": {
+        "status": "not_verified",
+        "evidence": [],
+        "scope": "no_provider_specific_regression_evidence",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "initialize": {
+          "state": "not_implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "connect": {
+          "state": "not_implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "disconnect": {
+          "state": "not_implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "close": {
+          "state": "not_implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "connection_state": {
+          "state": "not_implemented",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "acquire_evidence": {
+          "state": "not_implemented",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "canonical_normalization": {
+          "state": "not_implemented",
+          "owner": "engine_normalizer",
+          "verification_evidence": []
+        }
+      }
+    },
+    {
+      "provider_id": "binance",
+      "engine_id": "gateway",
+      "adapter": {
+        "status": "present_unverified",
+        "module": "app/services/evidence_acquisition/gateway_engine/adapters/binance_adapter.py",
+        "entrypoint": "BinanceAdapter"
+      },
+      "capabilities": {
+        "initialize": "unknown",
+        "connect": "unknown",
+        "disconnect": "unknown",
+        "close": "unknown",
+        "acquire_evidence": "unknown",
+        "canonical_normalization": "unknown",
+        "connection_state": "unknown"
+      },
+      "authentication": {
+        "status": "unknown",
+        "modes": [
+          "api_key_hmac"
+        ]
+      },
+      "acquisition_surfaces": [
+        "accounts",
+        "balances",
+        "orders",
+        "executions",
+        "trades",
+        "positions",
+        "market_data",
+        "historical_data"
+      ],
+      "verification": {
+        "status": "not_verified",
+        "evidence": [],
+        "scope": "no_provider_specific_regression_evidence",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "initialize": {
+          "state": "unknown",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "connect": {
+          "state": "unknown",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "disconnect": {
+          "state": "unknown",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "close": {
+          "state": "unknown",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "connection_state": {
+          "state": "unknown",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "acquire_evidence": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "canonical_normalization": {
+          "state": "unknown",
+          "owner": "engine_normalizer",
+          "verification_evidence": []
+        }
+      }
+    },
+    {
+      "provider_id": "bybit",
+      "engine_id": "gateway",
+      "adapter": {
+        "status": "present_unverified",
+        "module": "app/services/evidence_acquisition/gateway_engine/adapters/bybit_adapter.py",
+        "entrypoint": "BybitAdapter"
+      },
+      "capabilities": {
+        "initialize": "unknown",
+        "connect": "unknown",
+        "disconnect": "unknown",
+        "close": "unknown",
+        "acquire_evidence": "unknown",
+        "canonical_normalization": "unknown",
+        "connection_state": "unknown"
+      },
+      "authentication": {
+        "status": "unknown",
+        "modes": [
+          "api_key_hmac"
+        ]
+      },
+      "acquisition_surfaces": [
+        "accounts",
+        "balances",
+        "orders",
+        "executions",
+        "trades",
+        "positions",
+        "market_data",
+        "historical_data"
+      ],
+      "verification": {
+        "status": "not_verified",
+        "evidence": [],
+        "scope": "no_provider_specific_regression_evidence",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "initialize": {
+          "state": "unknown",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "connect": {
+          "state": "unknown",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "disconnect": {
+          "state": "unknown",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "close": {
+          "state": "unknown",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "connection_state": {
+          "state": "unknown",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "acquire_evidence": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "canonical_normalization": {
+          "state": "unknown",
+          "owner": "engine_normalizer",
+          "verification_evidence": []
+        }
+      }
+    },
+    {
+      "provider_id": "kraken",
+      "engine_id": "gateway",
+      "adapter": {
+        "status": "present_unverified",
+        "module": "app/services/evidence_acquisition/gateway_engine/adapters/kraken_adapter.py",
+        "entrypoint": "KrakenAdapter"
+      },
+      "capabilities": {
+        "initialize": "unknown",
+        "connect": "unknown",
+        "disconnect": "unknown",
+        "close": "unknown",
+        "acquire_evidence": "unknown",
+        "canonical_normalization": "unknown",
+        "connection_state": "unknown"
+      },
+      "authentication": {
+        "status": "unknown",
+        "modes": [
+          "api_key_signature"
+        ]
+      },
+      "acquisition_surfaces": [
+        "accounts",
+        "balances",
+        "orders",
+        "executions",
+        "trades",
+        "positions",
+        "market_data",
+        "historical_data"
+      ],
+      "verification": {
+        "status": "not_verified",
+        "evidence": [],
+        "scope": "no_provider_specific_regression_evidence",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "initialize": {
+          "state": "unknown",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "connect": {
+          "state": "unknown",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "disconnect": {
+          "state": "unknown",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "close": {
+          "state": "unknown",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "connection_state": {
+          "state": "unknown",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "acquire_evidence": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "canonical_normalization": {
+          "state": "unknown",
+          "owner": "engine_normalizer",
+          "verification_evidence": []
+        }
+      }
+    },
+    {
+      "provider_id": "tradestation_gateway",
+      "engine_id": "gateway",
+      "adapter": {
+        "status": "present_unverified",
+        "module": "app/services/evidence_acquisition/gateway_engine/adapters/tradestation_adapter.py",
+        "entrypoint": "TradeStationAdapter"
+      },
+      "capabilities": {
+        "initialize": "unknown",
+        "connect": "unknown",
+        "disconnect": "unknown",
+        "close": "unknown",
+        "acquire_evidence": "unknown",
+        "canonical_normalization": "unknown",
+        "connection_state": "unknown"
+      },
+      "authentication": {
+        "status": "unknown",
+        "modes": [
+          "api_credentials"
+        ]
+      },
+      "acquisition_surfaces": [
+        "accounts",
+        "balances",
+        "orders",
+        "executions",
+        "positions",
+        "market_data",
+        "historical_data"
+      ],
+      "verification": {
+        "status": "not_verified",
+        "evidence": [],
+        "scope": "no_provider_specific_regression_evidence",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "initialize": {
+          "state": "unknown",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "connect": {
+          "state": "unknown",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "disconnect": {
+          "state": "unknown",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "close": {
+          "state": "unknown",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "connection_state": {
+          "state": "unknown",
+          "owner": "gateway_adapter_base",
+          "verification_evidence": []
+        },
+        "acquire_evidence": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "canonical_normalization": {
+          "state": "unknown",
+          "owner": "engine_normalizer",
+          "verification_evidence": []
+        }
+      }
+    },
+    {
+      "provider_id": "addepar",
+      "engine_id": "financial",
+      "adapter": {
+        "status": "absent",
+        "module": null,
+        "entrypoint": null
+      },
+      "capabilities": {
+        "connect": "not_implemented",
+        "authenticate": "not_implemented",
+        "disconnect": "not_implemented",
+        "health_check": "not_implemented",
+        "acquire_evidence": "not_implemented",
+        "canonical_normalization": "not_implemented"
+      },
+      "authentication": {
+        "status": "not_implemented",
+        "modes": []
+      },
+      "acquisition_surfaces": [],
+      "verification": {
+        "status": "not_verified",
+        "evidence": [],
+        "scope": "no_provider_specific_regression_evidence",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "connect": {
+          "state": "not_implemented",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": []
+        },
+        "authenticate": {
+          "state": "not_implemented",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": []
+        },
+        "disconnect": {
+          "state": "not_implemented",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": []
+        },
+        "health_check": {
+          "state": "not_implemented",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": []
+        },
+        "acquire_evidence": {
+          "state": "not_implemented",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "canonical_normalization": {
+          "state": "not_implemented",
+          "owner": "engine_normalizer",
+          "verification_evidence": []
+        }
+      }
+    },
+    {
+      "provider_id": "fundcount",
+      "engine_id": "financial",
+      "adapter": {
+        "status": "absent",
+        "module": null,
+        "entrypoint": null
+      },
+      "capabilities": {
+        "connect": "not_implemented",
+        "authenticate": "not_implemented",
+        "disconnect": "not_implemented",
+        "health_check": "not_implemented",
+        "acquire_evidence": "not_implemented",
+        "canonical_normalization": "not_implemented"
+      },
+      "authentication": {
+        "status": "not_implemented",
+        "modes": []
+      },
+      "acquisition_surfaces": [],
+      "verification": {
+        "status": "not_verified",
+        "evidence": [],
+        "scope": "no_provider_specific_regression_evidence",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "connect": {
+          "state": "not_implemented",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": []
+        },
+        "authenticate": {
+          "state": "not_implemented",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": []
+        },
+        "disconnect": {
+          "state": "not_implemented",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": []
+        },
+        "health_check": {
+          "state": "not_implemented",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": []
+        },
+        "acquire_evidence": {
+          "state": "not_implemented",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "canonical_normalization": {
+          "state": "not_implemented",
+          "owner": "engine_normalizer",
+          "verification_evidence": []
+        }
+      }
+    },
+    {
+      "provider_id": "simcorp_one",
+      "engine_id": "financial",
+      "adapter": {
+        "status": "absent",
+        "module": null,
+        "entrypoint": null
+      },
+      "capabilities": {
+        "connect": "not_implemented",
+        "authenticate": "not_implemented",
+        "disconnect": "not_implemented",
+        "health_check": "not_implemented",
+        "acquire_evidence": "not_implemented",
+        "canonical_normalization": "not_implemented"
+      },
+      "authentication": {
+        "status": "not_implemented",
+        "modes": []
+      },
+      "acquisition_surfaces": [],
+      "verification": {
+        "status": "not_verified",
+        "evidence": [],
+        "scope": "no_provider_specific_regression_evidence",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "connect": {
+          "state": "not_implemented",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": []
+        },
+        "authenticate": {
+          "state": "not_implemented",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": []
+        },
+        "disconnect": {
+          "state": "not_implemented",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": []
+        },
+        "health_check": {
+          "state": "not_implemented",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": []
+        },
+        "acquire_evidence": {
+          "state": "not_implemented",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "canonical_normalization": {
+          "state": "not_implemented",
+          "owner": "engine_normalizer",
+          "verification_evidence": []
+        }
+      }
+    },
+    {
+      "provider_id": "ss_c_geneva",
+      "engine_id": "financial",
+      "adapter": {
+        "status": "absent",
+        "module": null,
+        "entrypoint": null
+      },
+      "capabilities": {
+        "connect": "not_implemented",
+        "authenticate": "not_implemented",
+        "disconnect": "not_implemented",
+        "health_check": "not_implemented",
+        "acquire_evidence": "not_implemented",
+        "canonical_normalization": "not_implemented"
+      },
+      "authentication": {
+        "status": "not_implemented",
+        "modes": []
+      },
+      "acquisition_surfaces": [],
+      "verification": {
+        "status": "not_verified",
+        "evidence": [],
+        "scope": "no_provider_specific_regression_evidence",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "connect": {
+          "state": "not_implemented",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": []
+        },
+        "authenticate": {
+          "state": "not_implemented",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": []
+        },
+        "disconnect": {
+          "state": "not_implemented",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": []
+        },
+        "health_check": {
+          "state": "not_implemented",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": []
+        },
+        "acquire_evidence": {
+          "state": "not_implemented",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "canonical_normalization": {
+          "state": "not_implemented",
+          "owner": "engine_normalizer",
+          "verification_evidence": []
+        }
+      }
+    },
+    {
+      "provider_id": "bloomberg_aim",
+      "engine_id": "financial",
+      "adapter": {
+        "status": "absent",
+        "module": null,
+        "entrypoint": null
+      },
+      "capabilities": {
+        "connect": "not_implemented",
+        "authenticate": "not_implemented",
+        "disconnect": "not_implemented",
+        "health_check": "not_implemented",
+        "acquire_evidence": "not_implemented",
+        "canonical_normalization": "not_implemented"
+      },
+      "authentication": {
+        "status": "not_implemented",
+        "modes": []
+      },
+      "acquisition_surfaces": [],
+      "verification": {
+        "status": "not_verified",
+        "evidence": [],
+        "scope": "no_provider_specific_regression_evidence",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "connect": {
+          "state": "not_implemented",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": []
+        },
+        "authenticate": {
+          "state": "not_implemented",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": []
+        },
+        "disconnect": {
+          "state": "not_implemented",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": []
+        },
+        "health_check": {
+          "state": "not_implemented",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": []
+        },
+        "acquire_evidence": {
+          "state": "not_implemented",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "canonical_normalization": {
+          "state": "not_implemented",
+          "owner": "engine_normalizer",
+          "verification_evidence": []
+        }
+      }
+    },
+    {
+      "provider_id": "swift",
+      "engine_id": "financial",
+      "adapter": {
+        "status": "present",
+        "module": "app/services/evidence_acquisition/financial_engine/adapters/swift/swift_adapter.py",
+        "entrypoint": "SwiftAdapter"
+      },
+      "capabilities": {
+        "connect": "implemented",
+        "authenticate": "implemented",
+        "disconnect": "implemented",
+        "health_check": "implemented",
+        "acquire_evidence": "implemented",
+        "canonical_normalization": "implemented"
+      },
+      "authentication": {
+        "status": "implemented",
+        "modes": [
+          "oauth2_client_credentials"
+        ]
+      },
+      "acquisition_surfaces": [
+        "institution",
+        "accounts",
+        "cash_balances",
+        "cash_transfers",
+        "settlement_instructions",
+        "settlement_confirmations",
+        "custody_holdings",
+        "funding_events",
+        "corporate_actions",
+        "bank_statements",
+        "letters_of_credit",
+        "bank_guarantees",
+        "collateral",
+        "margin",
+        "payments",
+        "kyc",
+        "compliance"
+      ],
+      "verification": {
+        "status": "offline_pipeline_tested",
+        "evidence": [
+          "tests/financial_engine/test_swift_adapter.py",
+          "tests/financial_engine/test_swift_adapter_integration.py",
+          "tests/financial_engine/test_financial_engine_end_to_end.py"
+        ],
+        "scope": "offline_replay_and_normalization_pipeline",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "connect": {
+          "state": "implemented",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": [
+            "tests/financial_engine/test_swift_adapter.py",
+            "tests/financial_engine/test_swift_adapter_integration.py",
+            "tests/financial_engine/test_financial_engine_end_to_end.py"
+          ]
+        },
+        "authenticate": {
+          "state": "implemented",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": [
+            "tests/financial_engine/test_swift_adapter.py",
+            "tests/financial_engine/test_swift_adapter_integration.py",
+            "tests/financial_engine/test_financial_engine_end_to_end.py"
+          ]
+        },
+        "disconnect": {
+          "state": "implemented",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": [
+            "tests/financial_engine/test_swift_adapter.py",
+            "tests/financial_engine/test_swift_adapter_integration.py",
+            "tests/financial_engine/test_financial_engine_end_to_end.py"
+          ]
+        },
+        "health_check": {
+          "state": "implemented",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": [
+            "tests/financial_engine/test_swift_adapter.py",
+            "tests/financial_engine/test_swift_adapter_integration.py",
+            "tests/financial_engine/test_financial_engine_end_to_end.py"
+          ]
+        },
+        "acquire_evidence": {
+          "state": "implemented",
+          "owner": "provider_adapter",
+          "verification_evidence": [
+            "tests/financial_engine/test_swift_adapter.py",
+            "tests/financial_engine/test_swift_adapter_integration.py",
+            "tests/financial_engine/test_financial_engine_end_to_end.py"
+          ]
+        },
+        "canonical_normalization": {
+          "state": "implemented",
+          "owner": "engine_normalizer",
+          "verification_evidence": [
+            "tests/financial_engine/test_swift_adapter.py",
+            "tests/financial_engine/test_swift_adapter_integration.py",
+            "tests/financial_engine/test_financial_engine_end_to_end.py"
+          ]
+        }
+      }
+    },
+    {
+      "provider_id": "bank",
+      "engine_id": "financial",
+      "adapter": {
+        "status": "compatibility_only",
+        "module": "app/services/evidence_acquisition/financial_engine/adapters/bank_adapter.py",
+        "entrypoint": "BankAdapter"
+      },
+      "capabilities": {
+        "connect": "unknown",
+        "authenticate": "unknown",
+        "disconnect": "unknown",
+        "health_check": "unknown",
+        "acquire_evidence": "unknown",
+        "canonical_normalization": "unknown"
+      },
+      "authentication": {
+        "status": "unknown",
+        "modes": [
+          "delegated_swift_authentication"
+        ]
+      },
+      "acquisition_surfaces": [
+        "bank_statements"
+      ],
+      "verification": {
+        "status": "not_verified",
+        "evidence": [],
+        "scope": "no_provider_specific_regression_evidence",
+        "live_provider_connection": "not_verified"
+      },
+      "capability_implementation": {
+        "connect": {
+          "state": "unknown",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": []
+        },
+        "authenticate": {
+          "state": "unknown",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": []
+        },
+        "disconnect": {
+          "state": "unknown",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": []
+        },
+        "health_check": {
+          "state": "unknown",
+          "owner": "financial_connector_via_adapter",
+          "verification_evidence": []
+        },
+        "acquire_evidence": {
+          "state": "unknown",
+          "owner": "provider_adapter",
+          "verification_evidence": []
+        },
+        "canonical_normalization": {
+          "state": "unknown",
+          "owner": "engine_normalizer",
+          "verification_evidence": []
+        }
+      }
+    }
+  ],
+  "transports": [
+    {
+      "transport_id": "fix",
+      "engine_id": "gateway",
+      "adapter": {
+        "status": "present",
+        "module": "app/services/evidence_acquisition/gateway_engine/adapters/fix_adapter.py",
+        "entrypoint": "FIXAdapter"
+      },
+      "verification": {
+        "status": "contract_tested",
+        "evidence": [
+          "tests/gateway_engine/test_provider_runtime_parity.py"
+        ],
+        "scope": "mock_socket_logon_and_session_lifecycle"
+      },
+      "provider_connection_eligible": false
+    },
+    {
+      "transport_id": "rest",
+      "engine_id": "gateway",
+      "adapter": {
+        "status": "present",
+        "module": "app/services/evidence_acquisition/gateway_engine/adapters/rest_adapter.py",
+        "entrypoint": "RESTAdapter"
+      },
+      "verification": {
+        "status": "contract_tested",
+        "evidence": [
+          "tests/gateway_engine/test_provider_runtime_parity.py"
+        ],
+        "scope": "mock_http_health_probe"
+      },
+      "provider_connection_eligible": false
+    },
+    {
+      "transport_id": "websocket",
+      "engine_id": "gateway",
+      "adapter": {
+        "status": "present",
+        "module": "app/services/evidence_acquisition/gateway_engine/adapters/websocket_adapter.py",
+        "entrypoint": "WebSocketAdapter"
+      },
+      "verification": {
+        "status": "contract_tested",
+        "evidence": [
+          "tests/gateway_engine/test_provider_runtime_parity.py"
+        ],
+        "scope": "mock_websocket_open_handshake"
+      },
+      "provider_connection_eligible": false
+    },
+    {
+      "transport_id": "grpc",
+      "engine_id": "gateway",
+      "adapter": {
+        "status": "present",
+        "module": "app/services/evidence_acquisition/gateway_engine/adapters/grpc_adapter.py",
+        "entrypoint": "GRPCAdapter"
+      },
+      "verification": {
+        "status": "not_verified",
+        "evidence": [],
+        "scope": "no_transport_specific_regression_evidence"
+      },
+      "provider_connection_eligible": false
+    },
+    {
+      "transport_id": "openapi",
+      "engine_id": "gateway",
+      "adapter": {
+        "status": "absent",
+        "module": null,
+        "entrypoint": null
+      },
+      "verification": {
+        "status": "not_verified",
+        "evidence": [],
+        "scope": "no_adapter_implementation_or_transport_specific_regression_evidence"
+      },
+      "provider_connection_eligible": false
+    }
+  ],
+  "capability_owner_kinds": [
+    "provider_adapter",
+    "gateway_adapter_base",
+    "financial_connector_via_adapter",
+    "engine_normalizer"
+  ]
+}

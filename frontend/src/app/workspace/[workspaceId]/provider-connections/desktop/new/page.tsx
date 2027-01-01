@@ -8,6 +8,7 @@ import MT5EnrollmentDesktopPanel from "@/components/provider-connections/MT5Enro
 import MT4EnrollmentDesktopPanel from "@/components/provider-connections/MT4EnrollmentDesktopPanel";
 import ProviderSetupHeader from "@/components/provider-connections/ProviderSetupHeader";
 import ProviderSetupUnavailable from "@/components/provider-connections/ProviderSetupUnavailable";
+import { evaluateProviderRuntimeReadiness } from "@/lib/providerRuntimeCapability";
 
 type Environment = "demo" | "live";
 type SynchronizationProfile =
@@ -73,6 +74,9 @@ export default function DesktopProviderConnectionPage() {
   const isCTrader = providerKey === "ctrader";
   const isMT5 = providerKey === "metatrader5" || providerKey === "mt5";
   const isMT4 = providerKey === "metatrader4" || providerKey === "mt4";
+  const providerReadiness = evaluateProviderRuntimeReadiness(provider, "desktop_trading");
+  const providerAvailable =
+    (isCTrader || isMT5 || isMT4) && providerReadiness.new_connection_eligible;
 
   const [connectionName, setConnectionName] = useState(isMT4 ? "MT4 Demo" : isMT5 ? "MT5 Demo" : "");
   const [environment, setEnvironment] = useState<Environment>("demo");
@@ -119,7 +123,7 @@ export default function DesktopProviderConnectionPage() {
     setSynchronizationProfile("custom");
   }
 
-  if (!Number.isSafeInteger(workspaceId) || workspaceId < 1 || (!isCTrader && !isMT5 && !isMT4)) {
+  if (!Number.isSafeInteger(workspaceId) || workspaceId < 1 || !providerAvailable) {
     return (
       <div className="min-h-screen bg-slate-50">
         <Navbar />

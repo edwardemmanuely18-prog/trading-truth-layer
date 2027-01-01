@@ -103,6 +103,9 @@ from app.services.evidence_acquisition.provider_identity import (
     TransportIdentity,
     resolve_provider_identity,
 )
+from app.services.evidence_acquisition.provider_runtime_capability import (
+    evaluate_provider_runtime_readiness,
+)
 from app.services.evidence_acquisition.desktop_trading_engine.exceptions import SynchronizationError
 
 from app.services.provider_connections.models import (
@@ -354,6 +357,24 @@ def _validate_new_provider_identity(provider: str, *, engine_key: str) -> None:
                     f"{identity.display_name} is registered in the TTL roadmap, "
                     "but its provider integration has not reached connection-ready implementation."
                 ),
+            },
+        )
+
+    readiness = evaluate_provider_runtime_readiness(
+        provider,
+        engine_hint=engine_key,
+    )
+    if not readiness.get("new_connection_eligible", False):
+        readiness_state = str(readiness.get("readiness_state") or "unknown")
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "provider_adapter_not_ready",
+                "message": (
+                    f"{identity.display_name} cannot be newly connected: "
+                    f"adapter readiness is '{readiness_state}'."
+                ),
+                "readiness": readiness,
             },
         )
 

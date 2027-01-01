@@ -22,6 +22,7 @@ import {
     testGatewayConnection,
     createGatewayConnection,
 } from "../../../../../../lib/api";
+import { evaluateProviderRuntimeReadiness } from "../../../../../../lib/providerRuntimeCapability";
 
 type Environment = "demo" | "live";
 
@@ -222,7 +223,13 @@ export default function GatewayProviderConnectionNewPage() {
         () => getGatewayProviderFormDefinition(queryProvider),
         [queryProvider],
     );
-    const providerAvailable = gatewayProviderDefinition.fields.length > 0;
+    const providerReadiness = useMemo(
+        () => evaluateProviderRuntimeReadiness(queryProvider, "gateway"),
+        [queryProvider],
+    );
+    const providerAvailable =
+        gatewayProviderDefinition.fields.length > 0 &&
+        providerReadiness.new_connection_eligible;
     const initialProvider = providerAvailable
         ? gatewayProviderDefinition.provider
         : queryProvider;
