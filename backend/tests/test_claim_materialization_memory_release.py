@@ -325,6 +325,14 @@ class ClaimMaterializationMemoryReleaseTests(unittest.TestCase):
             compact.metadata["requirement_status"],
         )
         self.assertEqual(
+            full.metadata["record_match_counts"],
+            compact.metadata["record_match_counts"],
+        )
+        self.assertEqual(
+            full.metadata["source_native_mapping_decisions"],
+            compact.metadata["source_native_mapping_decisions"],
+        )
+        self.assertEqual(
             full.metadata["temporal_scope_diagnostics"],
             compact.metadata["temporal_scope_diagnostics"],
         )
@@ -339,7 +347,7 @@ class ClaimMaterializationMemoryReleaseTests(unittest.TestCase):
         )
         self.assertEqual(
             compact.metadata["record_detail_retention"],
-            "MAPPED_ONLY",
+            "MAPPED_AND_OPTIONAL_SUPPORT",
         )
         self.assertEqual(
             compact.metadata["retained_record_count"],
