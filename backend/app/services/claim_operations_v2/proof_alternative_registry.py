@@ -12,8 +12,6 @@ import hashlib
 import json
 from typing import Any, Iterable, Mapping
 
-from app.services.institutional_evidence_connectivity.contracts.common import assert_no_secret_material
-
 
 DEFAULT_PROOF_ALTERNATIVE_REGISTRY_VERSION = "TTL-PROOF-ALTERNATIVES-V1"
 PROOF_KIND_RAW_RECORD = "RAW_RECORD"
@@ -55,6 +53,33 @@ def _field_tokens(values: Iterable[Any]) -> tuple[str, ...]:
     }
     cleaned.discard("")
     return tuple(sorted(cleaned))
+
+
+_SECRET_KEY_NAMES = frozenset({
+    "password", "passwd", "secret", "client_secret", "access_token",
+    "refresh_token", "api_key", "private_key", "authorization",
+    "credential", "credentials", "token",
+})
+
+
+def _assert_no_secret_material(value: Any, *, field_name: str) -> None:
+    """Reject credential-bearing metadata without depending on an acquisition engine."""
+    def visit(item: Any, path: str) -> None:
+        if isinstance(item, Mapping):
+            for key, nested in item.items():
+                normalized = str(key).strip().lower().replace("-", "_")
+                if (
+                    normalized in _SECRET_KEY_NAMES
+                    or normalized.endswith(("_password", "_token", "_secret", "_api_key"))
+                ):
+                    raise ProofAlternativeRegistryError(
+                        f"{field_name} must not contain credential material at {path}.{key}; use a secret reference"
+                    )
+                visit(nested, f"{path}.{key}")
+        elif isinstance(item, (list, tuple)):
+            for index, nested in enumerate(item):
+                visit(nested, f"{path}[{index}]")
+    visit(value, field_name)
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,10 +161,10 @@ class ProofAlternative:
             raise ProofAlternativeRegistryError("record types and required fields must remain distinct")
         if self.metadata is not None and not isinstance(self.metadata, Mapping):
             raise ProofAlternativeRegistryError("metadata must be a mapping")
-        try:
-            assert_no_secret_material(dict(self.metadata or {}), field_name="proof_alternative.metadata")
-        except Exception as exc:
-            raise ProofAlternativeRegistryError(str(exc)) from exc
+        _assert_no_secret_material(
+            dict(self.metadata or {}),
+            field_name="proof_alternative.metadata",
+        )
 
     @property
     def source_qualification(self) -> tuple[str | None, str | None, str | None, str]:
@@ -299,6 +324,7 @@ class ProofAlternativeRegistry:
         observed_metric_keys: Iterable[str] = (),
         independent_source_count: int = 0,
         coverage_ratio: float = 0.0,
+        independence_valid: bool = False,
         scope_valid: bool = False,
         time_coverage_valid: bool = False,
         freshness_valid: bool = False,
@@ -337,9 +363,12 @@ class ProofAlternativeRegistry:
             # Scope, provenance and integrity are universal proof controls.
             # Freshness and authority are conditional: require explicit validated
             # evidence only when the approved alternative declares those policies.
-            if alternative.scope_policy_ref and not scope_valid:
+            # Scope, period coverage, provenance and integrity are universal
+            # proof controls; freshness, authority and independence are conditional
+            # on the approved alternative's declared policies.
+            if not scope_valid:
                 reasons.append("SCOPE_NOT_VALIDATED")
-            if alternative.time_coverage_policy_ref and not time_coverage_valid:
+            if not time_coverage_valid:
                 reasons.append("TIME_COVERAGE_NOT_VALIDATED")
             if alternative.freshness_policy_ref and not freshness_valid:
                 reasons.append("FRESHNESS_NOT_VALIDATED")
@@ -347,6 +376,8 @@ class ProofAlternativeRegistry:
                 reasons.append("PROVENANCE_NOT_VALIDATED")
             if alternative.authority_policy_ref and not authority_valid:
                 reasons.append("SOURCE_AUTHORITY_NOT_VALIDATED")
+            if alternative.independence_policy_ref and not independence_valid:
+                reasons.append("INDEPENDENCE_NOT_VALIDATED")
             if not integrity_valid:
                 reasons.append("EVIDENCE_INTEGRITY_NOT_VALIDATED")
             if alternative.source_profile_id and alternative.source_profile_id != observed_source_profile_id:
