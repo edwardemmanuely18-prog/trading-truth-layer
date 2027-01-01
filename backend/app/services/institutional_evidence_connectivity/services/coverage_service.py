@@ -89,6 +89,9 @@ class CoverageService:
                     limitations=outcome.limitations + route_result.limitations,
                     source_node_id=route_result.source_node_id,
                     route_id=route_result.route_id,
+                    proof_alternative_group_id=requirement.proof_alternative_group_id,
+                    proof_alternative_id=requirement.proof_alternative_id,
+                    minimum_independent_sources=requirement.minimum_independent_sources,
                 ))
         # Every requested requirement appears in coverage, including requirements for
         # which no authorized route/result exists. Missing acquisition is not invisible.
@@ -122,6 +125,9 @@ class CoverageService:
                 requirement_scope=requirement.scope,
                 reason_codes=reasons,
                 limitations=("NO_ACQUISITION_RESULT_AVAILABLE_FOR_REQUIREMENT",),
+                proof_alternative_group_id=requirement.proof_alternative_group_id,
+                proof_alternative_id=requirement.proof_alternative_id,
+                minimum_independent_sources=requirement.minimum_independent_sources,
             ))
         return tuple(items)
 
