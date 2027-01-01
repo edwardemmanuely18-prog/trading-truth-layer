@@ -10,9 +10,47 @@ from pathlib import Path
 from ttl_ibkr_bridge import BridgeAuthorizationError, BridgeConfigurationError, BridgeTransportError, TTLIBKRBridge, load_config
 from ttl_ibkr_bridge_paths import _sdk_candidates, find_ibkr_python_client, get_user_data_dir
 from ttl_ibkr_bridge_security import get_secure_keyring
+from ttl_ibkr_bridge_desktop import resolve_launch_config
 
 
 class BridgePathTests(unittest.TestCase):
+    def test_frozen_desktop_auto_imports_adjacent_connection_profile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app_dir = Path(tmp) / "app"
+            app_dir.mkdir()
+            executable = app_dir / "TTL_IBKR_Bridge.exe"
+            executable.write_bytes(b"MZ")
+            profile = app_dir / "config.json"
+            profile.write_text("{}", encoding="utf-8")
+            self.assertEqual(
+                resolve_launch_config(None, frozen=True, executable=executable),
+                profile.resolve(),
+            )
+
+    def test_source_desktop_auto_imports_adjacent_connection_profile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app_dir = Path(tmp) / "source"
+            app_dir.mkdir()
+            source = app_dir / "ttl_ibkr_bridge_desktop.py"
+            source.write_text("# test", encoding="utf-8")
+            profile = app_dir / "config.json"
+            profile.write_text("{}", encoding="utf-8")
+            self.assertEqual(
+                resolve_launch_config(None, frozen=False, source_file=source),
+                profile.resolve(),
+            )
+
+    def test_explicit_desktop_profile_takes_precedence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app_dir = Path(tmp)
+            executable = app_dir / "TTL_IBKR_Bridge.exe"
+            explicit = app_dir / "selected-profile.json"
+            explicit.write_text("{}", encoding="utf-8")
+            self.assertEqual(
+                resolve_launch_config(explicit, frozen=True, executable=executable),
+                explicit,
+            )
+
     def test_windows_profile_uses_local_app_data(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)

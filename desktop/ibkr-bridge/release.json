@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "release_tag": "ttl-ibkr-bridge-v1.0.0",
+  "release_tag": "ttl-ibkr-bridge-v1.0.1",
   "asset_name": "TTL_IBKR_Bridge.exe",
   "max_size_bytes": 100000000
 }
