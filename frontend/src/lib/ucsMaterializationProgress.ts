@@ -83,3 +83,112 @@ export function isRetryableMaterializationStatusError(error: unknown): boolean {
   const status = Number((error as { status?: unknown }).status);
   return [408, 425, 429, 500, 502, 503, 504].includes(status);
 }
+
+
+export type MaterializationRecoveryRecord = {
+  workspaceId: number;
+  claimId: number;
+  versionNumber: number;
+  claimType: string;
+  idempotencyKey: string;
+  operationId: string | null;
+};
+
+export type MaterializationRecoveryStorage = Pick<
+  Storage,
+  "getItem" | "setItem" | "removeItem"
+>;
+
+export function materializationRecoveryStorageKey(
+  workspaceId: number,
+  claimId: number,
+  versionNumber: number,
+): string {
+  return `ttl:ucs:materialization:${workspaceId}:${claimId}:${versionNumber}`;
+}
+
+/**
+ * Persist only the small durable-operation locator needed to reconnect after a
+ * browser refresh. The key is scoped to one workspace/claim/version; no claim
+ * payload, evidence graph, snapshot, or certificate is copied into storage.
+ */
+export function writeMaterializationRecovery(
+  storage: MaterializationRecoveryStorage,
+  key: string,
+  record: MaterializationRecoveryRecord,
+): void {
+  storage.setItem(key, JSON.stringify(record));
+}
+
+export function readMaterializationRecovery(
+  storage: Pick<Storage, "getItem">,
+  key: string,
+): MaterializationRecoveryRecord | null {
+  const raw = storage.getItem(key);
+  if (!raw) return null;
+
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!value || typeof value !== "object") return null;
+    const record = value as Partial<MaterializationRecoveryRecord>;
+    if (
+      !Number.isSafeInteger(record.workspaceId) ||
+      !Number.isSafeInteger(record.claimId) ||
+      !Number.isSafeInteger(record.versionNumber) ||
+      typeof record.claimType !== "string" ||
+      !record.claimType.trim() ||
+      typeof record.idempotencyKey !== "string" ||
+      !record.idempotencyKey.trim() ||
+      !(
+        record.operationId === null ||
+        record.operationId === undefined ||
+        (typeof record.operationId === "string" && record.operationId.trim())
+      )
+    ) {
+      return null;
+    }
+
+    return {
+      workspaceId: Number(record.workspaceId),
+      claimId: Number(record.claimId),
+      versionNumber: Number(record.versionNumber),
+      claimType: record.claimType.trim(),
+      idempotencyKey: record.idempotencyKey.trim(),
+      operationId:
+        typeof record.operationId === "string"
+          ? record.operationId.trim()
+          : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearMaterializationRecovery(
+  storage: Pick<Storage, "removeItem">,
+  key: string,
+): void {
+  storage.removeItem(key);
+}
+
+/** Durable terminal success always renders as the final canonical stage. */
+export function completedMaterializationProgress<T extends object>(
+  progress: T,
+): T & {
+  status: "COMPLETED";
+  progress_percent: 100;
+  phase: "completed";
+  stage: "Materialization complete";
+  stage_index: 13;
+  stage_count: 13;
+} {
+  return {
+    ...progress,
+    status: "COMPLETED",
+    progress_percent: 100,
+    phase: "completed",
+    stage: "Materialization complete",
+    stage_index: 13,
+    stage_count: 13,
+  };
+}
