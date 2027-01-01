@@ -89,6 +89,8 @@ class SourceMetric:
     source_adapter_ref: str | None = None
     proof_alternative_group_id: str | None = None
     proof_alternative_id: str | None = None
+    # SHA-256 computed by the IEC parser from the validated source metric contract.
+    source_native_payload_hash: str | None = None
     source_native_payload: dict[str, Any] = field(default_factory=dict)
     # Canonical institutional runtime/deployment environment, separate from
     # trading-account environment. UNKNOWN is explicit when the source does not
@@ -152,6 +154,11 @@ class SourceMetric:
             or self.source_evidence_profile_version < 1
         ):
             raise ContractValidationError("source evidence profile version must be a positive integer when supplied")
+        if self.source_native_payload_hash is not None:
+            digest = str(self.source_native_payload_hash).strip()
+            if len(digest) != 64 or any(char not in "0123456789abcdefABCDEF" for char in digest):
+                raise ContractValidationError("source metric payload hash must be a 64-character SHA-256 digest")
+            object.__setattr__(self, "source_native_payload_hash", digest.lower())
         if bool(self.proof_alternative_group_id) != bool(self.proof_alternative_id):
             raise ContractValidationError("source metric proof group and alternative IDs must be supplied together")
         if self.proof_alternative_id is not None:
