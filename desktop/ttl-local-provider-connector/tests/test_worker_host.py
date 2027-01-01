@@ -214,7 +214,10 @@ async def test_worker_host_rejects_symlinked_entrypoint(tmp_path):
     outside = tmp_path / "outside_worker.py"
     shutil.copyfile(definition.package_root / definition.entrypoint, outside)
     linked = definition.package_root / "linked_worker.py"
-    linked.symlink_to(outside)
+    try:
+        linked.symlink_to(outside)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"Symlink creation is not available on this runner: {exc}")
     spec = WorkerLaunchSpec(
         provider_id="ibkr",
         package_root=definition.package_root,
@@ -257,7 +260,11 @@ async def test_worker_host_bounds_queue_when_concurrency_is_saturated(tmp_path):
     first = asyncio.create_task(
         host.execute(make_request(parameters={"mode": "sleep", "seconds": 0.4}))
     )
-    await asyncio.sleep(0.08)
+    for _ in range(100):
+        if host.health().active_processes:
+            break
+        await asyncio.sleep(0.02)
+    assert host.health().active_processes == 1
     with pytest.raises(WorkerExecutionError, match="worker_queue_full"):
         await host.execute(make_request(parameters={"mode": "sleep", "seconds": 0.1}))
     await first
