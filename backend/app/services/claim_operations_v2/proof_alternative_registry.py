@@ -7,7 +7,7 @@ it does not issue claim lifecycle or verification decisions.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 import hashlib
 import json
 from typing import Any, Iterable, Mapping
@@ -174,6 +174,55 @@ class ProofAlternative:
             dict(self.metadata or {}),
             field_name="proof_alternative.metadata",
         )
+
+    def to_payload(self) -> dict[str, Any]:
+        """Return a deterministic, JSON-safe contract for trusted Registry lineage."""
+        return {
+            "alternative_id": self.alternative_id,
+            "group_id": self.group_id,
+            "registry_version": self.registry_version,
+            "claim_type": self.claim_type,
+            "target_requirement": self.target_requirement,
+            "proof_kind": self.proof_kind,
+            "approval_status": self.approval_status,
+            "approval_reference": self.approval_reference,
+            "source_adapter_family": self.source_adapter_family,
+            "source_profile_id": self.source_profile_id,
+            "source_evidence_profile_version": self.source_evidence_profile_version,
+            "source_schema_version": self.source_schema_version,
+            "source_adapter_ref": self.source_adapter_ref,
+            "native_record_types": list(self.native_record_types),
+            "required_fields": list(self.required_fields),
+            "accepted_metric_keys": list(self.accepted_metric_keys),
+            "minimum_coverage_ratio": float(self.minimum_coverage_ratio),
+            "minimum_independent_sources": int(self.minimum_independent_sources),
+            "scope_policy_ref": self.scope_policy_ref,
+            "time_coverage_policy_ref": self.time_coverage_policy_ref,
+            "freshness_policy_ref": self.freshness_policy_ref,
+            "authority_policy_ref": self.authority_policy_ref,
+            "independence_policy_ref": self.independence_policy_ref,
+            "integrity_policy_ref": self.integrity_policy_ref,
+            "metadata": dict(self.metadata or {}),
+            "fingerprint": self.fingerprint,
+        }
+
+    @classmethod
+    def from_payload(cls, payload: Mapping[str, Any]) -> "ProofAlternative":
+        """Rehydrate a proof contract only when its complete fingerprint matches."""
+        if not isinstance(payload, Mapping):
+            raise ProofAlternativeRegistryError("proof alternative payload must be a mapping")
+        values = dict(payload)
+        fingerprint = str(values.pop("fingerprint", "") or "").strip()
+        allowed = {item.name for item in fields(cls)}
+        unknown = set(values) - allowed
+        if unknown:
+            raise ProofAlternativeRegistryError(
+                "proof alternative payload contains unknown fields: " + ", ".join(sorted(unknown))
+            )
+        alternative = cls(**values)
+        if not fingerprint or fingerprint != alternative.fingerprint:
+            raise ProofAlternativeRegistryError("proof alternative payload fingerprint is missing or invalid")
+        return alternative
 
     @property
     def source_qualification(self) -> tuple[str | None, int, str | None, str | None, str]:
