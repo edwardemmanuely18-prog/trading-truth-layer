@@ -5734,6 +5734,10 @@ class ClaimMaterializationService:
                     "conditional_required": bool((alternative.metadata or {}).get("conditional_required", False)),
                     "claim_family": (alternative.metadata or {}).get("claim_family"),
                     "pillar_refs": tuple((alternative.metadata or {}).get("pillar_refs", ()) or ()),
+                    # Verify must bind this group to an exact active canonical
+                    # lifecycle requirement; source mappings cannot set that policy.
+                    "requirement_level": (alternative.metadata or {}).get("requirement_level"),
+                    "requirement_role": (alternative.metadata or {}).get("requirement_role"),
                     "satisfied_alternative_ids": [],
                     "rejected_alternatives": {},
                     "eligible": False,
