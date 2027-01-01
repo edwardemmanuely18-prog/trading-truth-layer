@@ -11,6 +11,7 @@ on:
       - "backend/app/services/claim_operations_v2/snapshot_revision_repository.py"
       - "backend/app/services/claim_operations_v2/claim_service.py"
       - "backend/app/services/claim_operations_v2/memory_telemetry.py"
+      - "backend/app/process_memory_diagnostics.py"
       - "backend/app/api/routes/claim_operations_v2.py"
       - "backend/app/main.py"
       - "backend/app/api/deps.py"
@@ -26,6 +27,7 @@ on:
       - "backend/tests/test_claim_materialization_tps_tvs_boundary.py"
       - "backend/tests/test_ucs_memory_telemetry.py"
       - "backend/tests/test_ucs_memory_admission_reclamation.py"
+      - "backend/tests/test_process_memory_diagnostics.py"
       - "backend/tests/test_ucs_snapshot_revision_contract.py"
       - ".github/workflows/ucs-claim-materialization-memory-regression.yml"
 
@@ -73,6 +75,8 @@ jobs:
             app/services/claim_operations_v2/snapshot_revision_repository.py \
             app/services/claim_operations_v2/claim_service.py \
             app/services/claim_operations_v2/memory_telemetry.py \
+            app/process_memory_diagnostics.py \
+            tests/test_process_memory_diagnostics.py \
             app/api/routes/claim_operations_v2.py \
             app/main.py \
             app/api/deps.py \
@@ -81,7 +85,7 @@ jobs:
             tests/test_claim_materialization_memory_release.py \
             tests/test_ucs_materialization_worker_contract.py \
             tests/test_ucs_snapshot_revision_contract.py \
-            tests/test_ucs_memory_admission_reclamation.py
+            tests/test_ucs_memory_admission_reclamation.py \
 
       - name: Run UCS materialization and memory regressions
         run: |
@@ -95,4 +99,5 @@ jobs:
             tests/test_claim_materialization_tps_tvs_boundary.py \
             tests/test_ucs_memory_telemetry.py \
             tests/test_ucs_snapshot_revision_contract.py \
-            tests/test_ucs_memory_admission_reclamation.py
+            tests/test_ucs_memory_admission_reclamation.py \
+            tests/test_process_memory_diagnostics.py
