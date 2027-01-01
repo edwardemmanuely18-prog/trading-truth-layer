@@ -47,6 +47,8 @@ def _alternative(
         "accepted_metric_keys": accepted_metric_keys,
         "minimum_coverage_ratio": 0.95,
         "minimum_independent_sources": 1,
+        "scope_policy_ref": "FINANCIAL-VALUATION-SCOPE-V1",
+        "time_coverage_policy_ref": "FINANCIAL-VALUATION-PERIOD-V1",
         "freshness_policy_ref": "FINANCIAL-VALUATION-FRESHNESS-V1",
         "authority_policy_ref": "FINANCIAL-VALUATION-AUTHORITY-V1",
         "independence_policy_ref": "FINANCIAL-VALUATION-INDEPENDENCE-V1",
