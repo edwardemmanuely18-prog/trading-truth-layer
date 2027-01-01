@@ -375,10 +375,17 @@ def test_worker_rebuild_preserves_mandatory_groups_even_when_one_group_has_no_ob
     materializer = object.__new__(ClaimMaterializationService)
     materializer.proof_alternative_registry = None
 
+    reasoning_context = SimpleNamespace(
+        independence_context=SimpleNamespace(
+            independent_source_anchor_count=1,
+            status="VALIDATED",
+        ),
+        authority_context=SimpleNamespace(authority_bases=()),
+    )
     decisions = materializer._evaluate_proof_alternative_evidence(
         claim_type=ClaimType.FINANCIAL,
         eligibility=eligibility,
-        evidence_reasoning_context=None,
+        evidence_reasoning_context=reasoning_context,
     )
 
     assert set(decisions) == {observed.group_id, absent.group_id}
