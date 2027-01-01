@@ -3997,6 +3997,237 @@ class SQLAlchemyUCSApplicationPersistence:
             current_claim_hash=(str(row.current_claim_hash) if row.current_claim_hash else None),
         )
 
+    def get_compact_claim_page_snapshot_bundle(
+        self,
+        *,
+        workspace_id: int,
+        claim_id: int,
+        version_number: int | None,
+    ) -> CanonicalSnapshotBundle | None:
+        """Load the current claim-page snapshot without hydrating archival detail graphs.
+
+        The immutable revision remains untouched. This read-only projection bounds
+        only the response payload used by the interactive claim page: Claim
+        Evidence Intelligence lineage/timeline arrays and the source metric
+        inventory are returned as explicit previews, with their original totals
+        retained. The complete bundle remains available to archival/export paths.
+        """
+        if version_number is None:
+            raise ValueError("get_compact_claim_page_snapshot_bundle requires an explicit resolved version.")
+        resolved_version = int(version_number)
+        if workspace_id < 1 or claim_id < 1 or resolved_version < 1:
+            raise ValueError("workspace_id, claim_id, and version_number must be positive.")
+
+        source = UCSClaimSnapshotAvailable
+        bundle = source.bundle_json
+        trust_projection = source.trust_projection_json
+        jsonb_empty_array = cast(literal("[]"), JSONB)
+        jsonb_empty_object = cast(literal("{}"), JSONB)
+
+        def path(keys: tuple[str, ...]):
+            quoted = ", ".join("'" + key.replace("'", "''") + "'" for key in keys)
+            return text(f"ARRAY[{quoted}]::text[]")
+
+        def set_json(target, keys: tuple[str, ...], value):
+            return func.jsonb_set(target, path(keys), value, True)
+
+        def array_count(value):
+            return func.coalesce(
+                case(
+                    (func.jsonb_typeof(value) == "array", func.jsonb_array_length(value)),
+                    else_=literal(0),
+                ),
+                literal(0),
+            )
+
+        def bounded_array(value, limit: int):
+            return func.coalesce(
+                func.jsonb_path_query_array(
+                    value,
+                    text(f"'$[0 to {limit - 1}]'::jsonpath"),
+                ),
+                jsonb_empty_array,
+            )
+
+        def add_array_preview(target, key: str, limit: int):
+            target = func.coalesce(target, jsonb_empty_object)
+            original = target[key]
+            preview = bounded_array(original, limit)
+            total = array_count(original)
+            returned = array_count(preview)
+            target = set_json(target, (key,), preview)
+            target = set_json(target, (f"{key}_total",), func.to_jsonb(total))
+            target = set_json(target, (f"{key}_returned",), func.to_jsonb(returned))
+            target = set_json(target, (f"{key}_truncated",), func.to_jsonb(total > returned))
+            return target
+
+        def add_graph_preview(graph):
+            graph = func.coalesce(graph, jsonb_empty_object)
+            graph = add_array_preview(graph, "nodes", 75)
+            graph = add_array_preview(graph, "edges", 125)
+            return set_json(
+                graph,
+                ("preview_truncated",),
+                func.to_jsonb(
+                    or_(
+                        graph["nodes_truncated"].as_boolean(),
+                        graph["edges_truncated"].as_boolean(),
+                    )
+                ),
+            )
+
+        def add_section_preview(section, *, item_limit: int, graph_limit: bool = False):
+            section = add_array_preview(section, "items", item_limit)
+            if graph_limit:
+                section = set_json(section, ("graph",), add_graph_preview(section["graph"]))
+            return section
+
+        # Claim Evidence Intelligence intentionally carries rich diagnostic
+        # lineage. Bound both the top-level graph and the page's duplicated
+        # section projections before SQLAlchemy sees the JSONB payload.
+        claim_intelligence = bundle["claim_intelligence"]
+        claim_evidence_intelligence = func.coalesce(
+            claim_intelligence["claim_evidence_intelligence"],
+            jsonb_empty_object,
+        )
+        root_relationships = func.coalesce(
+            claim_evidence_intelligence["relationship_dependencies"],
+            jsonb_empty_object,
+        )
+        root_relationships = set_json(
+            root_relationships,
+            ("graph",),
+            add_graph_preview(root_relationships["graph"]),
+        )
+        for relationship_array in (
+            "evidence_backed_edges",
+            "observed_or_materialized_edges",
+            "declared_analytical_and_source_context_relationships",
+        ):
+            root_relationships = add_array_preview(root_relationships, relationship_array, 50)
+        claim_evidence_intelligence = set_json(
+            claim_evidence_intelligence,
+            ("relationship_dependencies",),
+            root_relationships,
+        )
+
+        sections = func.coalesce(
+            claim_evidence_intelligence["sections"],
+            jsonb_empty_object,
+        )
+        relationship_section = add_section_preview(
+            sections["relationship_dependencies"],
+            item_limit=50,
+            graph_limit=True,
+        )
+        timeline_section = add_section_preview(
+            sections["evidence_timeline"],
+            item_limit=75,
+        )
+        sections = set_json(
+            sections,
+            ("relationship_dependencies",),
+            relationship_section,
+        )
+        sections = set_json(
+            sections,
+            ("evidence_timeline",),
+            timeline_section,
+        )
+        claim_evidence_intelligence = set_json(
+            claim_evidence_intelligence,
+            ("sections",),
+            sections,
+        )
+        claim_intelligence = set_json(
+            claim_intelligence,
+            ("claim_evidence_intelligence",),
+            claim_evidence_intelligence,
+        )
+
+        # Reuse the already-governed TI inventory projection. It contains the
+        # disclosure-filtered field set, source ownership and original totals;
+        # trim only its display items for the claim-page response.
+        projected_inventory = trust_projection["source_metric_inventory"]
+        projected_inventory_preview = add_array_preview(
+            projected_inventory,
+            "items",
+            50,
+        )
+        raw_inventory_preview = add_array_preview(
+            bundle["analytics"]["source_metric_inventory"],
+            "items",
+            25,
+        )
+        compact_inventory = case(
+            (
+                func.jsonb_typeof(projected_inventory) == "object",
+                projected_inventory_preview,
+            ),
+            else_=raw_inventory_preview,
+        )
+
+        compact_analytics = set_json(
+            bundle["analytics"],
+            ("source_metric_inventory",),
+            compact_inventory,
+        )
+        projected_verification = trust_projection["verification"]
+        compact_verification = case(
+            (
+                func.jsonb_typeof(projected_verification) == "object",
+                projected_verification,
+            ),
+            else_=bundle["verification"],
+        )
+
+        compact_bundle = set_json(bundle, ("claim_intelligence",), claim_intelligence)
+        compact_bundle = set_json(compact_bundle, ("analytics",), compact_analytics)
+        compact_bundle = set_json(compact_bundle, ("verification",), compact_verification)
+
+        row = self._query_first_with_retry(
+            lambda: (
+                self.db.query(
+                    compact_bundle.label("bundle_json"),
+                    source.snapshot_revision_id.label("snapshot_revision_id"),
+                    source.source_relation.label("source_relation"),
+                    source.provenance_status.label("provenance_status"),
+                    source.is_current.label("is_current"),
+                    source.source_claim_hash.label("source_claim_hash"),
+                    source.current_claim_hash.label("current_claim_hash"),
+                )
+                .filter(
+                    source.workspace_id == workspace_id,
+                    source.claim_id == claim_id,
+                    source.version_number == resolved_version,
+                )
+                .limit(1)
+            ),
+            label="GET_COMPACT_CLAIM_PAGE_SNAPSHOT",
+        )
+        if row is None:
+            return None
+        payload = row.bundle_json
+        if isinstance(payload, str):
+            try:
+                payload = json.loads(payload)
+            except Exception as exc:
+                raise ValueError("Persisted UCS V2 snapshot payload is invalid JSON.") from exc
+        if not isinstance(payload, Mapping):
+            raise ValueError("Compact persisted UCS V2 snapshot payload is not a JSON object.")
+        compact = _json_to_type(payload, CanonicalSnapshotBundle)
+        if not isinstance(compact, CanonicalSnapshotBundle):
+            raise ValueError("Compact persisted UCS V2 snapshot did not reconstruct a CanonicalSnapshotBundle.")
+        return _with_snapshot_provenance(
+            compact,
+            snapshot_revision_id=(str(row.snapshot_revision_id) if row.snapshot_revision_id else None),
+            source_relation=str(row.source_relation),
+            provenance_status=str(row.provenance_status),
+            is_current=bool(row.is_current),
+            source_claim_hash=(str(row.source_claim_hash) if row.source_claim_hash else None),
+            current_claim_hash=(str(row.current_claim_hash) if row.current_claim_hash else None),
+        )
+
     def get_snapshot_projections(
         self,
         *,
