@@ -187,13 +187,16 @@ class WorkerHostThreadRunner:
     def execute(self, request: WorkerRequest) -> WorkerResponse:
         if not isinstance(request, WorkerRequest):
             raise RuntimeIntegrationError("worker_request_invalid")
+        if threading.current_thread() is self._thread:
+            raise RuntimeIntegrationError("worker_host_runner_reentrant_call")
         with self._state_lock:
             if self._closed or self._loop is None or self._loop.is_closed():
                 raise RuntimeIntegrationError("worker_host_runner_closed")
             loop = self._loop
-        if threading.current_thread() is self._thread:
-            raise RuntimeIntegrationError("worker_host_runner_reentrant_call")
-        future = asyncio.run_coroutine_threadsafe(self._host.execute(request), loop)
+            # Schedule while holding the same lock used by close(). This makes
+            # submission order deterministic: accepted requests are queued
+            # before host.close(), and later submissions are rejected.
+            future = asyncio.run_coroutine_threadsafe(self._host.execute(request), loop)
         try:
             return future.result(timeout=self._request_timeout)
         except concurrent.futures.TimeoutError as exc:
@@ -337,7 +340,10 @@ class AgentProviderConnectorExecutor:
             # establish that state.
             "verified": False,
             "operation": response.operation,
-            "evidence_refs": list(response.evidence_refs),
+            # Worker-supplied references are not TTL-issued evidence handles.
+            # Preserve only the count until trusted ingestion assigns canonical
+            # evidence references.
+            "evidence_ref_count": len(response.evidence_refs),
             "result": dict(response.result or {}),
         }
         if response.outcome != "succeeded":
