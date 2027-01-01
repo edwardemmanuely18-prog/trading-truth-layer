@@ -23,6 +23,10 @@ from ..contracts.common import (
 )
 from ..contracts.request import EvidenceRequirement as IECRequirement
 from ..contracts.request import EvidenceScope, TimeScope
+from app.services.claim_operations_v2.proof_alternative_registry import (
+    DEFAULT_PROOF_ALTERNATIVE_REGISTRY_VERSION,
+    ProofAlternativeRegistry,
+)
 
 
 DEFAULT_MAPPING_REGISTRY_VERSION = "TTL-IEC-UCS-REQUIREMENT-MAP-1.0"
@@ -353,7 +357,6 @@ class UCSRequirementMapping:
     def to_proof_alternative(self):
         """Project the approved IEC mapping into the shared claim proof contract."""
         from app.services.claim_operations_v2.proof_alternative_registry import (
-            DEFAULT_PROOF_ALTERNATIVE_REGISTRY_VERSION,
             PROOF_KIND_RAW_AND_SOURCE_METRIC,
             PROOF_KIND_RAW_RECORD,
             PROOF_KIND_SOURCE_METRIC,
@@ -528,16 +531,8 @@ class UCSRequirementMappingRegistry:
             for signature, values in self._mappings_by_signature.items()
         }
         self._mappings_by_id = {entry.mapping_id: entry for entry in entries}
-        from app.services.claim_operations_v2.proof_alternative_registry import (
-            ProofAlternativeRegistry,
-        )
         self._proof_alternative_registry = ProofAlternativeRegistry(
-            registry_version=(
-                __import__(
-                    "app.services.claim_operations_v2.proof_alternative_registry",
-                    fromlist=["DEFAULT_PROOF_ALTERNATIVE_REGISTRY_VERSION"],
-                ).DEFAULT_PROOF_ALTERNATIVE_REGISTRY_VERSION
-            ),
+            registry_version=DEFAULT_PROOF_ALTERNATIVE_REGISTRY_VERSION,
             alternatives=tuple(entry.to_proof_alternative() for entry in entries),
         )
 
