@@ -202,9 +202,13 @@ class ProofAlternativeRegistry:
         if not self.registry_version:
             raise ProofAlternativeRegistryError("registry_version is required")
         entries = tuple(alternatives)
-        by_group: dict[tuple[str, str], list[ProofAlternative]] = {}
+        by_group: dict[tuple[str, str, str], list[ProofAlternative]] = {}
         by_id: dict[str, ProofAlternative] = {}
-        qualifications: dict[tuple[str, str], set[tuple[str | None, str | None, str | None, str]]] = {}
+        qualifications: dict[
+            tuple[str, str, str],
+            set[tuple[Any, ...]],
+        ] = {}
+        group_ids_by_target: dict[tuple[str, str], set[str]] = {}
         for item in entries:
             if item.registry_version != self.registry_version:
                 raise ProofAlternativeRegistryError(
@@ -212,15 +216,11 @@ class ProofAlternativeRegistry:
                 )
             if item.alternative_id in by_id:
                 raise ProofAlternativeRegistryError("duplicate alternative_id in active proof registry")
-            key = (item.claim_type, item.target_requirement)
-            group_entries = by_group.setdefault(key, [])
-            if group_entries and group_entries[0].group_id != item.group_id:
-                raise ProofAlternativeRegistryError(
-                    "one semantic claim requirement cannot be split across multiple proof-alternative groups"
-                )
-            # A source may legitimately expose two different native proof
-            # shapes under the same schema/adapter. Reject duplicate qualified
-            # proof contracts, not merely repeated source identity.
+            # A claim may have more than one mandatory requirement with the same
+            # display/semantic label but a different canonical requirement
+            # signature. Keep those as separate AND obligations. Each group is
+            # OR internally; callers must identify the group when it is ambiguous.
+            key = (item.claim_type, item.target_requirement, item.group_id)
             proof_shape = (
                 item.source_qualification,
                 item.proof_kind,
@@ -234,11 +234,16 @@ class ProofAlternativeRegistry:
                     "duplicate source-qualified proof contract for the semantic requirement"
                 )
             seen_qualifications.add(proof_shape)
+            group_ids_by_target.setdefault((item.claim_type, item.target_requirement), set()).add(item.group_id)
             by_id[item.alternative_id] = item
-            group_entries.append(item)
+            by_group.setdefault(key, []).append(item)
         self._by_semantic_requirement = {
             key: tuple(sorted(values, key=lambda value: value.alternative_id))
             for key, values in by_group.items()
+        }
+        self._group_ids_by_target = {
+            key: tuple(sorted(values))
+            for key, values in group_ids_by_target.items()
         }
         self._by_id = by_id
 
@@ -250,8 +255,29 @@ class ProofAlternativeRegistry:
     def requirement_group_count(self) -> int:
         return len(self._by_semantic_requirement)
 
-    def alternatives_for(self, claim_type: Any, target_requirement: Any) -> tuple[ProofAlternative, ...]:
-        return self._by_semantic_requirement.get((_token(claim_type), _token(target_requirement)), ())
+    def group_ids_for(self, claim_type: Any, target_requirement: Any) -> tuple[str, ...]:
+        return self._group_ids_by_target.get((_token(claim_type), _token(target_requirement)), ())
+
+    def alternatives_for(
+        self,
+        claim_type: Any,
+        target_requirement: Any,
+        *,
+        group_id: str | None = None,
+    ) -> tuple[ProofAlternative, ...]:
+        target_key = (_token(claim_type), _token(target_requirement))
+        group_ids = self._group_ids_by_target.get(target_key, ())
+        if group_id is None:
+            if len(group_ids) > 1:
+                raise ProofAlternativeRegistryError(
+                    "proof alternative group_id is required when the semantic target has multiple mandatory groups"
+                )
+            if not group_ids:
+                return ()
+            group_id = group_ids[0]
+        if group_id not in group_ids:
+            return ()
+        return self._by_semantic_requirement.get((*target_key, group_id), ())
 
     def get(self, alternative_id: str) -> ProofAlternative | None:
         return self._by_id.get(str(alternative_id or "").strip())
@@ -261,6 +287,7 @@ class ProofAlternativeRegistry:
         *,
         claim_type: Any,
         target_requirement: Any,
+        proof_alternative_group_id: str | None = None,
         observed_record_types: Iterable[str] = (),
         observed_fields: Iterable[str] = (),
         observed_metric_keys: Iterable[str] = (),
@@ -283,8 +310,12 @@ class ProofAlternativeRegistry:
         closed. A successful alternative does not satisfy other mandatory claim
         requirements.
         """
-        alternatives = self.alternatives_for(claim_type, target_requirement)
-        group_id = alternatives[0].group_id if alternatives else ""
+        alternatives = self.alternatives_for(
+            claim_type,
+            target_requirement,
+            group_id=proof_alternative_group_id,
+        )
+        group_id = alternatives[0].group_id if alternatives else (proof_alternative_group_id or "")
         records = set(_tokens(observed_record_types))
         fields = set(_field_tokens(observed_fields))
         metrics = set(_tokens(observed_metric_keys, lower=True))
