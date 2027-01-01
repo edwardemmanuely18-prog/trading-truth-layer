@@ -52,6 +52,28 @@ class ProviderDescriptor:
 
     vendor: str
 
+    provider_id: str | None = None
+    engine_id: str | None = None
+    identity_kind: str = "provider"
+    target: bool | None = None
+    maturity: str | None = None
+    pack: str | None = None
+
+    def __post_init__(self) -> None:
+        identity = resolve_provider_identity(self.name, engine_hint="financial")
+        if identity is not None:
+            self.provider_id = (
+                identity.provider_id if identity.kind == "provider" else None
+            )
+            self.engine_id = identity.engine_id
+            self.identity_kind = identity.kind
+            self.target = getattr(identity, "target", False)
+            self.maturity = getattr(identity, "maturity", "transport_only")
+            self.pack = getattr(identity, "pack", "transport")
+        else:
+            self.engine_id = "financial"
+            self.maturity = "legacy_unclassified"
+
 
 # ============================================================================
 # Provider Capability
