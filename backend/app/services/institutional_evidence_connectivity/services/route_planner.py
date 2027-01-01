@@ -286,10 +286,12 @@ class RoutePlanner:
         for requirement in request.requirements:
             if requirement.proof_alternative_group_id:
                 alternative_groups.setdefault(requirement.proof_alternative_group_id, set()).add(requirement.requirement_id)
+        unrouteable_set = set(unrouteable)
+        routeable_requirement_ids = routes_by_requirement - unrouteable_set
         routeable_groups = {
             group_id
             for group_id, requirement_ids in alternative_groups.items()
-            if requirement_ids & routes_by_requirement
+            if requirement_ids & routeable_requirement_ids
         }
         if routeable_groups:
             routeable_alternative_ids = set().union(
