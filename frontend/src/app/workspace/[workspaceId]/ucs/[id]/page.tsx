@@ -1441,7 +1441,9 @@ export default function InternalClaimViewPage() {
             materializationProgress={materializationProgress}
             onMaterialize={() => void materializeClaim()}
             onEdit={() => router.push(`/workspace/${workspaceId}/claim-operations/builder?edit_claim_id=${claim.id}`)}
-            onLifecycleComplete={refreshAfterAction}
+            onLifecycleComplete={async () => {
+              await refreshAfterAction();
+            }}
             verification={verification}
           />
 
