@@ -58,17 +58,32 @@ export function getProviderEngine(
 
 export function getProviderFormDefinition(
     provider: string,
-    engine: ProviderEngine = getProviderEngine(provider),
+    engine?: ProviderEngine,
 ): ProviderFormDefinition {
+    let resolvedEngine = engine;
     try {
-        assertProviderEngineMatches(provider, engine);
+        resolvedEngine = resolvedEngine ?? getProviderEngine(provider);
+        assertProviderEngineMatches(provider, resolvedEngine);
     } catch (error) {
         const message = error instanceof Error
             ? error.message
             : "Provider identity is not valid for this engine.";
+        const identity = (() => {
+            try {
+                return resolveProviderIdentity(provider, engine);
+            } catch {
+                return null;
+            }
+        })();
+        const unavailableEngine: ProviderEngine = resolvedEngine
+            ?? (identity?.engine_id === "gateway"
+                ? "gateway"
+                : identity?.engine_id === "financial"
+                    ? "financial"
+                    : "desktop_engine");
         return {
             provider,
-            engine,
+            engine: unavailableEngine,
             title: `${provider} Configuration Unavailable`,
             description: message,
             fields: [],
@@ -83,7 +98,7 @@ export function getProviderFormDefinition(
         };
     }
 
-    switch (engine) {
+    switch (resolvedEngine) {
         case "desktop_engine":
             return getDesktopProviderFormDefinition(provider);
         case "gateway":
@@ -91,7 +106,7 @@ export function getProviderFormDefinition(
         case "financial":
             return {
                 provider,
-                engine,
+                engine: resolvedEngine,
                 title: `${provider} Financial Configuration`,
                 description:
                     "No provider-specific Financial Engine form is registered yet.",
