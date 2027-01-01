@@ -23,6 +23,8 @@ This module intentionally DOES NOT:
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from .runtime import EvidenceAcquisitionRuntime
 
 
@@ -76,10 +78,19 @@ class ProviderBootstrap:
                     f"Acquisition engine '{engine.__class__.__name__}' has no name."
                 )
 
-            for provider in providers:
-                provider_name = getattr(provider, "name", provider)
+            if isinstance(providers, Mapping):
+                provider_items = list(providers.items())
+            else:
+                provider_items = [(None, item) for item in (providers or ())]
+
+            for registered_name, provider in provider_items:
+                provider_name = getattr(provider, "provider_name", None)
+                if provider_name is None:
+                    provider_name = getattr(provider, "name", None)
                 if callable(provider_name):
                     provider_name = provider_name()
+                if provider_name is None:
+                    provider_name = registered_name if registered_name is not None else provider
 
                 self.runtime.register_provider(
                     name=str(provider_name),
