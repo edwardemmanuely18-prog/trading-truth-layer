@@ -270,25 +270,38 @@ class RoutePlanner:
                     requested_record_types=requirement.record_types if raw_evidence_requested else (),
                     requested_metric_keys=route_metric_keys,
                     dispatch_family=dispatch_family,
-                    metadata=(
-                        {
-                            # Always bind institutional routes to the persisted source
-                            # environment so checkpoint dataset identity cannot be reused
-                            # across TEST/STAGING/PRODUCTION merely because the claim did
-                            # not explicitly request an environment restriction.
-                            "institutional_source_environment": resolved_source_environment,
-                            "source_environment_scope": (
-                                request.source_environment_scope.to_dict()
-                                if request.source_environment_scope is not None else None
-                            ),
-                            "source_environment_classification_version": (
-                                request.source_environment_scope.classification_version
-                                if request.source_environment_scope is not None else None
-                            ),
-                        }
-                        if source_node_is_institutional(source)
-                        else {}
-                    ),
+                    metadata={
+                        **(
+                            {
+                                # Always bind institutional routes to the persisted source
+                                # environment so checkpoint dataset identity cannot be reused
+                                # across TEST/STAGING/PRODUCTION merely because the claim did
+                                # not explicitly request an environment restriction.
+                                "institutional_source_environment": resolved_source_environment,
+                                "source_environment_scope": (
+                                    request.source_environment_scope.to_dict()
+                                    if request.source_environment_scope is not None else None
+                                ),
+                                "source_environment_classification_version": (
+                                    request.source_environment_scope.classification_version
+                                    if request.source_environment_scope is not None else None
+                                ),
+                            }
+                            if source_node_is_institutional(source)
+                            else {}
+                        ),
+                        **(
+                            {
+                                "proof_alternative_group_id": requirement.proof_alternative_group_id,
+                                "proof_alternative_id": requirement.proof_alternative_id,
+                                "source_profile_id": requirement.source_profile_id,
+                                "source_evidence_profile_version": requirement.source_evidence_profile_version,
+                                "source_schema_version": requirement.source_schema_version,
+                                "approved_adapter_ref": requirement.source_adapter_ref,
+                            }
+                            if requirement.proof_alternative_id else {}
+                        ),
+                    },
                 ))
 
             if len(routes) == routes_before_requirement:
