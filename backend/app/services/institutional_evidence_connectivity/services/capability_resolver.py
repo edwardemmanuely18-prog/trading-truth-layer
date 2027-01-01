@@ -67,7 +67,25 @@ class CapabilityResolver:
             ("SOURCE_ADAPTER_REF", requirement.source_adapter_ref, capability.metadata.get("adapter_ref")),
         )
         for reason_code, expected, observed in source_selectors:
-            if expected is not None and str(observed or "").strip() != expected:
+            if expected is None:
+                continue
+            if reason_code == "SOURCE_EVIDENCE_PROFILE_VERSION":
+                # Profile revisions are numeric contract identity, not text.
+                # Never stringify one side and compare it with an integer.
+                matched = (
+                    isinstance(expected, int)
+                    and not isinstance(expected, bool)
+                    and isinstance(observed, int)
+                    and not isinstance(observed, bool)
+                    and observed == expected
+                )
+            else:
+                matched = (
+                    isinstance(expected, str)
+                    and isinstance(observed, str)
+                    and observed.strip() == expected
+                )
+            if not matched:
                 reasons.append(f"{reason_code}_MISMATCH")
         if capability.evidence_basis == CapabilityEvidenceBasis.UNKNOWN:
             reasons.append("CAPABILITY_BASIS_UNKNOWN")
