@@ -513,7 +513,7 @@ from app.api.routes import public
 
 from app.api.routes import report_registry
 
-
+_emit_startup_memory("public_and_registry_routes_loaded")
 
 # =========================
 # SAFE STARTUP (CRITICAL)
@@ -590,6 +590,7 @@ async def on_startup():
                 flush=True,
             )
     # END TTL PLAYWRIGHT CHROMIUM PDF RUNTIME V1
+    _emit_startup_memory("chromium_runtime_checked")
 
     # ===================================================
     # CURRENCY BOOTSTRAP (READ-ONLY APPLICATION STARTUP)
@@ -629,6 +630,7 @@ async def on_startup():
         )
     finally:
         db.close()
+    _emit_startup_memory("currency_bootstrap_checked")
 
     db = SessionLocal()
 
@@ -711,7 +713,9 @@ async def on_startup():
     from app.services.billing_v2.processor.embedded_runtime import (
         start_embedded_billing_processor,
     )
+    _emit_startup_memory("billing_processor_imported")
     start_embedded_billing_processor(app)
+    _emit_startup_memory("billing_processor_started")
     _emit_startup_memory("startup_complete")
 
 
