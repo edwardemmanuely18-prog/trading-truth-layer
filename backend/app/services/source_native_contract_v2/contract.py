@@ -558,6 +558,10 @@ class MappingRule:
         object.__setattr__(self, "approved_requirement_targets", approved_targets)
         object.__setattr__(self, "field_projection", tuple(tuple(pair) for pair in (self.field_projection or ())))
         object.__setattr__(self, "field_dimensions", tuple(tuple(pair) for pair in (self.field_dimensions or ())))
+        source_profile_id = str(self.source_profile_id or "").strip()
+        if self.source_profile_id is not None and not source_profile_id:
+            raise ValueError("source_profile_id must be non-empty when supplied.")
+        object.__setattr__(self, "source_profile_id", source_profile_id or None)
         required = (self.source_adapter_family, self.source_schema_version,
                     self.native_object_kind, self.native_key,
                     self.target_semantic_type, self.mapping_version)
