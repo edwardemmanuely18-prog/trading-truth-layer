@@ -1,0 +1,167 @@
+import hashlib
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+from ttl_local_provider_connector.contracts.worker_protocol import WorkerRequest
+from ttl_local_provider_connector.runtime.worker_host import (
+    WorkerExecutionError,
+    WorkerLaunchSpec,
+    WorkerProcessHost,
+)
+
+
+FIXTURE = Path(__file__).parent / "fixtures" / "worker_echo.py"
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def make_request(**changes) -> WorkerRequest:
+    values = {
+        "request_id": "0f7c8ad4-b0c4-4c20-9ae1-9a71688cc4d2",
+        "provider_id": "ibkr",
+        "operation": "verify",
+        "connection_ref": "connection-ref-1",
+        "environment": "demo",
+        "credential_refs": ("ibkr.connection.paper",),
+        "account_ref": "account-ref-1",
+        "evidence_categories": ("accounts", "balances"),
+        "parameters": {},
+    }
+    values.update(changes)
+    return WorkerRequest(**values)
+
+
+def make_host(tmp_path: Path, *, timeout: float = 5.0) -> WorkerProcessHost:
+    package_root = tmp_path / "ibkr-pack"
+    package_root.mkdir()
+    entrypoint = package_root / "worker_echo.py"
+    shutil.copyfile(FIXTURE, entrypoint)
+
+    spec = WorkerLaunchSpec(
+        provider_id="ibkr",
+        package_root=package_root,
+        runtime_executable=Path(sys.executable).resolve(),
+        runtime_sha256=sha256(Path(sys.executable).resolve()),
+        entrypoint="worker_echo.py",
+        entrypoint_sha256=sha256(entrypoint),
+        allowed_operations=frozenset({"verify", "health_check"}),
+        interpreter_flags=("-I", "-u"),
+        timeout_seconds=timeout,
+    )
+    return WorkerProcessHost({"ibkr": spec}, max_concurrency=2)
+
+
+@pytest.mark.asyncio
+async def test_worker_host_executes_one_correlated_request_over_private_pipes(tmp_path):
+    host = make_host(tmp_path)
+    response = await host.execute(make_request())
+
+    assert response.outcome == "succeeded"
+    assert response.request_id == "0f7c8ad4-b0c4-4c20-9ae1-9a71688cc4d2"
+    assert response.provider_id == "ibkr"
+    assert response.operation == "verify"
+    assert response.evidence_refs == ("test-evidence-1",)
+    assert response.result == {"credential_refs_seen": ["ibkr.connection.paper"]}
+
+    health = host.health()
+    assert health.status == "ready"
+    assert health.active_processes == 0
+    assert health.requests_succeeded == 1
+    assert health.requests_failed == 0
+
+
+@pytest.mark.asyncio
+async def test_worker_host_rejects_unregistered_provider_and_disallowed_operation(tmp_path):
+    host = make_host(tmp_path)
+
+    with pytest.raises(WorkerExecutionError, match="worker_not_registered"):
+        await host.execute(make_request(provider_id="unregistered"))
+
+    with pytest.raises(WorkerExecutionError, match="operation_not_enabled"):
+        await host.execute(make_request(operation="connect"))
+
+    assert host.health().active_processes == 0
+
+
+@pytest.mark.asyncio
+async def test_worker_host_fails_closed_when_pinned_entrypoint_changes(tmp_path):
+    host = make_host(tmp_path)
+    definition = host._definitions["ibkr"]
+    (definition.package_root / definition.entrypoint).write_text("# changed after registration")
+
+    with pytest.raises(WorkerExecutionError, match="worker_entrypoint_integrity_mismatch"):
+        await host.execute(make_request())
+
+    assert host.health().requests_failed == 1
+    assert host.health().active_processes == 0
+
+
+@pytest.mark.asyncio
+async def test_worker_host_times_out_and_reaps_the_worker_process(tmp_path):
+    host = make_host(tmp_path, timeout=0.2)
+
+    with pytest.raises(WorkerExecutionError, match="worker_timeout"):
+        await host.execute(make_request(parameters={"mode": "sleep", "seconds": 5}))
+
+    assert host.health().active_processes == 0
+    assert host.health().last_error_code == "worker_timeout"
+
+
+@pytest.mark.asyncio
+async def test_worker_host_rejects_nonzero_exit_and_correlation_mismatch(tmp_path):
+    host = make_host(tmp_path)
+
+    with pytest.raises(WorkerExecutionError, match="worker_exit_nonzero"):
+        await host.execute(make_request(parameters={"mode": "exit"}))
+
+    with pytest.raises(WorkerExecutionError, match="worker_response_correlation_mismatch"):
+        await host.execute(make_request(parameters={"mode": "wrong-correlation"}))
+
+
+@pytest.mark.asyncio
+async def test_worker_host_rejects_multiple_response_frames(tmp_path):
+    host = make_host(tmp_path)
+
+    with pytest.raises(WorkerExecutionError, match="worker_multiple_responses"):
+        await host.execute(make_request(parameters={"mode": "extra"}))
+
+    assert host.health().active_processes == 0
+
+
+@pytest.mark.asyncio
+async def test_worker_host_does_not_surface_worker_stderr_or_accept_secret_environment(tmp_path):
+    host = make_host(tmp_path)
+
+    response = await host.execute(make_request(parameters={"mode": "stderr"}))
+    assert response.outcome == "succeeded"
+    assert "never-forward-this-value" not in repr(host.health())
+    assert not hasattr(host.health(), "stderr")
+
+    definition = host._definitions["ibkr"]
+    with pytest.raises(ValueError, match="non-allowlisted"):
+        WorkerLaunchSpec(
+            provider_id="ibkr",
+            package_root=definition.package_root,
+            runtime_executable=definition.runtime_executable,
+            runtime_sha256=definition.runtime_sha256,
+            entrypoint=definition.entrypoint,
+            entrypoint_sha256=definition.entrypoint_sha256,
+            environment={"IBKR_PASSWORD": "not-allowed"},
+        )
+
+
+@pytest.mark.asyncio
+async def test_worker_host_close_stops_new_work(tmp_path):
+    host = make_host(tmp_path)
+    await host.close()
+
+    with pytest.raises(WorkerExecutionError, match="worker_host_closed"):
+        await host.execute(make_request())
+
+    assert host.health().status == "closed"
+    assert host.health().ready is False
