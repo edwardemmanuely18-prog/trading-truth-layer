@@ -600,6 +600,7 @@ class LocalIPCServer:
         self._endpoint_id = str(uuid.uuid4())
         self._lock_file = self.endpoint_file.with_suffix(self.endpoint_file.suffix + ".lock")
         self._lock_owned = False
+        self._lock_fd: int | None = None
         self._closed = False
         self._closing = False
         self._shutdown_started = False
@@ -629,61 +630,84 @@ class LocalIPCServer:
             return True
 
     def _acquire_instance_lock(self) -> None:
+        """Hold an OS lock for the server lifetime; process death releases it."""
         _ensure_private_directory(self._lock_file.parent)
         if self._lock_file.is_symlink():
             raise LocalIPCError("ipc_instance_lock_symlink_rejected")
-        for _ in range(2):
-            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-            if hasattr(os, "O_NOFOLLOW"):
-                flags |= os.O_NOFOLLOW
-            try:
-                descriptor = os.open(self._lock_file, flags, 0o600)
-                payload = _canonical_json({
-                    "pid": os.getpid(),
-                    "instance_id": self._instance_id,
-                    "created_at": datetime.now(timezone.utc).isoformat(),
-                })
-                with os.fdopen(descriptor, "wb") as handle:
-                    handle.write(payload)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                if os.name != "nt":
-                    os.chmod(self._lock_file, 0o600)
-                else:
-                    _apply_windows_acl(self._lock_file, directory=False)
-                self._lock_owned = True
-                return
-            except FileExistsError:
+        flags = os.O_RDWR | os.O_CREAT
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        try:
+            descriptor = os.open(self._lock_file, flags, 0o600)
+            metadata = os.fstat(descriptor)
+            if not stat.S_ISREG(metadata.st_mode):
+                raise LocalIPCError("ipc_instance_lock_invalid")
+            if os.name != "nt":
+                os.fchmod(descriptor, 0o600)
+            else:
+                _apply_windows_acl(self._lock_file, directory=False)
+
+            if os.name == "nt":
+                import msvcrt
+
+                if metadata.st_size == 0:
+                    os.write(descriptor, b"\\x00")
+                    os.fsync(descriptor)
+                os.lseek(descriptor, 0, os.SEEK_SET)
                 try:
-                    if self._lock_file.is_symlink():
-                        raise LocalIPCError("ipc_instance_lock_symlink_rejected")
-                    previous = json.loads(self._lock_file.read_text(encoding="utf-8"))
-                    previous_pid = previous.get("pid") if isinstance(previous, dict) else None
-                    if isinstance(previous_pid, bool) or not isinstance(previous_pid, int) or previous_pid <= 0:
-                        raise LocalIPCError("ipc_instance_lock_invalid")
-                    if _pid_is_alive(previous_pid):
-                        raise LocalIPCError("ipc_server_already_running")
-                    self._lock_file.unlink()
-                except LocalIPCError:
-                    raise
-                except FileNotFoundError:
-                    continue
-                except Exception as exc:
-                    raise LocalIPCError("ipc_instance_lock_invalid") from exc
-            except OSError as exc:
-                raise LocalIPCError("ipc_instance_lock_unavailable") from exc
-        raise LocalIPCError("ipc_instance_lock_unavailable")
+                    msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+                except OSError as exc:
+                    raise LocalIPCError("ipc_server_already_running") from exc
+            else:
+                import fcntl
+
+                try:
+                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError as exc:
+                    raise LocalIPCError("ipc_server_already_running") from exc
+
+            payload = _canonical_json({
+                "pid": os.getpid(),
+                "instance_id": self._instance_id,
+                "endpoint_id": self._endpoint_id,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            })
+            os.ftruncate(descriptor, 0)
+            os.lseek(descriptor, 0, os.SEEK_SET)
+            os.write(descriptor, payload)
+            os.fsync(descriptor)
+            self._lock_fd = descriptor
+            self._lock_owned = True
+        except LocalIPCError:
+            if "descriptor" in locals() and descriptor != self._lock_fd:
+                os.close(descriptor)
+            raise
+        except OSError as exc:
+            if "descriptor" in locals() and descriptor != self._lock_fd:
+                os.close(descriptor)
+            raise LocalIPCError("ipc_instance_lock_unavailable") from exc
 
     def _release_instance_lock(self) -> None:
-        if not self._lock_owned:
+        descriptor = self._lock_fd
+        if descriptor is None:
+            self._lock_owned = False
             return
         try:
-            current = json.loads(self._lock_file.read_text(encoding="utf-8"))
-            if isinstance(current, dict) and current.get("instance_id") == self._instance_id:
-                self._lock_file.unlink(missing_ok=True)
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            if os.name == "nt":
+                import msvcrt
+
+                os.lseek(descriptor, 0, os.SEEK_SET)
+                msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+        except OSError:
             pass
-        self._lock_owned = False
+        finally:
+            os.close(descriptor)
+            self._lock_fd = None
+            self._lock_owned = False
 
     def start(self) -> dict[str, Any]:
         with self._lock:
