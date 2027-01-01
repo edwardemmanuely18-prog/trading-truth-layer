@@ -166,6 +166,8 @@ class UCSRequirementMapping:
     source_metric_policy: MetricPolicy
     accepted_source_metric_keys: tuple[str, ...]
     maximum_age_seconds: int | None = None
+    scope_policy_ref: str = "CANONICAL_CLAIM_SCOPE_V1"
+    time_coverage_policy_ref: str = "CANONICAL_CLAIM_PERIOD_V1"
     required_authority_bases: tuple[str, ...] = ()
     independence_expectation: str | None = None
     alternatives: tuple[str, ...] = ()
@@ -227,6 +229,10 @@ class UCSRequirementMapping:
             raise UCSRequirementMappingError("minimum_independent_sources must be >= 1")
         if self.maximum_age_seconds is not None and int(self.maximum_age_seconds) < 0:
             raise UCSRequirementMappingError("maximum_age_seconds cannot be negative")
+        if not str(self.scope_policy_ref or "").strip():
+            raise UCSRequirementMappingError("scope_policy_ref is required")
+        if not str(self.time_coverage_policy_ref or "").strip():
+            raise UCSRequirementMappingError("time_coverage_policy_ref is required")
         policy = self.source_metric_policy
         if not isinstance(policy, MetricPolicy):
             try:
@@ -334,6 +340,8 @@ class UCSRequirementMapping:
             self.minimum_coverage_ratio,
             self.minimum_independent_sources,
             self.maximum_age_seconds,
+            self.scope_policy_ref,
+            self.time_coverage_policy_ref,
             self.required_authority_bases,
             self.independence_expectation,
             self.applicability_rule_ref,
@@ -341,6 +349,60 @@ class UCSRequirementMapping:
             self.metadata,
         )
         return "sha256:" + hashlib.sha256(repr(payload).encode("utf-8")).hexdigest()
+
+    def to_proof_alternative(self):
+        """Project the approved IEC mapping into the shared claim proof contract."""
+        from app.services.claim_operations_v2.proof_alternative_registry import (
+            PROOF_KIND_RAW_AND_SOURCE_METRIC,
+            PROOF_KIND_RAW_RECORD,
+            PROOF_KIND_SOURCE_METRIC,
+            ProofAlternative,
+        )
+
+        proof_kind = {
+            MetricPolicy.RAW_EVIDENCE_REQUIRED: PROOF_KIND_RAW_RECORD,
+            MetricPolicy.SOURCE_METRIC_ACCEPTABLE: PROOF_KIND_SOURCE_METRIC,
+            MetricPolicy.RAW_AND_SOURCE_METRIC: PROOF_KIND_RAW_AND_SOURCE_METRIC,
+        }[self.source_metric_policy]
+        return ProofAlternative(
+            alternative_id=self.proof_alternative_id,
+            group_id=self.proof_alternative_group_id,
+            registry_version=self.registry_version,
+            claim_type=self.claim_type,
+            target_requirement=self.semantic_evidence_type,
+            proof_kind=proof_kind,
+            approval_status=self.approval_status,
+            approval_reference=self.approval_reference or "",
+            source_adapter_family=INSTITUTIONAL_SOURCE_ADAPTER,
+            source_profile_id=self.source_profile_id,
+            source_schema_version=self.source_schema_version,
+            source_adapter_ref=self.source_adapter_ref,
+            native_record_types=self.record_types,
+            required_fields=self.required_fields,
+            accepted_metric_keys=self.accepted_source_metric_keys,
+            minimum_coverage_ratio=self.minimum_coverage_ratio,
+            minimum_independent_sources=self.minimum_independent_sources,
+            scope_policy_ref=self.scope_policy_ref,
+            time_coverage_policy_ref=self.time_coverage_policy_ref,
+            freshness_policy_ref=(
+                f"MAX_AGE_SECONDS:{self.maximum_age_seconds}"
+                if self.maximum_age_seconds is not None else None
+            ),
+            authority_policy_ref=(
+                ",".join(self.required_authority_bases)
+                if self.required_authority_bases else None
+            ),
+            independence_policy_ref=self.independence_expectation,
+            metadata={
+                **self.metadata,
+                "mapping_id": self.mapping_id,
+                "mapping_registry_version": self.registry_version,
+                "ucs_methodology_version": self.ucs_methodology_version,
+                "mapping_fingerprint": self.fingerprint,
+                "uec_contract_name": self.uec_contract_name,
+                "uec_contract_version": self.uec_contract_version,
+            },
+        )
 
     def to_iec_requirement(self) -> IECRequirement:
         return IECRequirement(
@@ -385,6 +447,8 @@ class UCSRequirementMapping:
                     MetricPolicy.RAW_AND_SOURCE_METRIC: "RAW_AND_SOURCE_METRIC",
                 }[self.source_metric_policy],
                 "proof_alternative_fingerprint": self.fingerprint,
+                "proof_scope_policy_ref": self.scope_policy_ref,
+                "proof_time_coverage_policy_ref": self.time_coverage_policy_ref,
                 "canonical_semantic_evidence_type": self.semantic_evidence_type,
                 "canonical_requirement_level": self.requirement_level,
                 "canonical_source_engines": list(self.source_engines),
@@ -463,6 +527,18 @@ class UCSRequirementMappingRegistry:
             for signature, values in self._mappings_by_signature.items()
         }
         self._mappings_by_id = {entry.mapping_id: entry for entry in entries}
+        from app.services.claim_operations_v2.proof_alternative_registry import (
+            ProofAlternativeRegistry,
+        )
+        self._proof_alternative_registry = ProofAlternativeRegistry(
+            registry_version=self.registry_version,
+            alternatives=tuple(entry.to_proof_alternative() for entry in entries),
+        )
+
+    @property
+    def proof_alternative_registry(self):
+        """The shared provider-neutral proof registry backing IEC source mappings."""
+        return self._proof_alternative_registry
 
     def coverage(
         self,
