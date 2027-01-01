@@ -155,6 +155,8 @@ class ProviderManifest:
         artifact = data.get("artifact")
         if not isinstance(artifact, Mapping):
             raise ProviderManifestError("Provider manifest artifact metadata is missing.")
+        if "signature" not in artifact:
+            raise ProviderManifestError("Provider manifest detached signature metadata is missing.")
         if set(artifact) != {"sha256", "signature"}:
             raise ProviderManifestError("Provider manifest artifact metadata has unsupported fields.")
         digest = _required_string(artifact, "sha256", limit=64).lower()
@@ -172,7 +174,7 @@ class ProviderManifest:
         if algorithm != "ed25519" or not _SIGNATURE_PATTERN.fullmatch(signature_value):
             raise ProviderManifestError("Provider manifest signature metadata is invalid.")
         try:
-            decoded_signature = base64.urlsafe_b64decode(signature_value + "=" * (-len(signature_value) % 4))
+            decoded_signature = base64.b64decode(\n                signature_value + "=" * (-len(signature_value) % 4),\n                altchars=b"-_",\n                validate=True,\n            )
         except (ValueError, binascii.Error) as exc:
             raise ProviderManifestError("Provider manifest signature encoding is invalid.") from exc
         if len(decoded_signature) != 64:
