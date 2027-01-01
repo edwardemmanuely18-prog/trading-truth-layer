@@ -451,6 +451,10 @@ def _assert_p0b_database_schema_ready() -> None:
 
 @app.middleware("http")
 async def p0b_cookie_csrf_guard(request: Request, call_next):
+    # Resend is a server-to-server caller. The endpoint is not browser-authenticated;
+    # Svix signature verification on the route is its mandatory authentication boundary.
+    if request.url.path == "/api/webhooks/resend/notifications-v2":
+        return await call_next(request)
     if request.method.upper() in {"GET", "HEAD", "OPTIONS", "TRACE"}:
         return await call_next(request)
 
