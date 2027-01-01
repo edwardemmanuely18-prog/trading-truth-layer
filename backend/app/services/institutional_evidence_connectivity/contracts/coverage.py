@@ -40,6 +40,8 @@ class CoverageItem:
     proof_alternative_group_id: str | None = None
     proof_alternative_id: str | None = None
     minimum_independent_sources: int = 1
+    source_metric_policy: str = "RAW_EVIDENCE_REQUIRED"
+    required_source_metric_keys: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         require_non_empty(self.requirement_id, "requirement_id")
@@ -53,6 +55,14 @@ class CoverageItem:
             raise ValueError("proof alternative group and alternative IDs must be supplied together")
         if self.minimum_independent_sources < 1:
             raise ValueError("minimum_independent_sources must be >= 1")
+        policy = str(self.source_metric_policy or "").strip().upper()
+        if policy not in {"RAW_EVIDENCE_REQUIRED", "SOURCE_METRIC_ACCEPTABLE", "RAW_AND_SOURCE_METRIC"}:
+            raise ValueError("unsupported source_metric_policy in coverage")
+        object.__setattr__(self, "source_metric_policy", policy)
+        metric_keys = tuple(sorted({str(value).strip().lower() for value in (self.required_source_metric_keys or ()) if str(value).strip()}))
+        object.__setattr__(self, "required_source_metric_keys", metric_keys)
+        if policy in {"SOURCE_METRIC_ACCEPTABLE", "RAW_AND_SOURCE_METRIC"} and not metric_keys:
+            raise ValueError("source metric coverage requires explicit required_source_metric_keys")
         if self.registered and not (self.registered_evidence_refs or self.registered_source_metric_refs):
             raise ValueError("registered coverage requires a durable evidence or source-metric reference")
         assert_no_secret_material(self.returned_scope, field_name="coverage_item.returned_scope")
@@ -99,12 +109,30 @@ class CoverageSnapshot:
             return any(predicate(item) for item in values)
 
         def alternative_registered(values: list[CoverageItem]) -> bool:
-            # This is acquisition coverage only. It reports whether at least one
-            # route under this proof alternative durably registered evidence.
-            # Independent-source sufficiency is evaluated downstream from
-            # lineage/dependency evidence; source-node counts are not proof of
-            # independence and must not be inferred here.
-            return any(item.registered for item in values)
+            # This is acquisition coverage, not proof sufficiency. Still require
+            # every component declared by the alternative to have been returned
+            # and registered: RAW_AND_SOURCE_METRIC is an AND contract.
+            def components_registered(item: CoverageItem) -> bool:
+                if not item.registered:
+                    return False
+                has_raw = bool(
+                    item.registered_evidence_refs
+                    and set(item.expected_record_types).issubset(set(item.observed_record_types))
+                    and set(item.expected_fields).issubset(set(item.observed_fields))
+                )
+                has_metrics = bool(
+                    item.registered_source_metric_refs
+                    and set(item.required_source_metric_keys).issubset(
+                        {str(key).strip().lower() for key in item.source_metric_keys}
+                    )
+                )
+                if item.source_metric_policy == "RAW_EVIDENCE_REQUIRED":
+                    return has_raw
+                if item.source_metric_policy == "SOURCE_METRIC_ACCEPTABLE":
+                    return has_metrics
+                return has_raw and has_metrics
+
+            return any(components_registered(item) for item in values)
 
         def count_if(predicate) -> int:
             return sum(
