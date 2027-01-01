@@ -1011,7 +1011,6 @@ export default function InternalClaimViewPage() {
       });
 
       let operationId = queued.operation_id;
-      let snapshotRefreshed = false;
       let expiredLeaseRecoveries = 0;
       const maximumExpiredLeaseRecoveries = 2;
       let consecutiveStatusFetchFailures = 0;
@@ -1101,21 +1100,11 @@ export default function InternalClaimViewPage() {
           );
         }
 
-        const phase = String(status.stage ?? "").toLowerCase();
-        const snapshotReady =
-          status.progress_percent != null &&
-          Number(status.progress_percent) >= 96 &&
-          (phase.includes("snapshot") || phase.includes("temporal trust"));
-
-        if (snapshotReady && !snapshotRefreshed) {
-          snapshotRefreshed = true;
-          await refreshAfterAction();
-        }
-
         if (normalizedStatus === "COMPLETED" || normalizedStatus === "COMPLETED_WITH_WARNINGS") {
-          if (!snapshotRefreshed) {
-            await refreshAfterAction();
-          }
+          // Do not hydrate the newly persisted large snapshot while the
+          // materialization worker still holds its working set. Refresh only
+          // after the durable request ledger reports a terminal success.
+          await refreshAfterAction();
           materializationIdempotencyKeyRef.current = null;
           setMaterializationProgress(null);
           break;
