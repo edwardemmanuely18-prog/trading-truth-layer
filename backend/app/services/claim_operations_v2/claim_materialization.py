@@ -361,8 +361,12 @@ class ClaimMaterializationService:
         currency_normalization_service: Any | None = None,
         reporting_currency_resolver: Callable[[int], str] | None = None,
         source_native_mapping_catalog: SourceNativeMappingCatalog | None = None,
+        proof_alternative_registry: Any | None = None,
     ) -> None:
         self.claim_service = claim_service
+        # Only a server-approved registry can define proof alternatives. The
+        # default remains disabled until the owning composition root injects it.
+        self.proof_alternative_registry = proof_alternative_registry
         self.source_native_mapping_catalog = source_native_mapping_catalog or DEFAULT_SOURCE_NATIVE_MAPPING_CATALOG
         # Keep CNS as an explicit injectable dependency while resolving the
         # package-level configured service at materialization time when no
@@ -2858,6 +2862,11 @@ class ClaimMaterializationService:
                 generated_at=generated,
             )
 
+        proof_alternative_decisions = self._evaluate_proof_alternative_evidence(
+            claim_type=resolved_claim_type,
+            eligibility=eligibility,
+        )
+
         observed_scope = self._build_observed_evidence_scope(
             registry_context=registry_for_verification,
             eligibility=eligibility,
@@ -2900,6 +2909,11 @@ class ClaimMaterializationService:
         evidence_summary = self.claim_service._adapt_registry_snapshot(
             canonical_evidence_context
         )
+        if proof_alternative_decisions:
+            evidence_summary = replace(
+                evidence_summary,
+                proof_alternative_decisions=proof_alternative_decisions,
+            )
 
         # Evidence State is the canonical lifecycle-read model. Apply the
         # explicit independence/reconciliation determinations produced by
@@ -5555,6 +5569,219 @@ class ClaimMaterializationService:
             generated_at=generated_at,
         )
 
+
+    def _evaluate_proof_alternative_evidence(
+        self,
+        *,
+        claim_type: ClaimType,
+        eligibility: Any,
+    ) -> dict[str, dict[str, Any]]:
+        """Evaluate approved source-native alternatives against claim-scoped evidence.
+
+        Only descriptors emitted by Source Native Contract V2 and retained by
+        the eligibility pass are considered. A legacy semantic mismatch may be
+        superseded by an exact approved alternative; scope, conflicts, source
+        qualification, provenance, authority, freshness, independence and
+        integrity controls remain fail-closed.
+        """
+        registry = self.proof_alternative_registry
+        if registry is None:
+            return {}
+        alternatives = tuple(getattr(registry, "alternatives", ()) or ())
+        claim_token = str(getattr(claim_type, "value", claim_type) or "").strip().upper()
+        alternatives = tuple(
+            item for item in alternatives
+            if str(getattr(item, "claim_type", "") or "").strip().upper() == claim_token
+        )
+        if not alternatives:
+            return {}
+
+        records = tuple(getattr(eligibility, "records", ()) or ())
+        results: dict[str, dict[str, Any]] = {}
+
+        def _token(value: Any) -> str:
+            return str(getattr(value, "value", value) or "").strip().upper().replace("-", "_")
+
+        def _single(values: Sequence[Any]) -> Any:
+            normalized = {str(value).strip() for value in values if value is not None and str(value).strip()}
+            return next(iter(normalized)) if len(normalized) == 1 else None
+
+        def _is_sha256(value: Any) -> bool:
+            token = str(value or "").strip()
+            return len(token) == 64 and all(char in "0123456789abcdefABCDEF" for char in token)
+
+        for alternative in alternatives:
+            group_id = str(alternative.group_id)
+            alternative_id = str(alternative.alternative_id)
+            group = results.setdefault(
+                group_id,
+                {
+                    "group_id": group_id,
+                    "target_requirement": str(alternative.target_requirement),
+                    "claim_type": claim_token,
+                    "registry_version": str(alternative.registry_version),
+                    "required": not bool((alternative.metadata or {}).get("conditional_required", False)),
+                    "conditional_required": bool((alternative.metadata or {}).get("conditional_required", False)),
+                    "claim_family": (alternative.metadata or {}).get("claim_family"),
+                    "pillar_refs": tuple((alternative.metadata or {}).get("pillar_refs", ()) or ()),
+                    "satisfied_alternative_ids": [],
+                    "rejected_alternatives": {},
+                    "eligible": False,
+                },
+            )
+
+            selected: list[tuple[Any, Mapping[str, Any], Mapping[str, Any]]] = []
+            hard_exclusions: list[str] = []
+            for record in records:
+                record_metadata = getattr(record, "metadata", {}) or {}
+                descriptor = record_metadata.get("source_native_descriptor") if isinstance(record_metadata, Mapping) else None
+                if not isinstance(descriptor, Mapping):
+                    continue
+                if (
+                    str(descriptor.get("proof_alternative_id") or "") != alternative_id
+                    or str(descriptor.get("proof_alternative_group_id") or "") != group_id
+                ):
+                    continue
+                reasons = tuple(str(reason) for reason in (getattr(record, "excluded_reasons", ()) or ()))
+                hard = tuple(
+                    reason for reason in reasons
+                    if reason != "CLAIM_TYPE_EVIDENCE_MAPPING_MISMATCH"
+                )
+                hard_exclusions.extend(hard)
+                selected.append((record, record_metadata, descriptor))
+
+            if not selected:
+                group["rejected_alternatives"][alternative_id] = (
+                    "APPROVED_ALTERNATIVE_EVIDENCE_NOT_OBSERVED",
+                )
+                continue
+            if hard_exclusions:
+                group["rejected_alternatives"][alternative_id] = tuple(
+                    sorted(set(hard_exclusions))
+                )
+                continue
+
+            descriptors = [descriptor for _, _, descriptor in selected]
+            record_types = {
+                _token(item.get("native_key"))
+                for item in descriptors
+                if _token(item.get("object_kind")) == "INSTITUTIONAL_SOURCE_RECORD"
+                and item.get("native_key")
+            }
+            metric_keys = {
+                str(item.get("native_key") or "").strip().lower()
+                for item in descriptors
+                if _token(item.get("object_kind")) == "SOURCE_METRIC"
+                and item.get("native_key")
+            }
+            observed_fields = {
+                str(field_name).strip().lower()
+                for item in descriptors
+                for field_name in (item.get("native_field_names", ()) or ())
+                if str(field_name).strip()
+            }
+            required_fields = {str(value).strip().lower() for value in alternative.required_fields}
+            accepted_metric_keys = {str(value).strip().lower() for value in alternative.accepted_metric_keys}
+            raw_ratio = (
+                len(required_fields.intersection(observed_fields)) / len(required_fields)
+                if required_fields else 1.0
+            )
+            metric_ratio = (
+                len(accepted_metric_keys.intersection(metric_keys)) / len(accepted_metric_keys)
+                if accepted_metric_keys else 1.0
+            )
+            coverage_components = []
+            if alternative.proof_kind in {"RAW_RECORD", "RAW_AND_SOURCE_METRIC"}:
+                coverage_components.append(raw_ratio)
+            if alternative.proof_kind in {"SOURCE_METRIC", "RAW_AND_SOURCE_METRIC"}:
+                coverage_components.append(metric_ratio)
+            coverage_ratio = min(coverage_components) if coverage_components else 0.0
+
+            profile_id = _single([item.get("source_profile_id") for item in descriptors])
+            profile_version = _single([item.get("source_evidence_profile_version") for item in descriptors])
+            schema_version = _single([item.get("source_schema_version") for item in descriptors])
+            adapter_ref = _single([item.get("source_adapter_ref") for item in descriptors])
+            adapter_family = _single([item.get("source_adapter_family") for item in descriptors])
+            source_ids = {
+                str(item.get("source_system_id") or "").strip()
+                for item in descriptors
+                if str(item.get("source_system_id") or "").strip()
+            }
+            independent_counts = [
+                item.get("proof_independent_source_count")
+                for item in descriptors
+                if item.get("proof_independent_source_count") is not None
+            ]
+            valid_independent_counts = [
+                int(value) for value in independent_counts
+                if not isinstance(value, bool) and str(value).isdigit()
+            ]
+            # Ordinary distinct source IDs are not an independence determination.
+            # Evidence Reasoning must explicitly validate independence before a
+            # multi-source proof can satisfy a minimum-independent-source policy.
+            independent_count = min(valid_independent_counts) if valid_independent_counts else 0
+            independence_valid = bool(descriptors) and all(
+                item.get("proof_independence_valid") is True for item in descriptors
+            )
+            hashes = [item.get("source_payload_hash") for item in descriptors]
+            integrity_valid = bool(hashes) and all(
+                _is_sha256(value)
+                and item.get("proof_integrity_valid") is True
+                for item, value in zip(descriptors, hashes)
+            )
+            origins = [_token(getattr(record, "origin", None)) for record, _, _ in selected]
+            source_engines = [str(getattr(record, "source_engine", "") or "").strip() for record, _, _ in selected]
+            provenance_valid = bool(selected) and all(
+                origin == "ACQUISITION" for origin in origins
+            ) and all(source_engines) and all((profile_id, profile_version, schema_version, adapter_ref, adapter_family))
+
+            scope_valid = all(metadata.get("proof_scope_valid") is True for _, metadata, _ in selected)
+            time_coverage_valid = all(metadata.get("proof_time_coverage_valid") is True for _, metadata, _ in selected)
+            freshness_valid = all(item.get("proof_freshness_valid") is True for item in descriptors)
+            authority_valid = all(item.get("proof_authority_valid") is True for item in descriptors)
+
+            if profile_version is not None:
+                try:
+                    profile_version = int(profile_version)
+                except (TypeError, ValueError):
+                    profile_version = None
+            decision = registry.evaluate(
+                claim_type=claim_token,
+                target_requirement=alternative.target_requirement,
+                proof_alternative_group_id=group_id,
+                observed_record_types=record_types,
+                observed_fields=observed_fields,
+                observed_metric_keys=metric_keys,
+                independent_source_count=independent_count,
+                coverage_ratio=coverage_ratio,
+                independence_valid=independence_valid,
+                scope_valid=scope_valid,
+                time_coverage_valid=time_coverage_valid,
+                freshness_valid=freshness_valid,
+                provenance_valid=provenance_valid,
+                authority_valid=authority_valid,
+                integrity_valid=integrity_valid,
+                observed_source_profile_id=profile_id,
+                observed_source_evidence_profile_version=profile_version,
+                observed_source_schema_version=schema_version,
+                observed_source_adapter_ref=adapter_ref,
+                observed_source_adapter_family=adapter_family,
+            )
+            if alternative_id in decision.satisfied_alternative_ids:
+                group["satisfied_alternative_ids"].append(alternative_id)
+            else:
+                reasons = decision.rejected_alternatives.get(
+                    alternative_id, ("ALTERNATIVE_NOT_SATISFIED",)
+                )
+                group["rejected_alternatives"][alternative_id] = tuple(reasons)
+
+        for result in results.values():
+            result["satisfied_alternative_ids"] = tuple(sorted(set(result["satisfied_alternative_ids"])))
+            result["rejected_alternatives"] = {
+                key: tuple(value) for key, value in sorted(result["rejected_alternatives"].items())
+            }
+            result["eligible"] = bool(result["satisfied_alternative_ids"])
+        return results
 
     def _resolve_evidence_eligibility_for_claim(
         self,
