@@ -6,6 +6,9 @@ import unittest
 from decimal import Decimal
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
+
+import ttl_ibkr_bridge
 
 from ttl_ibkr_bridge import BridgeAuthorizationError, BridgeConfigurationError, BridgeTransportError, TTLIBKRBridge, load_config
 from ttl_ibkr_bridge_paths import _sdk_candidates, find_ibkr_python_client, get_user_data_dir
@@ -103,6 +106,68 @@ class BridgePathTests(unittest.TestCase):
             self.assertEqual(config["environment"], "demo")
             self.assertEqual(config["workspace_id"], 42)
             self.assertEqual(config["local_port"], 4002)
+
+    def test_bridge_config_defaults_local_ipc_to_disabled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "connection.json"
+            path.write_text(json.dumps({
+                "bridge_endpoint": "https://www.tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge",
+                "pairing_token": "test-pairing-credential-that-is-long-enough",
+                "workspace_id": 42,
+                "connection_id": "workspace-42:ibkr-paper",
+                "environment": "paper",
+            }), encoding="utf-8")
+            config = load_config(path)
+            self.assertIs(config["local_ipc_enabled"], False)
+
+    def test_bridge_config_requires_os_secret_when_local_ipc_is_enabled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "connection.json"
+            path.write_text(json.dumps({
+                "bridge_endpoint": "https://www.tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge",
+                "pairing_token": "test-pairing-credential-that-is-long-enough",
+                "workspace_id": 42,
+                "connection_id": "workspace-42:ibkr-paper",
+                "environment": "paper",
+                "local_ipc_enabled": True,
+            }), encoding="utf-8")
+            with patch.object(
+                ttl_ibkr_bridge,
+                "load_local_ipc_secret",
+                side_effect=ttl_ibkr_bridge.LocalIPCError("ipc_credential_not_provisioned"),
+            ):
+                with self.assertRaisesRegex(BridgeConfigurationError, "OS credential is not provisioned"):
+                    load_config(path)
+
+    def test_bridge_config_enables_local_ipc_only_after_os_secret_is_available(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "connection.json"
+            data = {
+                "bridge_endpoint": "https://www.tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge",
+                "pairing_token": "test-pairing-credential-that-is-long-enough",
+                "workspace_id": 42,
+                "connection_id": "workspace-42:ibkr-paper",
+                "environment": "paper",
+                "local_ipc_enabled": True,
+            }
+            with patch.object(ttl_ibkr_bridge, "load_local_ipc_secret", return_value="a5" * 32) as load_secret:
+                config = load_config(data)
+            load_secret.assert_called_once_with()
+            self.assertIs(config["local_ipc_enabled"], True)
+
+    def test_bridge_config_rejects_non_boolean_local_ipc_setting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "connection.json"
+            path.write_text(json.dumps({
+                "bridge_endpoint": "https://www.tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge",
+                "pairing_token": "test-pairing-credential-that-is-long-enough",
+                "workspace_id": 42,
+                "connection_id": "workspace-42:ibkr-paper",
+                "environment": "paper",
+                "local_ipc_enabled": "true",
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(BridgeConfigurationError, "must be a boolean"):
+                load_config(path)
 
     def test_bridge_config_rejects_non_https_endpoint(self):
         with tempfile.TemporaryDirectory() as tmp:
