@@ -8027,18 +8027,24 @@ class ClaimOperationsService:
 
         save_started = perf_counter()
         persistence_call_started = perf_counter()
-        self.persistence.save_snapshot_bundle(
-            workspace_id=workspace_id,
-            claim_id=claim_id,
-            version_number=version_number,
-            bundle=revision_bundle,
-            revision_request_id=revision_request_id,
-            source_claim_hash=source_claim_hash,
-            actor_user_id=actor_user_id,
-            lease_owner=lease_owner,
-            source_bundle_to_release=(bundle if release_bundle_after_persistence else None),
-            release_bundle_after_serialization=release_bundle_after_persistence,
-        )
+        persistence_kwargs: dict[str, Any] = {
+            "workspace_id": workspace_id,
+            "claim_id": claim_id,
+            "version_number": version_number,
+            "bundle": revision_bundle,
+            "revision_request_id": revision_request_id,
+            "source_claim_hash": source_claim_hash,
+            "actor_user_id": actor_user_id,
+            "lease_owner": lease_owner,
+        }
+        if release_bundle_after_persistence:
+            # The production writer accepts this explicit lifetime boundary;
+            # legacy/test persistence adapters retain the original call shape.
+            persistence_kwargs.update(
+                source_bundle_to_release=bundle,
+                release_bundle_after_serialization=True,
+            )
+        self.persistence.save_snapshot_bundle(**persistence_kwargs)
         persistence_call_seconds = perf_counter() - persistence_call_started
 
         # Request completion, immutable revision and quota event are in this
