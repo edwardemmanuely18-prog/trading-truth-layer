@@ -99,6 +99,25 @@ class ProviderDescriptor:
                 self.display_name
             )
 
+        identity = resolve_provider_identity(
+            self.provider_name,
+            engine_hint="gateway",
+        )
+        self.engine_id = identity.engine_id if identity else "gateway"
+        self.identity_kind = identity.kind if identity else "provider"
+        if isinstance(identity, TransportIdentity):
+            self.provider_id = None
+            self.transport_id = identity.transport_id
+            self.target = False
+            self.maturity = "transport_only"
+            self.pack = "transport"
+        elif identity is not None:
+            self.provider_id = identity.provider_id
+            self.transport_id = None
+            self.target = identity.target
+            self.maturity = identity.maturity
+            self.pack = identity.pack
+
     def to_dict(self) -> Dict[str, object]:
         return {
             "provider_name": self.provider_name,
