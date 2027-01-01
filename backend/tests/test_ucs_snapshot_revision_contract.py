@@ -13,8 +13,6 @@ from app.models.ucs_claim_snapshot_revision import (
     UCSClaimSnapshotRequestEvent,
     UCSClaimSnapshotRevision,
 )
-from types import SimpleNamespace
-
 from app.models.ucs_claim import UCSClaim
 from app.services.claim_operations_v2.snapshot_revision_repository import (
     canonical_request_sha256,
@@ -53,8 +51,20 @@ def test_revision_jsonb_encoder_preserves_production_sized_canonical_bundle():
     }
 
     encoded = _orjson_jsonb_dumps(bundle)
-    assert len(encoded.encode("utf-8")) >= 11 * 1024 * 1024
+    assert isinstance(encoded, bytes)
+    assert len(encoded) >= 11 * 1024 * 1024
     assert json.loads(encoded) == bundle
+
+
+def test_revision_jsonb_encoder_matches_standard_json_semantics_for_json_values():
+    payload = {
+        "unicode": "Zürich · 核心证据 · 🔒",
+        "numbers": [0, 1, -17, 1.25, 1e-8, 1e20],
+        "nested": {"true": True, "false": False, "null": None},
+        "legacy_numeric_keys": {1: "one", 2.5: "two-point-five", None: "null-key"},
+    }
+    expected = json.loads(json.dumps(payload, ensure_ascii=True))
+    assert json.loads(_orjson_jsonb_dumps(payload)) == expected
 
 
 def test_revision_postgresql_insert_uses_per_value_jsonb_serialization():
@@ -107,7 +117,7 @@ def test_revision_postgresql_insert_uses_per_value_jsonb_serialization():
     _insert_snapshot_revision_postgresql(db, revision)
 
     assert db.flush_count == 1
-    assert "INSERT INTO public.ucs_claim_snapshot_revisions" in db.statement
+    assert "INSERT INTO ucs_claim_snapshot_revisions" in db.statement
     assert "RETURNING recorded_at" in db.statement
     assert revision.recorded_at == recorded_at
 
@@ -119,7 +129,9 @@ def test_revision_postgresql_insert_uses_per_value_jsonb_serialization():
         value = db.parameters[field]
         assert isinstance(value, Jsonb)
         assert value.obj is expected
-        assert json.loads(_orjson_jsonb_dumps(value.obj)) == expected
+        encoded = _orjson_jsonb_dumps(value.obj)
+        assert isinstance(encoded, bytes)
+        assert json.loads(encoded) == expected
 
     assert db.parameters["public_claim_directory_projection_json"] is None
     assert _jsonb_insert_parameter(None) is None
