@@ -128,14 +128,20 @@ def _load_ibkr_gateway_adapter(config: dict[str, Any]):
         ) from exc
 
 
-def load_config(path: Path | None = None) -> dict[str, Any]:
-    config_path = path or _config_path()
-    try:
-        data = json.loads(config_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise BridgeConfigurationError(
-            "Could not read config.json. Extract the complete TTL IBKR Bridge package and retry."
-        ) from exc
+def load_config(path: Path | dict[str, Any] | None = None) -> dict[str, Any]:
+    if isinstance(path, dict):
+        # Profile import callers may sanitize machine-local options before
+        # validation. This prevents a profile exported on another machine from
+        # enabling IPC or requiring that machine's OS credential.
+        data = dict(path)
+    else:
+        config_path = path or _config_path()
+        try:
+            data = json.loads(config_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise BridgeConfigurationError(
+                "Could not read config.json. Extract the complete TTL IBKR Bridge package and retry."
+            ) from exc
 
     if not isinstance(data, dict):
         raise BridgeConfigurationError("The TTL IBKR Bridge configuration is invalid.")
