@@ -117,16 +117,39 @@ class CoverageSnapshot:
         registered = count_if(alternative_registered)
         alternative_count = sum(len(alternatives) for alternatives in grouped.values())
         alternative_group_count = sum(1 for alternatives in grouped.values() if len(alternatives) > 1)
+        proof_alternatives_registered = sum(
+            1 for alternatives in grouped.values()
+            for values in alternatives.values()
+            if alternative_registered(values)
+        )
+        proof_alternatives_with_known_gaps = sum(
+            1 for alternatives in grouped.values()
+            for values in alternatives.values()
+            if alternative_matches(values, lambda item: bool(item.reason_codes or item.limitations))
+        )
+        # Requirement-level gaps are reported only when no approved OR branch
+        # has any registered acquisition. Individual branch limitations remain
+        # visible in proof_alternatives_with_known_gaps.
+        requirements_with_known_gaps = sum(
+            1 for alternatives in grouped.values()
+            if not any(alternative_registered(values) for values in alternatives.values())
+            and any(
+                alternative_matches(values, lambda item: bool(item.reason_codes or item.limitations))
+                for values in alternatives.values()
+            )
+        )
         return {
             "requirements_requested": requested,
             "requirements_supported": count_if(lambda values: alternative_matches(values, lambda item: item.capability_supported is True)),
             "requirements_accessible": count_if(lambda values: alternative_matches(values, lambda item: item.access_authorized is True)),
             "requirements_returned": count_if(lambda values: alternative_matches(values, lambda item: item.returned)),
             "requirements_registered": registered,
-            "requirements_with_known_gaps": count_if(lambda values: alternative_matches(values, lambda item: bool(item.reason_codes or item.limitations))),
+            "requirements_with_known_gaps": requirements_with_known_gaps,
             "requirement_count": len(grouped),
             "coverage_item_count": len(self.items),
             "proof_alternative_group_count": alternative_group_count,
             "proof_alternative_count": alternative_count,
+            "proof_alternatives_registered": proof_alternatives_registered,
+            "proof_alternatives_with_known_gaps": proof_alternatives_with_known_gaps,
             "registration_ratio": (registered / requested) if requested else 0.0,
         }
