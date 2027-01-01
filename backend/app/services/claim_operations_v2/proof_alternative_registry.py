@@ -297,6 +297,11 @@ class ProofAlternativeRegistry:
     def requirement_group_count(self) -> int:
         return len(self._by_semantic_requirement)
 
+    @property
+    def alternatives(self) -> tuple[ProofAlternative, ...]:
+        """All active approved alternatives in deterministic identifier order."""
+        return tuple(self._by_id[key] for key in sorted(self._by_id))
+
     def group_ids_for(self, claim_type: Any, target_requirement: Any) -> tuple[str, ...]:
         return self._group_ids_by_target.get((_token(claim_type), _token(target_requirement)), ())
 
