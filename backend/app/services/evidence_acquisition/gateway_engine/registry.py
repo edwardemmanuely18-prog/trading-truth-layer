@@ -281,9 +281,8 @@ class GatewayProviderRegistry:
         Retrieve a registered provider instance.
         """
 
-        entry = self._providers.get(
-            str(provider_name).strip().lower()
-        )
+        key = self._resolve_key(provider_name)
+        entry = self._providers.get(key) if key is not None else None
 
         if entry is None:
 
@@ -301,9 +300,8 @@ class GatewayProviderRegistry:
         Retrieve provider descriptor.
         """
 
-        entry = self._providers.get(
-            str(provider_name).strip().lower()
-        )
+        key = self._resolve_key(provider_name)
+        entry = self._providers.get(key) if key is not None else None
 
         if entry is None:
 
@@ -321,9 +319,8 @@ class GatewayProviderRegistry:
         Retrieve the complete registry entry.
         """
 
-        entry = self._providers.get(
-            str(provider_name).strip().lower()
-        )
+        key = self._resolve_key(provider_name)
+        entry = self._providers.get(key) if key is not None else None
 
         if entry is None:
 
