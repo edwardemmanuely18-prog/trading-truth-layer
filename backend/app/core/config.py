@@ -164,6 +164,8 @@ class Settings(BaseSettings):
     FRONTEND_BASE_URL: str = "https://tradingtruthlayer.com"
 
     RESEND_API_KEY: str | None = None
+    # Svix signing secret for the dedicated Resend Notifications V2 webhook endpoint.
+    RESEND_WEBHOOK_SECRET: SecretStr | None = None
 
     EMAIL_FROM: str = "noreply@tradingtruthlayer.com"
 
