@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import threading
+import uuid
 from collections.abc import Callable, Mapping, MutableMapping
 from typing import Any, Protocol
 
@@ -141,6 +142,7 @@ class WorkerHostThreadRunner:
                 return
             self._closed = True
             loop = self._loop
+        close_error: BaseException | None = None
         if loop is not None and not loop.is_closed():
             if threading.current_thread() is self._thread:
                 raise RuntimeIntegrationError("worker_host_runner_close_reentrant")
@@ -149,12 +151,19 @@ class WorkerHostThreadRunner:
                 future.result(timeout=self._close_timeout)
             except concurrent.futures.TimeoutError as exc:
                 future.cancel()
-                raise RuntimeIntegrationError("worker_host_runner_close_timeout") from exc
+                close_error = RuntimeIntegrationError("worker_host_runner_close_timeout")
+                close_error.__cause__ = exc
+            except BaseException as exc:
+                close_error = RuntimeIntegrationError("worker_host_runner_close_failed")
+                close_error.__cause__ = exc
             finally:
-                loop.call_soon_threadsafe(loop.stop)
+                if not loop.is_closed():
+                    loop.call_soon_threadsafe(loop.stop)
         self._thread.join(timeout=self._close_timeout)
         if self._thread.is_alive():
             raise RuntimeIntegrationError("worker_host_runner_thread_not_stopped")
+        if close_error is not None:
+            raise close_error
 
     def __enter__(self) -> "WorkerHostThreadRunner":
         return self
@@ -196,12 +205,16 @@ class AgentProviderConnectorExecutor:
         if not isinstance(command.get("command_id"), str) or not command["command_id"]:
             return {"success": False, "verified": False, "error_code": "agent_command_id_invalid"}
         try:
+            command_id = str(uuid.UUID(command["command_id"]))
+        except (ValueError, TypeError, AttributeError):
+            return {"success": False, "verified": False, "error_code": "agent_command_id_invalid"}
+        try:
             request = self.request_factory(command, state_store)
             if not isinstance(request, WorkerRequest):
                 raise RuntimeIntegrationError("agent_request_factory_returned_invalid_request")
             if request.provider_id != self.provider_id:
                 raise RuntimeIntegrationError("agent_request_provider_mismatch")
-            if request.request_id != command["command_id"]:
+            if request.request_id != command_id:
                 raise RuntimeIntegrationError("agent_request_command_correlation_mismatch")
             response = self.worker_runner.execute(request)
             if not isinstance(response, WorkerResponse):
@@ -275,7 +288,7 @@ class IBKRBridgeRuntimeAdapter:
         "health_check": "health",
         "connect": "connect",
         "discover": "discover_accounts",
-        "acquire": "acquire",
+        "acquire_summary": "acquire",
         "disconnect": "disconnect",
     }
 
