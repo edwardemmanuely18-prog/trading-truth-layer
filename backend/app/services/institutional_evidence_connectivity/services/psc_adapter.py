@@ -120,6 +120,16 @@ def capability_profiles_from_psc(
             raise ValueError("ProviderEvidenceProfile must belong to the same workspace and PSC as the capability")
         if getattr(source_evidence_profile, "active", False) is not True:
             raise ValueError("inactive ProviderEvidenceProfile cannot qualify a proof alternative")
+        profile_version = int(getattr(source_evidence_profile, "version", 0) or 0)
+        if profile_version < 1:
+            raise ValueError("ProviderEvidenceProfile version must be >= 1")
+        now = datetime.now(timezone.utc)
+        effective_from = _date_value(getattr(source_evidence_profile, "effective_from", None))
+        effective_to = _date_value(getattr(source_evidence_profile, "effective_to", None))
+        if effective_from is not None and effective_from > now:
+            raise ValueError("ProviderEvidenceProfile is not yet effective")
+        if effective_to is not None and effective_to <= now:
+            raise ValueError("ProviderEvidenceProfile has expired")
         profile_id = str(getattr(source_evidence_profile, "profile_id", "") or "").strip()
         schema_identity = str(getattr(source_evidence_profile, "schema_identity", "") or "").strip()
         if not profile_id or not schema_identity:
@@ -127,7 +137,7 @@ def capability_profiles_from_psc(
         source_profile_metadata = {
             "source_profile_id": profile_id,
             "source_schema_version": schema_identity,
-            "source_evidence_profile_version": int(getattr(source_evidence_profile, "version", 0) or 0),
+            "source_evidence_profile_version": profile_version,
         }
 
     basis_value = str(_enum_value(getattr(capability, "evidence_basis", None) or "UNKNOWN")).upper()
