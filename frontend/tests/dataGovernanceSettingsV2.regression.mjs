@@ -52,12 +52,14 @@ assert.match(route, /@router\.put\("\/workspaces\/\{workspace_id\}\/settings\/v2
 assert.match(route, /@router\.post\("\/workspaces\/\{workspace_id\}\/settings\/v2\/data-governance\/retention-policies"/);
 assert.match(route, /@router\.post\("\/workspaces\/\{workspace_id\}\/settings\/v2\/data-governance\/retention-policies\/\{policy_id\}\/versions"/);
 
-// UI explicitly fails closed for features not delivered by this workstream.
-assert.match(panel, /does not calculate record expiry/);
-assert.match(panel, /place or release legal holds/);
-assert.match(panel, /archive content/);
-assert.match(panel, /authorize disposition/);
-assert.match(panel, /DRAFT_ONLY_NO_RECORDS_ARE_DELETED_OR_ARCHIVED/);
+// DG-08/09/10 controls reflect the current backend contract and fail-closed boundary.
+assert.match(api, /GOVERNED_HOLD_SUBMISSION_APPROVAL_ACTIVATION_AND_RELEASE_AVAILABLE/);
+assert.match(api, /EXPLICIT_VERIFIED_RECORD_ARCHIVAL_AVAILABLE/);
+assert.match(api, /REQUEST_AND_INDEPENDENT_DECISION_AVAILABLE_EXECUTION_DISABLED/);
+assert.match(api, /NO_COMPILED_SOURCE_ADAPTER_REGISTERED/);
+assert.match(panel, /DataGovernanceArchiveDispositionPanel/);
+assert.match(panel, /Review only/);
+assert.match(panel, /Automatic disposition remains disabled/);
 assert.match(panel, /Versioned, not yet enforced/);
 
 console.log("PASS: Data Governance Settings V2 frontend/API/source regression checks.");

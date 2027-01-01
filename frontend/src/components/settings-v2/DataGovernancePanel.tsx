@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Archive, Database, FileClock, LockKeyhole, RefreshCw, Save, ShieldCheck } from "lucide-react";
+import { Archive, Database, FileClock, RefreshCw, Save, ShieldCheck } from "lucide-react";
 import { useOptionalWorkspaceTime } from "../WorkspaceTimeProvider";
 import { formatWorkspaceDateTime } from "../../lib/workspace-time";
 import LegalHoldRegister from "./LegalHoldRegister";
+import DataGovernanceArchiveDispositionPanel from "./DataGovernanceArchiveDispositionPanel";
 import {
   createDataGovernanceRetentionPolicy,
   createDataGovernanceRetentionPolicyVersion,
@@ -494,25 +495,26 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
           <h3 id="dg-control-availability-heading" className="text-sm font-semibold text-slate-950">Governance control availability</h3>
           <p className="mt-1 text-xs leading-5 text-slate-500">These control states come from the Data Governance service. Draft configuration does not imply operational retention, preservation or disposal authority.</p>
         </div>
-        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
           {[
-            { name: "Record-level retention evaluation", state: data?.controls.record_level_retention_evaluation ?? "NOT_YET_IMPLEMENTED" },
-            { name: "Preservation-hold management", state: data?.controls.preservation_hold_management ?? "NOT_YET_IMPLEMENTED" },
-            { name: "Archival execution", state: data?.controls.archival_execution ?? "NOT_AVAILABLE" },
+            { name: "Record-level retention evaluation", state: data?.controls.record_level_retention_evaluation },
+            { name: "Preservation-hold management · DG-08", state: data?.controls.preservation_hold_management },
+            { name: "Verified record archival · DG-09", state: data?.controls.archival_execution },
+            { name: "Controlled disposition review · DG-10", state: data?.controls.controlled_disposition },
             { name: "Automatic disposition", state: data?.controls.automatic_disposition ? "ENABLED" : "DISABLED" },
           ].map((control) => <div key={control.name} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
             <p className="text-[10px] font-medium leading-4 text-slate-600">{control.name}</p>
-            <p className="mt-1 text-[11px] font-semibold text-slate-800">{label(String(control.state))}</p>
+            <p className="mt-1 text-[11px] font-semibold text-slate-800">{label(String(control.state ?? "NOT_REPORTED"))}</p>
           </div>)}
         </div>
-        <p className="mt-3 text-[10px] leading-4 text-slate-500">Retention policy effect: {label(data?.controls.policy_creation_effect ?? "DRAFT_ONLY_NO_RECORDS_ARE_DELETED_OR_ARCHIVED")}. No automatic record action is available from this Settings section.</p>
+        <p className="mt-3 text-[10px] leading-4 text-slate-500">Retention policy effect: {label(data?.controls.policy_creation_effect ?? "NOT_REPORTED")}. Source disposition executor: {label(data?.controls.source_disposition_executor ?? "NOT_REPORTED")}. Automatic disposition remains disabled.</p>
       </section>
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4"><div className="flex items-center gap-2 text-slate-500"><Database size={15}/><span className="text-[10px] font-semibold uppercase tracking-wide">Catalogue families</span></div><p className="mt-2 text-2xl font-semibold text-slate-950">{data?.catalogue.length ?? 0}</p><p className="mt-1 text-[11px] text-slate-500">Platform-controlled record types</p></div>
         <div className="rounded-xl border border-slate-200 bg-white p-4"><div className="flex items-center gap-2 text-slate-500"><ShieldCheck size={15}/><span className="text-[10px] font-semibold uppercase tracking-wide">Classification coverage</span></div><p className="mt-2 text-2xl font-semibold text-slate-950">{data?.classification_coverage.coverage_percentage ?? 0}%</p><p className="mt-1 text-[11px] text-slate-500">{data?.classification_coverage.classified_families ?? 0} of {data?.classification_coverage.eligible_families ?? 0} eligible families classified</p></div>
         <div className="rounded-xl border border-slate-200 bg-white p-4"><div className="flex items-center gap-2 text-slate-500"><FileClock size={15}/><span className="text-[10px] font-semibold uppercase tracking-wide">Policy drafts</span></div><p className="mt-2 text-2xl font-semibold text-slate-950">{data?.retention_policies.length ?? 0}</p><p className="mt-1 text-[11px] text-slate-500">Versioned, not yet enforced</p></div>
-        <div className="rounded-xl border border-slate-200 bg-white p-4"><div className="flex items-center gap-2 text-slate-500"><Archive size={15}/><span className="text-[10px] font-semibold uppercase tracking-wide">Disposition</span></div><p className="mt-2 text-sm font-semibold text-slate-950">Not enabled</p><p className="mt-1 text-[11px] text-slate-500">No automated deletion</p></div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4"><div className="flex items-center gap-2 text-slate-500"><Archive size={15}/><span className="text-[10px] font-semibold uppercase tracking-wide">Disposition</span></div><p className="mt-2 text-sm font-semibold text-slate-950">Review only</p><p className="mt-1 text-[11px] text-slate-500">Independent request and decision; execution disabled</p></div>
       </div>
 
       <section aria-labelledby="dg-classification-coverage-heading" className="rounded-xl border border-slate-200 bg-white p-5">
@@ -754,7 +756,7 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
         </form> : <p className="rounded-lg bg-amber-50 p-4 text-[11px] leading-5 text-amber-900">You can view retention policy drafts but do not have data_governance.retention.manage.</p>}
         {data?.permissions.manage_retention && data.retention_policies.length ? (
           <form onSubmit={saveRetentionPolicyVersion} className="mt-7 grid gap-4 border-t border-slate-200 pt-5 md:grid-cols-2">
-            <div className="md:col-span-2"><h4 className="text-xs font-semibold text-slate-900">Append a successor draft version</h4><p className="mt-1 text-[11px] leading-5 text-slate-500">Existing versions are append-only. A successor creates a new draft; it does not alter an earlier submission, decision or activation.</p>{selectedVersionPolicy && !selectedVersionRecord?.workspace_governance_eligible_now ? <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-900">This policy's record family is not currently eligible under the catalogue effective window. Successor drafts are disabled.</p> : null}{successorBlockedByLifecycle ? <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-900">A submitted version must receive an independent decision first. An approved version must be explicitly activated before a successor draft can be created.</p> : null}</div>
+            <div className="md:col-span-2"><h4 className="text-xs font-semibold text-slate-900">Append a successor draft version</h4><p className="mt-1 text-[11px] leading-5 text-slate-500">Existing versions are append-only. A successor creates a new draft; it does not alter an earlier submission, decision or activation.</p>{selectedVersionPolicy && !selectedVersionRecord?.workspace_governance_eligible_now ? <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-900">This policy&apos;s record family is not currently eligible under the catalogue effective window. Successor drafts are disabled.</p> : null}{successorBlockedByLifecycle ? <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-900">A submitted version must receive an independent decision first. An approved version must be explicitly activated before a successor draft can be created.</p> : null}</div>
             <div className="md:col-span-2"><label htmlFor="dg-version-policy" className="mb-1.5 block text-[11px] font-semibold text-slate-700">Existing retention policy</label><select id="dg-version-policy" value={versionPolicyId} onChange={(event) => setVersionPolicyId(event.target.value)} disabled={saving} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-xs">{data.retention_policies.map((policy) => <option key={policy.policy_id} value={policy.policy_id}>{policy.policy_key} · {policy.policy_name ?? policy.policy_key} · v{policy.version_number ?? "—"}</option>)}</select></div>
             <div><label htmlFor="dg-version-name" className="mb-1.5 block text-[11px] font-semibold text-slate-700">Successor policy name</label><input id="dg-version-name" required minLength={2} maxLength={160} value={versionDraft.policy_name} onChange={(event) => setVersionDraft((current) => ({ ...current, policy_name: event.target.value }))} disabled={saving || !selectedVersionPolicy || selectedVersionPolicy.version_number === null || !selectedVersionRecord?.workspace_governance_eligible_now} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-xs"/></div>
             <div><label htmlFor="dg-version-mode" className="mb-1.5 block text-[11px] font-semibold text-slate-700">Retention mode</label><select id="dg-version-mode" value={versionDraft.retention_mode} onChange={(event) => setVersionDraft((current) => ({ ...current, retention_mode: event.target.value as RetentionPolicyVersionCreate["retention_mode"], retention_period_days: undefined }))} disabled={saving || !selectedVersionPolicy || selectedVersionPolicy.version_number === null || !selectedVersionRecord?.workspace_governance_eligible_now} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-xs"><option value="FIXED_PERIOD">Fixed period</option><option value="INDEFINITE">Indefinite</option><option value="REVIEW_REQUIRED">Review required</option></select></div>
@@ -769,6 +771,7 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
         ) : null}
       </section>
       <LegalHoldRegister workspaceId={workspaceId} />
+      {data ? <DataGovernanceArchiveDispositionPanel key={workspaceId} workspaceId={workspaceId} permissions={data.permissions} /> : null}
     </div>
   );
 }

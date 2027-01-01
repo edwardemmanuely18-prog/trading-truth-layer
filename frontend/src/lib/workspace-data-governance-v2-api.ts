@@ -263,14 +263,20 @@ export type DataGovernanceOverview = {
     read: boolean;
     manage_classifications: boolean;
     manage_retention: boolean;
+    manage_archival: boolean;
+    request_disposition: boolean;
+    decide_disposition: boolean;
+    execute_disposition: boolean;
   };
   controls: {
-    record_level_retention_evaluation: "NOT_YET_IMPLEMENTED" | "MANUAL_BOUNDED_EVALUATION_AVAILABLE";
+    record_level_retention_evaluation: "MANUAL_BOUNDED_EVALUATION_AVAILABLE";
     automatic_disposition: false;
-    archival_execution: "NOT_AVAILABLE";
-    preservation_hold_management: "NOT_YET_IMPLEMENTED";
+    archival_execution: "EXPLICIT_VERIFIED_RECORD_ARCHIVAL_AVAILABLE";
+    preservation_hold_management: "GOVERNED_HOLD_SUBMISSION_APPROVAL_ACTIVATION_AND_RELEASE_AVAILABLE";
+    controlled_disposition: "REQUEST_AND_INDEPENDENT_DECISION_AVAILABLE_EXECUTION_DISABLED";
+    source_disposition_executor: "NO_COMPILED_SOURCE_ADAPTER_REGISTERED";
     policy_creation_effect: "DRAFT_ONLY_NO_RECORDS_ARE_DELETED_OR_ARCHIVED";
-    retention_policy_governance?: "SUBMISSION_INDEPENDENT_DECISION_AND_MANUAL_ACTIVATION";
+    retention_policy_governance: "SUBMISSION_INDEPENDENT_DECISION_AND_MANUAL_ACTIVATION";
   };
 };
 
@@ -606,4 +612,182 @@ export function acknowledgeDataGovernanceLegalHold(
   return apiFetch<Record<string, unknown>>("/workspaces/" + workspaceId + "/settings/v2/data-governance/legal-holds/" + encodeURIComponent(holdId) + "/acknowledgements", {
     method: "POST", body: JSON.stringify({ acknowledgement_role: acknowledgementRole, acknowledgement_text: acknowledgementText }),
   });
+}
+
+
+export type DataGovernancePage = {
+  offset: number;
+  page_size: number;
+  total_items: number;
+  has_more: boolean;
+  next_offset: number | null;
+};
+
+export type DataGovernanceAuditEvent = {
+  event_id: string;
+  event_type: string;
+  sequence_number: number;
+  actor_user_id: number;
+  event_payload?: Record<string, unknown>;
+  previous_event_sha256: string | null;
+  event_sha256: string;
+  created_at: string;
+};
+
+export type DataGovernanceArchive = {
+  archive_id: string;
+  workspace_id: number;
+  record_type_code: string;
+  source_relation: string;
+  source_record_key_sha256: string;
+  evaluation_id: string;
+  evaluation_sha256: string;
+  source_artifact_id: string;
+  source_artifact_version: number;
+  source_content_sha256: string;
+  archive_status: "PREPARING" | "ARCHIVED_UNVERIFIED" | "VERIFIED" | "RECONCILIATION_REQUIRED";
+  archive_manifest_artifact_id: string | null;
+  archive_manifest_artifact_version: number | null;
+  archive_manifest_sha256: string | null;
+  inventory_consistency: "STABLE" | "CHANGED" | "UNKNOWN" | string;
+  verified_at: string | null;
+  created_at: string;
+  updated_at: string;
+  version: number;
+  events?: DataGovernanceAuditEvent[];
+  disposition_enabled?: false;
+};
+
+export type DataGovernanceDisposition = {
+  disposition_id: string;
+  workspace_id: number;
+  archive_id: string;
+  record_type_code: string;
+  source_relation: string;
+  source_record_key_sha256: string;
+  evaluation_id: string;
+  evaluation_sha256: string;
+  archive_manifest_artifact_id: string | null;
+  archive_manifest_artifact_version: number | null;
+  archive_manifest_sha256: string | null;
+  adapter_key: string | null;
+  adapter_version: string | null;
+  adapter_contract_sha256: string | null;
+  status: "PENDING_APPROVAL" | "APPROVED" | "REJECTED" | "EXECUTION_BLOCKED" | "REVALIDATION_REQUIRED" | "EXECUTED" | "CANCELLED";
+  requested_by_user_id: number;
+  decided_by_user_id: number | null;
+  decision_value: "APPROVE" | "REJECT" | null;
+  decided_at: string | null;
+  approval_expires_at: string | null;
+  executed_by_user_id: number | null;
+  execution_receipt_sha256: string | null;
+  affected_rows: number | null;
+  executed_at: string | null;
+  created_at: string;
+  updated_at: string;
+  version: number;
+  events?: DataGovernanceAuditEvent[];
+  execution_enabled?: false;
+};
+
+export type DataGovernanceDispositionEligibility = {
+  workspace_id: number;
+  archive_id: string;
+  eligible_for_review: boolean;
+  approval_available: boolean;
+  execution_available: false;
+  adapter_available: boolean;
+  blockers: string[];
+  active_legal_holds: Array<Record<string, unknown>>;
+  retention_expires_at: string | null;
+  archive_status: string;
+  inventory_consistency: string;
+  disposition_enabled: false;
+};
+
+export type DataGovernanceDispositionRequestCreate = {
+  archive_id: string;
+  idempotency_key: string;
+  request_reason: string;
+  legal_basis_type: "LAW" | "REGULATION" | "COURT_ORDER" | "CONTRACT" | "INSTITUTIONAL_POLICY" | "OTHER";
+  legal_basis_reference: string;
+};
+
+export function getDataGovernanceArchives(
+  workspaceId: number,
+  archiveStatus?: string,
+  recordTypeCode?: string,
+  pageSize = 50,
+  offset = 0,
+): Promise<{ workspace_id: number; items: DataGovernanceArchive[]; pagination: DataGovernancePage; disposition_enabled: false }> {
+  const params = new URLSearchParams({ page_size: String(pageSize), offset: String(offset) });
+  if (archiveStatus) params.set("archive_status", archiveStatus);
+  if (recordTypeCode) params.set("record_type_code", recordTypeCode);
+  return apiFetch<{ workspace_id: number; items: DataGovernanceArchive[]; pagination: DataGovernancePage; disposition_enabled: false }>(
+    "/workspaces/" + workspaceId + "/settings/v2/data-governance/archives?" + params.toString(),
+    { cache: "no-store" },
+  );
+}
+
+export function getDataGovernanceArchive(workspaceId: number, archiveId: string): Promise<DataGovernanceArchive> {
+  return apiFetch<DataGovernanceArchive>(
+    "/workspaces/" + workspaceId + "/settings/v2/data-governance/archives/" + encodeURIComponent(archiveId),
+    { cache: "no-store" },
+  );
+}
+
+export function getDataGovernanceDispositionEligibility(
+  workspaceId: number,
+  archiveId: string,
+): Promise<DataGovernanceDispositionEligibility> {
+  return apiFetch<DataGovernanceDispositionEligibility>(
+    "/workspaces/" + workspaceId + "/settings/v2/data-governance/dispositions/eligibility/" + encodeURIComponent(archiveId),
+    { cache: "no-store" },
+  );
+}
+
+export function getDataGovernanceDispositions(
+  workspaceId: number,
+  status?: string,
+  pageSize = 50,
+  offset = 0,
+): Promise<{ workspace_id: number; items: DataGovernanceDisposition[]; pagination: DataGovernancePage; execution_enabled: false }> {
+  const params = new URLSearchParams({ page_size: String(pageSize), offset: String(offset) });
+  if (status) params.set("status", status);
+  return apiFetch<{ workspace_id: number; items: DataGovernanceDisposition[]; pagination: DataGovernancePage; execution_enabled: false }>(
+    "/workspaces/" + workspaceId + "/settings/v2/data-governance/dispositions?" + params.toString(),
+    { cache: "no-store" },
+  );
+}
+
+export function getDataGovernanceDisposition(
+  workspaceId: number,
+  dispositionId: string,
+): Promise<DataGovernanceDisposition> {
+  return apiFetch<DataGovernanceDisposition>(
+    "/workspaces/" + workspaceId + "/settings/v2/data-governance/dispositions/" + encodeURIComponent(dispositionId),
+    { cache: "no-store" },
+  );
+}
+
+export function createDataGovernanceDispositionRequest(
+  workspaceId: number,
+  payload: DataGovernanceDispositionRequestCreate,
+): Promise<DataGovernanceDisposition> {
+  return apiFetch<DataGovernanceDisposition>(
+    "/workspaces/" + workspaceId + "/settings/v2/data-governance/dispositions",
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export function decideDataGovernanceDisposition(
+  workspaceId: number,
+  dispositionId: string,
+  decision: "APPROVE" | "REJECT",
+  reason: string,
+): Promise<DataGovernanceDisposition> {
+  return apiFetch<DataGovernanceDisposition>(
+    "/workspaces/" + workspaceId + "/settings/v2/data-governance/dispositions/" + encodeURIComponent(dispositionId) + "/decision",
+    { method: "POST", body: JSON.stringify({ decision, reason }) },
+  );
 }

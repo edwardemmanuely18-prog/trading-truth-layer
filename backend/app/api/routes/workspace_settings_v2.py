@@ -321,6 +321,9 @@ def read_workspace_data_governance_overview(
         workspace_id=workspace_id,
         can_manage_classifications=DATA_GOVERNANCE_CLASSIFICATION_MANAGE in access.effective_access.capabilities,
         can_manage_retention=DATA_GOVERNANCE_RETENTION_MANAGE in access.effective_access.capabilities,
+        can_request_disposition=DATA_GOVERNANCE_DISPOSITION_REQUEST in access.effective_access.capabilities,
+        can_decide_disposition=DATA_GOVERNANCE_DISPOSITION_DECIDE in access.effective_access.capabilities,
+        can_execute_disposition=DATA_GOVERNANCE_DISPOSITION_EXECUTE in access.effective_access.capabilities,
     )
 
 

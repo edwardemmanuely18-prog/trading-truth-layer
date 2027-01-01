@@ -42,8 +42,15 @@ on:
       - "frontend/src/app/workspace/[workspaceId]/roles/page.tsx"
       - "frontend/src/lib/workspace-access-messaging.ts"
       - "frontend/src/components/settings-v2/DataGovernancePanel.tsx"
+      - "frontend/src/components/settings-v2/DataGovernanceArchiveDispositionPanel.tsx"
+      - "frontend/src/components/settings-v2/WorkspaceSettingsV2Page.tsx"
+      - "frontend/src/components/settings-v2/PublicTrustSettingsPanel.tsx"
+      - "frontend/src/lib/public-trust-layer-api.ts"
+      - "frontend/tests/publicTrustSettingsPanel.regression.mjs"
       - "frontend/src/components/settings-v2/LegalHoldRegister.tsx"
       - "frontend/src/lib/workspace-data-governance-v2-api.ts"
+      - "frontend/tests/dataGovernanceSettingsV2.regression.mjs"
+      - "frontend/tests/dataGovernanceArchiveDisposition.regression.mjs"
       - "frontend/tests/membersInvitationPrerequisite.regression.mjs"
       - "frontend/src/lib/api.ts"
       - "frontend/package.json"
@@ -142,6 +149,11 @@ jobs:
         run: npm ci
       - name: Type-check frontend
         run: npx tsc --noEmit --pretty false
+      - name: Test Data Governance Settings V2 and DG-08/09/10 archive disposition UI contracts
+        run: |
+          node tests/dataGovernanceSettingsV2.regression.mjs
+          node tests/dataGovernanceArchiveDisposition.regression.mjs
+          node tests/publicTrustSettingsPanel.regression.mjs
       - name: Test archived access profiles are hidden from the active catalogue
         run: node tests/rolesArchivedProfiles.regression.mjs
       - name: Test member invitation prerequisites and error messaging
@@ -155,4 +167,7 @@ jobs:
           npx eslint \
             --rule '@typescript-eslint/no-explicit-any: off' \
             'src/app/workspace/[workspaceId]/members/page.tsx' \
-            'src/app/workspace/[workspaceId]/roles/page.tsx'
+            'src/app/workspace/[workspaceId]/roles/page.tsx' \
+            'src/components/settings-v2/DataGovernancePanel.tsx' \
+            'src/components/settings-v2/DataGovernanceArchiveDispositionPanel.tsx' \
+            'src/lib/workspace-data-governance-v2-api.ts'

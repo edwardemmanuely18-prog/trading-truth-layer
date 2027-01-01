@@ -348,7 +348,7 @@ def test_settings_overview_exposes_server_owned_maturity_for_all_settings_domain
         "workspace_identity": "operational",
         "institutional_profile": "operational",
         "regional_reporting": "operational",
-        "public_trust_preferences": "planned",
+        "public_trust_preferences": "partial",
         "notifications": "operational",
         "data_governance": "partial",
         "workspace_lifecycle": "operational",

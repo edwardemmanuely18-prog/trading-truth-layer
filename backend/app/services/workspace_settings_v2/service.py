@@ -246,7 +246,7 @@ def build_settings_overview(
             "workspace_identity": "operational",
             "institutional_profile": "operational",
             "regional_reporting": "operational",
-            "public_trust_preferences": "planned",
+            "public_trust_preferences": "partial",
             "notifications": "operational",
             "data_governance": "partial",
             "workspace_lifecycle": "operational",
@@ -257,7 +257,7 @@ def build_settings_overview(
             "institutional_profile": (
                 "configured" if _institutional_profile_has_values(institutional_profile) else "not_configured"
             ),
-            "public_trust_preferences": "not_implemented",
+            "public_trust_preferences": "ptl_read_only_subject_and_draft_overview_preferences_not_yet_configurable",
             "notifications": "configured" if notification_policy_configured else "defaults_active",
             "data_governance": "registry_and_draft_retention_policies",
             "workspace_lifecycle": "controlled_operations_with_decommission_safety_gates",
