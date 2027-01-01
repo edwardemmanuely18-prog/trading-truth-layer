@@ -56,6 +56,15 @@ def test_revision_jsonb_encoder_preserves_production_sized_canonical_bundle():
     assert json.loads(encoded) == bundle
 
 
+def test_revision_jsonb_encoder_preserves_large_integers_and_rejects_non_finite_values():
+    large_integer = 2**100
+    encoded = _orjson_jsonb_dumps({"large_integer": large_integer})
+    assert json.loads(encoded) == {"large_integer": large_integer}
+
+    with pytest.raises(ValueError, match="finite numbers"):
+        _orjson_jsonb_dumps({"invalid_number": float("nan")})
+
+
 def test_revision_jsonb_encoder_matches_standard_json_semantics_for_json_values():
     payload = {
         "unicode": "Zürich · 核心证据 · 🔒",
@@ -133,8 +142,10 @@ def test_revision_postgresql_insert_uses_per_value_jsonb_serialization():
         assert isinstance(encoded, bytes)
         assert json.loads(encoded) == expected
 
-    assert db.parameters["public_claim_directory_projection_json"] is None
-    assert _jsonb_insert_parameter(None) is None
+    null_value = db.parameters["public_claim_directory_projection_json"]
+    assert isinstance(null_value, Jsonb)
+    assert null_value.obj is None
+    assert json.loads(_orjson_jsonb_dumps(null_value.obj)) is None
 
 
 def test_revision_request_and_event_models_register_on_the_shared_base():
