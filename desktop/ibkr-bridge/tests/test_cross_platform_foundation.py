@@ -433,6 +433,78 @@ class BridgePathTests(unittest.TestCase):
                     bridge._execute({"operation": operation})
 
 
+    def test_lpc_public_port_returns_only_summaries_from_gateway_adapter(self):
+        class FakeSession:
+            def isConnected(self):
+                return True
+
+        class FakeAdapter:
+            def __init__(self):
+                self.is_connected = True
+                self.session = FakeSession()
+                self.calls = []
+
+            def discover_accounts(self):
+                self.calls.append("discover_accounts")
+                return ["DU123456", "U987654"]
+
+            def acquire(self):
+                self.calls.append("acquire")
+                return {
+                    "accounts": [{"account_id": "DU123456"}],
+                    "balances": [{"account_id": "DU123456", "value": "100.00"}],
+                    "positions": [{"position_id": "DU123456:ABC"}],
+                }
+
+            def disconnect(self):
+                self.calls.append("disconnect")
+                self.is_connected = False
+
+            def connect(self):
+                self.calls.append("connect")
+                self.is_connected = True
+
+        bridge = TTLIBKRBridge(self._bridge_config())
+        bridge.adapter = FakeAdapter()
+        self.addCleanup(bridge.http.close)
+
+        health = bridge.execute_local_operation("health")
+        discovered = bridge.execute_local_operation("discover_accounts")
+        acquired = bridge.execute_local_operation("acquire")
+        connected = bridge.execute_local_operation("connect")
+        disconnected = bridge.execute_local_operation("disconnect")
+
+        self.assertEqual(health, {"connected": True, "account_count": 0})
+        self.assertEqual(discovered, {"account_count": 2})
+        self.assertEqual(acquired, {
+            "collection_counts": {"accounts": 1, "balances": 1, "positions": 1},
+        })
+        self.assertEqual(connected, {"connected": True})
+        self.assertEqual(disconnected, {"connected": False})
+        self.assertNotIn("DU123456", repr((health, discovered, acquired)))
+        self.assertNotIn("U987654", repr((health, discovered, acquired)))
+        self.assertNotIn("position_id", repr(acquired))
+
+    def test_lpc_public_port_rejects_remote_commands_and_account_selection(self):
+        bridge = TTLIBKRBridge(self._bridge_config())
+        self.addCleanup(bridge.http.close)
+
+        for operation in ("place_order", "modify_order", "cancel_order", "transfer", "withdraw"):
+            with self.subTest(operation=operation):
+                with self.assertRaisesRegex(RuntimeError, "Unsupported local IBKR bridge operation"):
+                    bridge.execute_local_operation(operation)
+
+        with self.assertRaisesRegex(RuntimeError, "payload is not supported"):
+            bridge.execute_local_operation("health", {"account_id": "DU123456"})
+
+    def test_lpc_public_port_refuses_work_during_bridge_shutdown(self):
+        bridge = TTLIBKRBridge(self._bridge_config())
+        self.addCleanup(bridge.http.close)
+        bridge.stop_event.set()
+
+        with self.assertRaisesRegex(RuntimeError, "Bridge is stopping"):
+            bridge.execute_local_operation("health")
+
     def test_secure_keyring_accepts_windows_credential_manager_backend(self):
         class WinVaultKeyring:
             __module__ = "keyring.backends.Windows"
