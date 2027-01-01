@@ -45,3 +45,29 @@ def test_macos_uses_application_support():
 def test_unsupported_platforms_are_rejected(system):
     with pytest.raises(UnsupportedPlatformError):
         application_data_dir(system=system, home=Path("/tmp/test"), environ={})
+
+
+@pytest.mark.parametrize(
+    ("system", "home", "environ", "expected"),
+    [
+        (
+            "Windows",
+            Path("C:/Users/test"),
+            {"LOCALAPPDATA": "C:/Users/test/AppData/Local"},
+            Path("C:/Users/test/AppData/Local/Trading Truth Layer/IBKR Bridge"),
+        ),
+        (
+            "Darwin",
+            Path("/Users/test"),
+            {},
+            Path("/Users/test/Library/Application Support/Trading Truth Layer/IBKR Bridge"),
+        ),
+    ],
+)
+def test_bridge_and_connector_share_the_same_application_data_root(system, home, environ, expected):
+    assert application_data_dir(
+        system=system,
+        home=home,
+        environ=environ,
+        app_name="IBKR Bridge",
+    ) == expected
