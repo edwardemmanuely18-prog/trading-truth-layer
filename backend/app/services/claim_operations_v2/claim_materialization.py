@@ -3595,6 +3595,36 @@ class ClaimMaterializationService:
                 change_observation_build_error_type = type(exc).__name__
             prior_bundle_for_change_observation = None
 
+        prepared_temporal_dependencies = None
+        if not retain_evidence_details and self.temporal_trust_service is not None:
+            # Temporal dependencies carry the snapshot identity. Extract them
+            # against the deterministic immutable revision ID before the
+            # background persistence path releases the canonical source graph.
+            from .snapshot_revision_repository import derive_snapshot_revision_id
+            final_revision_id = derive_snapshot_revision_id(revision_request_id)
+            final_composite_id = (
+                f"ucs-v2r:{int(claim_id)}:{int(version_number)}:{final_revision_id}"
+            )
+            dependency_bundle = replace(
+                bundle,
+                composite_snapshot_id=final_composite_id,
+            )
+            prepared_temporal_dependencies = self.temporal_trust_service.dependency_keys_for_bundle(
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=version_number,
+                bundle=dependency_bundle,
+            )
+            dependency_bundle = None
+            print(
+                "[UCS DEBUG][MATERIALIZE][TEMPORAL_DEPENDENCIES_PREPARED]",
+                {"workspace_id": workspace_id, "claim_id": claim_id,
+                 "version_number": version_number,
+                 "dependency_count": len(prepared_temporal_dependencies),
+                 "snapshot_id": final_composite_id},
+                flush=True,
+            )
+
         bundle = self.claim_service.save_snapshot(
             workspace_id=workspace_id,
             claim_id=claim_id,
@@ -3603,6 +3633,7 @@ class ClaimMaterializationService:
             revision_request_id=revision_request_id,
             source_claim_hash=source_claim_hash,
             actor_user_id=actor_user_id,
+            release_bundle_after_persistence=not retain_evidence_details,
             **({"lease_owner": lease_owner} if lease_owner else {}),
         )
         # The revision writer owns the final composite identity. Every later
@@ -3671,7 +3702,9 @@ class ClaimMaterializationService:
                     workspace_id=workspace_id,
                     claim_id=claim_id,
                     version_number=version_number,
-                    bundle=bundle,
+                    bundle=(bundle if retain_evidence_details else None),
+                    prepared_dependencies=prepared_temporal_dependencies,
+                    calculation_run_id=calculation_run_id,
                     progress_callback=progress_callback,
                 )
                 if resolved_claim_type is ClaimType.TRUST_INTELLIGENCE:
