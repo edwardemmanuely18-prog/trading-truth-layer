@@ -191,6 +191,7 @@ class TTLIBKRBridge:
         self.stop_event = threading.Event()
         self.session_lock = threading.Lock()
         self.accounts_lock = threading.Lock()
+        self.operation_lock = threading.RLock()
         self.account_ids: list[str] = []
         self.active_request_id: str | None = None
         self.adapter: Any | None = None
@@ -300,7 +301,7 @@ class TTLIBKRBridge:
                 LOG.warning("TTL heartbeat unavailable: %s", exc)
             self.stop_event.wait(HEARTBEAT_SECONDS)
 
-    def _execute(self, command: dict[str, Any]) -> dict[str, Any]:
+    def _execute_unlocked(self, command: dict[str, Any]) -> dict[str, Any]:
         operation = str(command.get("operation") or "").strip().lower()
         payload = command.get("payload")
         payload = payload if isinstance(payload, dict) else {}
@@ -353,6 +354,11 @@ class TTLIBKRBridge:
 
         raise RuntimeError("TTL requested an unsupported IBKR bridge command.")
 
+    def _execute(self, command: dict[str, Any]) -> dict[str, Any]:
+        """Serialize all local Gateway operations across the poll and LPC paths."""
+        with self.operation_lock:
+            return self._execute_unlocked(command)
+
     def execute_local_operation(
         self,
         operation: str,
@@ -378,6 +384,8 @@ class TTLIBKRBridge:
         if payload is not None and (not isinstance(payload, dict) or payload):
             raise RuntimeError("Local IBKR bridge operation payload is not supported.")
 
+        if self.stop_event.is_set():
+            raise RuntimeError("The local IBKR Bridge is stopping.")
         result = self._execute({"operation": name, "payload": {}})
         if not isinstance(result, dict):
             raise RuntimeError("The local IBKR bridge returned an invalid result.")
