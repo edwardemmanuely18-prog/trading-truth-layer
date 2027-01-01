@@ -244,7 +244,7 @@ def test_workspace_settings_routes_are_accounted_for_without_rewriting_their_cur
     assert context["commercial_gate_status"] == "not_applicable_active_member_time_context"
     assert all(row["policy_id"] is None for row in settings)
     dg_routes = [row for row in settings if "/data-governance" in row["path"]]
-    assert len(dg_routes) == 24
+    assert len(dg_routes) == 31
     assert all(row["coverage_status"] == "administration_settings_data_governance_acceptance_pending" for row in dg_routes)
     assert all(row["required_domain"] == "administration" for row in dg_routes)
     assert all(row["commercial_entitlement_key"] == "feature.administration.page.settings.access" for row in dg_routes)
