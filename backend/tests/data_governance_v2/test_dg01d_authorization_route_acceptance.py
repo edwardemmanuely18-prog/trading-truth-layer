@@ -71,6 +71,20 @@ EXPECTED_DG_ROUTES = {
         ("read_workspace_record_archive", "DATA_GOVERNANCE_READ", "get_record_archive"),
     ("POST", "/workspaces/{workspace_id}/settings/v2/data-governance/archives"):
         ("post_workspace_record_archive", "DATA_GOVERNANCE_RETENTION_MANAGE", "create_record_archive"),
+    ("GET", "/workspaces/{workspace_id}/settings/v2/data-governance/dispositions/eligibility/{archive_id}"):
+        ("read_workspace_disposition_eligibility", "DATA_GOVERNANCE_READ", "assess_disposition_eligibility"),
+    ("GET", "/workspaces/{workspace_id}/settings/v2/data-governance/dispositions"):
+        ("read_workspace_dispositions", "DATA_GOVERNANCE_READ", "list_dispositions"),
+    ("GET", "/workspaces/{workspace_id}/settings/v2/data-governance/dispositions/{disposition_id}"):
+        ("read_workspace_disposition", "DATA_GOVERNANCE_READ", "get_disposition"),
+    ("POST", "/workspaces/{workspace_id}/settings/v2/data-governance/dispositions"):
+        ("post_workspace_disposition_request", "DATA_GOVERNANCE_DISPOSITION_REQUEST", "create_disposition_request"),
+    ("POST", "/workspaces/{workspace_id}/settings/v2/data-governance/dispositions/{disposition_id}/decision"):
+        ("post_workspace_disposition_decision", "DATA_GOVERNANCE_DISPOSITION_DECIDE", "decide_disposition_request"),
+    ("POST", "/workspaces/{workspace_id}/settings/v2/data-governance/dispositions/{disposition_id}/cancel"):
+        ("post_workspace_disposition_cancel", "DATA_GOVERNANCE_DISPOSITION_REQUEST", "cancel_disposition_request"),
+    ("POST", "/workspaces/{workspace_id}/settings/v2/data-governance/dispositions/{disposition_id}/execute"):
+        ("post_workspace_disposition_execute", "DATA_GOVERNANCE_DISPOSITION_EXECUTE", "execute_disposition"),
 }
 
 EXPECTED_RECORD_TYPES = {
@@ -179,7 +193,7 @@ def _source_segment(path: Path, node: ast.AST) -> str:
 def test_dg_routes_are_exactly_the_approved_workspace_settings_endpoints():
     inventory = _route_inventory(_parse(ROUTE_PATH))
     assert set(inventory) == set(EXPECTED_DG_ROUTES)
-    assert len(inventory) == 24
+    assert len(inventory) == 31
 
 
 def test_every_dg_route_uses_its_required_capability_and_optional_mapped_entitlement():
@@ -216,7 +230,7 @@ def test_dg_route_handlers_pass_path_workspace_and_authorized_actor_to_services(
             assert call.args and isinstance(call.args[0], ast.Name) and call.args[0].id == "workspace_id"
         else:
             assert isinstance(workspace_kw, ast.Name) and workspace_kw.id == "workspace_id"
-        if service_name not in {"get_data_governance_overview", "get_workspace_source_record_page", "get_workspace_source_support_record_page", "get_workspace_retention_evaluation_page", "get_workspace_retention_evaluation_history_page", "list_legal_holds", "get_legal_hold", "list_record_archives", "get_record_archive", "_legal_hold_transition"}:
+        if service_name not in {"get_data_governance_overview", "get_workspace_source_record_page", "get_workspace_source_support_record_page", "get_workspace_retention_evaluation_page", "get_workspace_retention_evaluation_history_page", "list_legal_holds", "get_legal_hold", "list_record_archives", "get_record_archive", "_legal_hold_transition", "assess_disposition_eligibility", "list_dispositions", "get_disposition"}:
             actor_kw = _keyword_value(call, "actor_user_id")
             assert isinstance(actor_kw, ast.Attribute) and actor_kw.attr == "user_id"
             assert isinstance(actor_kw.value, ast.Name) and actor_kw.value.id == "access"
