@@ -190,6 +190,10 @@ class GatewayProviderRegistry:
             RegistryEntry,
         ] = {}
 
+    def registered_key(self, provider_name: str) -> str | None:
+        """Return the stored key for a canonical provider/transport alias."""
+        return self._resolve_key(provider_name)
+
     def _resolve_key(self, provider_name: str) -> str | None:
         """Resolve exact registered keys and aliases to their existing entry."""
         key = str(provider_name or "").strip().lower()
@@ -666,6 +670,27 @@ class GatewayProviderRegistry:
 
                 "provider_name":
                     descriptor.provider_name,
+
+                "provider_id":
+                    descriptor.provider_id,
+
+                "engine_id":
+                    descriptor.engine_id,
+
+                "identity_kind":
+                    descriptor.identity_kind,
+
+                "transport_id":
+                    descriptor.transport_id,
+
+                "target":
+                    descriptor.target,
+
+                "maturity":
+                    descriptor.maturity,
+
+                "pack":
+                    descriptor.pack,
 
                 "gateway_type":
                     descriptor.gateway_type.value,
