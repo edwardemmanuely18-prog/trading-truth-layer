@@ -17,7 +17,9 @@ elif mode == "stderr":
     sys.stderr.write("diagnostic contains TOKEN=never-forward-this-value\n")
     sys.stderr.flush()
 elif mode == "exit":
-    raise SystemExit(17)
+    exit_code = 17
+else:
+    exit_code = 0
 elif mode == "no-response":
     raise SystemExit(0)
 elif mode == "malformed":
@@ -38,7 +40,7 @@ response = {
     "operation": request["operation"],
     "outcome": "succeeded",
     "completed_at": datetime.now(timezone.utc).isoformat(),
-    "verified": False,
+    "verified": mode == "self-verify",
     "evidence_refs": ["test-evidence-1"],
     "error_code": None,
     "result": {"credential_refs_seen": request.get("credential_refs", [])},
@@ -46,6 +48,8 @@ response = {
 encoded = json.dumps(response, separators=(",", ":")).encode("utf-8") + b"\n"
 sys.stdout.buffer.write(encoded)
 sys.stdout.buffer.flush()
+if exit_code:
+    raise SystemExit(exit_code)
 
 if mode == "extra":
     sys.stdout.buffer.write(encoded)
