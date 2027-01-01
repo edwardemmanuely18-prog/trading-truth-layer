@@ -133,10 +133,15 @@ CREATE TABLE public.ttl_dg_dispositions_v2 (
   CONSTRAINT ck_ttl_dg_disposition_decision_v2 CHECK(
     (status='PENDING_APPROVAL' AND decided_by_user_id IS NULL AND decision_value IS NULL AND decided_at IS NULL)
     OR
-    (status IN ('APPROVED','EXECUTION_BLOCKED','REVALIDATION_REQUIRED','EXECUTED','CANCELLED')
+    (status IN ('APPROVED','EXECUTION_BLOCKED','REVALIDATION_REQUIRED','EXECUTED')
       AND decided_by_user_id IS NOT NULL AND decision_value='APPROVE' AND decided_at IS NOT NULL)
     OR
     (status='REJECTED' AND decided_by_user_id IS NOT NULL AND decision_value='REJECT' AND decided_at IS NOT NULL)
+    OR
+    (status='CANCELLED' AND (
+      (decided_by_user_id IS NULL AND decision_value IS NULL AND decided_at IS NULL)
+      OR (decided_by_user_id IS NOT NULL AND decision_value IN ('APPROVE','REJECT') AND decided_at IS NOT NULL)
+    ))
   ),
   CONSTRAINT ck_ttl_dg_disposition_execution_v2 CHECK(
     (status='EXECUTED' AND executed_by_user_id IS NOT NULL
@@ -159,7 +164,7 @@ CREATE TABLE public.ttl_dg_dispositions_v2 (
 
 CREATE UNIQUE INDEX uq_ttl_dg_dispositions_active_archive_v2
   ON public.ttl_dg_dispositions_v2(workspace_id,archive_id)
-  WHERE status IN ('PENDING_APPROVAL','APPROVED','EXECUTION_BLOCKED');
+  WHERE status IN ('PENDING_APPROVAL','APPROVED');
 CREATE INDEX ix_ttl_dg_dispositions_workspace_status_v2
   ON public.ttl_dg_dispositions_v2(workspace_id,status,created_at DESC);
 CREATE INDEX ix_ttl_dg_dispositions_archive_v2
@@ -370,6 +375,10 @@ BEGIN
     ) THEN RAISE EXCEPTION 'DG-10 disposition blocked by active or release-pending legal hold'; END IF;
   END IF;
   IF NEW.status='EXECUTED' THEN
+    IF OLD.status NOT IN ('APPROVED','EXECUTION_BLOCKED')
+       OR NEW.approval_expires_at<=clock_timestamp() THEN
+      RAISE EXCEPTION 'DG-10 approval is expired or not in an executable state';
+    END IF;
     IF NEW.adapter_key IS NULL OR NOT EXISTS (
       SELECT 1 FROM public.ttl_dg_disposition_adapters_v2 a
       WHERE a.adapter_key=NEW.adapter_key AND a.record_type_code=NEW.record_type_code
