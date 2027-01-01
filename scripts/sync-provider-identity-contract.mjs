@@ -95,7 +95,7 @@ for (const generatedPath of capabilityGeneratedPaths) {
 
 if (checkOnly && stale.length) {
   throw new Error(
-    `Provider identity contract mirrors are missing or stale:\n- ${stale.join('\n- ')}\nRun node scripts/sync-provider-identity-contract.mjs and commit both generated mirrors.`,
+    `Provider identity/runtime capability contract mirrors are missing or stale:\n- ${stale.join('\n- ')}\nRun node scripts/sync-provider-identity-contract.mjs and commit all generated mirrors.`,
   );
 }
 if (checkOnly) {
