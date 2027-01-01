@@ -176,7 +176,7 @@ class ProofAlternative:
         )
 
     @property
-    def source_qualification(self) -> tuple[str | None, str | None, str | None, str]:
+    def source_qualification(self) -> tuple[str | None, int, str | None, str | None, str]:
         return (
             self.source_profile_id,
             self.source_evidence_profile_version,
