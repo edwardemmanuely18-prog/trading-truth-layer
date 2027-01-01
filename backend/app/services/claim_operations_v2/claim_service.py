@@ -7817,6 +7817,7 @@ class ClaimOperationsService:
         version_number: int | None = None,
         claim_type: ClaimType | None = None,
         load_snapshot: bool = True,
+        compact_snapshot: bool = False,
     ) -> PersistenceOperationResult:
         """
         Production-facing read path.
@@ -7974,40 +7975,66 @@ class ClaimOperationsService:
             and claim.specification.claim_type is not claim_type
         )
 
-        cache_status, bundle = self.snapshot_cache.get(
-            workspace_id=workspace_id,
-            claim_id=claim_id,
-            version_number=resolved_version,
-        )
-        after_snapshot_cache = perf_counter()
-
-        if cache_status is SnapshotAvailability.HIT and bundle is not None:
-            self._last_read_timing = {
-                "claim_cache_seconds": after_claim_cache - started,
-                "claim_db_seconds": after_claim_db - after_claim_cache,
-                "snapshot_cache_seconds": after_snapshot_cache - after_claim_db,
-                "snapshot_db_seconds": 0.0,
-                "total_seconds": perf_counter() - started,
-            }
-            self._release_read_connection()
-            return PersistenceOperationResult(
-                found=True,
-                claim=claim,
-                snapshot_bundle=bundle,
-                source="CACHE",
-                cache_status=cache_status,
-                metadata={
-                    "path": "WARM_CACHE",
-                    "canonical_claim_type_mismatch": requested_type_mismatch,
-                    "timing": dict(self._last_read_timing),
-                },
+        after_snapshot_cache = after_claim_db
+        cache_status = SnapshotAvailability.MISS
+        cache_admission = SnapshotAvailability.MISS
+        if compact_snapshot:
+            compact_loader = getattr(
+                self.persistence,
+                "get_compact_claim_page_snapshot_bundle",
+                None,
             )
+            if callable(compact_loader):
+                bundle = compact_loader(
+                    workspace_id=workspace_id,
+                    claim_id=claim_id,
+                    version_number=resolved_version,
+                )
+                read_path = "COMPACT_PAGE_HYDRATION"
+            else:
+                # Compatibility for alternate persistence adapters. Production
+                # SQLAlchemy persistence implements the bounded page projection.
+                bundle = self.persistence.get_snapshot_bundle(
+                    workspace_id=workspace_id,
+                    claim_id=claim_id,
+                    version_number=resolved_version,
+                )
+                read_path = "COMPACT_PAGE_COMPATIBILITY_FALLBACK"
+        else:
+            cache_status, bundle = self.snapshot_cache.get(
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=resolved_version,
+            )
+            after_snapshot_cache = perf_counter()
+            if cache_status is SnapshotAvailability.HIT and bundle is not None:
+                self._last_read_timing = {
+                    "claim_cache_seconds": after_claim_cache - started,
+                    "claim_db_seconds": after_claim_db - after_claim_cache,
+                    "snapshot_cache_seconds": after_snapshot_cache - after_claim_db,
+                    "snapshot_db_seconds": 0.0,
+                    "total_seconds": perf_counter() - started,
+                }
+                self._release_read_connection()
+                return PersistenceOperationResult(
+                    found=True,
+                    claim=claim,
+                    snapshot_bundle=bundle,
+                    source="CACHE",
+                    cache_status=cache_status,
+                    metadata={
+                        "path": "WARM_CACHE",
+                        "canonical_claim_type_mismatch": requested_type_mismatch,
+                        "timing": dict(self._last_read_timing),
+                    },
+                )
+            bundle = self.persistence.get_snapshot_bundle(
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=resolved_version,
+            )
+            read_path = "COLD_HYDRATION"
 
-        bundle = self.persistence.get_snapshot_bundle(
-            workspace_id=workspace_id,
-            claim_id=claim_id,
-            version_number=resolved_version,
-        )
         after_snapshot_db = perf_counter()
 
         if bundle is None:
@@ -8031,12 +8058,13 @@ class ClaimOperationsService:
                 },
             )
 
-        cache_admission = self.snapshot_cache.put(
-            workspace_id=workspace_id,
-            claim_id=claim_id,
-            version_number=resolved_version,
-            bundle=bundle,
-        )
+        if not compact_snapshot:
+            cache_admission = self.snapshot_cache.put(
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=resolved_version,
+                bundle=bundle,
+            )
 
         self._last_read_timing = {
             "claim_cache_seconds": after_claim_cache - started,
@@ -8058,7 +8086,9 @@ class ClaimOperationsService:
                 "snapshot_db_seconds": round(after_snapshot_db - after_snapshot_cache, 6),
                 "cache_admitted": cache_admission is SnapshotAvailability.HIT,
                 "total_seconds": round(perf_counter() - started, 6),
-                "path": "COLD_HYDRATION",
+                "path": read_path,
+                "compact_snapshot": compact_snapshot,
+                "cache_admitted": cache_admission is SnapshotAvailability.HIT,
             },
             flush=True,
         )
@@ -8070,7 +8100,8 @@ class ClaimOperationsService:
             source="APPLICATION_PERSISTENCE",
             cache_status=SnapshotAvailability.MISS,
             metadata={
-                "path": "COLD_HYDRATION",
+                "path": read_path,
+                "compact_snapshot": compact_snapshot,
                 "cached": cache_admission is SnapshotAvailability.HIT,
                 "cache_admission": cache_admission.value,
                 "canonical_claim_type_mismatch": requested_type_mismatch,
