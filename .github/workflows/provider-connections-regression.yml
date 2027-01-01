@@ -10,13 +10,18 @@ on:
       - fix/mt5-webrequest-origin-and-form
       - feat/lpc-02a-canonical-provider-identity-20270101
       - feat/lpc-02b-runtime-provider-registry-reconciliation-20270101
+      - feat/lpc-02c-provider-runtime-capability-readiness-20270101
     paths:
       - "frontend/src/app/workspace/**/provider-connections/**"
       - "frontend/src/components/provider-connections/**"
       - "frontend/src/lib/providerConnectionRoute.ts"
       - "frontend/src/lib/providerConnectionCatalogue.ts"
       - "frontend/src/lib/providerIdentity.ts"
+      - "frontend/src/lib/providerRuntimeCapability.ts"
       - "frontend/src/generated/provider_identity_catalogue.json"
+      - "frontend/src/generated/provider_runtime_capability_catalogue.json"
+      - "frontend/tests/providerRuntimeCapability.regression.ts"
+      - "frontend/src/components/evidence-acquisition/EvidenceSourcesClient.tsx"
       - "frontend/scripts/sync-provider-identity-contract.mjs"
       - "frontend/src/components/provider-connections/forms/registry.ts"
       - "frontend/tests/providerIdentity.regression.ts"
@@ -24,6 +29,8 @@ on:
       - "scripts/sync-provider-identity-contract.mjs"
       - "backend/app/services/evidence_acquisition/provider_identity_catalogue.json"
       - "backend/app/services/evidence_acquisition/provider_identity.py"
+      - "backend/app/services/evidence_acquisition/provider_runtime_capability.py"
+      - "backend/app/services/evidence_acquisition/provider_runtime_capability_catalogue.json"
       - "backend/app/services/evidence_acquisition/runtime.py"
       - "backend/app/services/evidence_acquisition/provider_registry.py"
       - "backend/app/services/evidence_acquisition/provider_bootstrap.py"
@@ -35,7 +42,13 @@ on:
       - "backend/app/api/routes/provider_connections.py"
       - "backend/app/api/routes/evidence_acquisition.py"
       - "backend/tests/test_provider_identity_contract.py"
+      - "backend/tests/test_provider_runtime_capability_contract.py"
       - "backend/tests/test_evidence_acquisition_overview_contract.py"
+      - "shared/contracts/provider_runtime_capability_catalogue.json"
+      - "frontend/src/generated/provider_runtime_capability_catalogue.json"
+      - "frontend/src/lib/providerRuntimeCapability.ts"
+      - "frontend/tests/providerRuntimeCapability.regression.ts"
+      - "frontend/src/components/evidence-acquisition/EvidenceSourcesClient.tsx"
       - "backend/app/api/acquisition_entitlement.py"
       - "frontend/tests/providerConnectionCatalogue.regression.ts"
       - "frontend/tests/ibkrGatewayFormLayout.regression.mjs"
@@ -78,6 +91,7 @@ on:
       - main
       - feat/ttl-local-provider-connector-architecture-20270101
       - feat/lpc-02a-canonical-provider-identity-20270101
+      - feat/lpc-02b-runtime-provider-registry-reconciliation-20270101
     paths:
       - "backend/app/services/provider_connections/**"
       - "backend/app/core/config.py"
@@ -109,13 +123,21 @@ on:
       - "frontend/src/lib/api.ts"
       - "frontend/src/lib/providerConnectionCatalogue.ts"
       - "frontend/src/lib/providerIdentity.ts"
+      - "frontend/src/lib/providerRuntimeCapability.ts"
       - "frontend/src/generated/provider_identity_catalogue.json"
+      - "frontend/src/generated/provider_runtime_capability_catalogue.json"
+      - "frontend/tests/providerRuntimeCapability.regression.ts"
+      - "frontend/src/components/evidence-acquisition/EvidenceSourcesClient.tsx"
       - "frontend/scripts/sync-provider-identity-contract.mjs"
       - "frontend/src/components/provider-connections/forms/registry.ts"
       - "frontend/tests/providerIdentity.regression.ts"
       - "shared/contracts/provider_identity_catalogue.json"
       - "backend/app/services/evidence_acquisition/provider_identity.py"
+      - "backend/app/services/evidence_acquisition/provider_runtime_capability.py"
+      - "backend/app/services/evidence_acquisition/provider_runtime_capability_catalogue.json"
       - "backend/tests/test_provider_identity_contract.py"
+      - "backend/tests/test_provider_runtime_capability_contract.py"
+      - "shared/contracts/provider_runtime_capability_catalogue.json"
       - "backend/app/api/acquisition_entitlement.py"
       - "frontend/tests/providerConnectionCatalogue.regression.ts"
       - "frontend/tests/ibkrGatewayFormLayout.regression.mjs"
@@ -191,6 +213,7 @@ jobs:
             tests/desktop_trading_engine/test_mt5_native_bridge_pipeline.py \
             tests/provider_connections/test_tradestation_desktop_client.py \
             tests/test_provider_identity_contract.py \
+            tests/test_provider_runtime_capability_contract.py \
             tests/test_evidence_acquisition_overview_contract.py \
             tests/provider_connections/test_provider_enrollment_v2.py \
             tests/provider_connections/test_desktop_agent_binding.py \
@@ -228,6 +251,9 @@ jobs:
       - name: Canonical provider identity regression
         run: npm run test:provider-identity
 
+      - name: Provider runtime capability readiness regression
+        run: npm run test:provider-runtime-capability
+
       - name: IBKR Gateway form layout regression
         run: npm run test:ibkr-gateway-form-layout
 
@@ -247,6 +273,8 @@ jobs:
             'src/app/workspace/[workspaceId]/provider-connections/gateway/new/page.tsx' \
             src/components/provider-connections/forms/registry.ts \
             src/components/provider-connections/forms/gateway/GatewayEngineProviderForm.tsx \
+            src/components/evidence-acquisition/EvidenceSourcesClient.tsx \
+            src/lib/providerRuntimeCapability.ts \
             src/components/provider-connections/MT4EnrollmentDesktopPanel.tsx \
             src/components/provider-connections/MT5EnrollmentDesktopPanel.tsx \
             src/components/provider-connections/forms/desktop_engine/providers/TradeStationForm.tsx
