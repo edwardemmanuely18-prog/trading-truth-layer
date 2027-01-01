@@ -82,6 +82,9 @@ class UCSRequirementMappingRegistryTests(unittest.TestCase):
             "minimum_independent_sources": 1,
             "source_metric_policy": MetricPolicy.RAW_EVIDENCE_REQUIRED,
             "accepted_source_metric_keys": (),
+            "source_profile_id": "fixture-institution-profile-v1",
+            "source_schema_version": "fixture-schema-v1",
+            "source_adapter_ref": "fixture-institutional-adapter:v1",
         }
         values.update(overrides)
         return UCSRequirementMapping(**values)
