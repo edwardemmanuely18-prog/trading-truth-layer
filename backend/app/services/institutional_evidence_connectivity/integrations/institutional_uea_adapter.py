@@ -68,6 +68,9 @@ class InstitutionalRawEvidenceAdapter:
         acquired_at: datetime,
         source_profile_id: str | None = None,
         source_evidence_profile_version: int | None = None,
+        source_adapter_ref: str | None = None,
+        proof_alternative_group_id: str | None = None,
+        proof_alternative_id: str | None = None,
         source_environment: str = "UNKNOWN",
         source_environment_label: str | None = None,
         source_native_family: str | None = None,
@@ -95,6 +98,11 @@ class InstitutionalRawEvidenceAdapter:
             raise ContractValidationError(
                 "source_evidence_profile_version cannot be supplied without source_profile_id"
             )
+        if bool(proof_alternative_group_id) != bool(proof_alternative_id):
+            raise ContractValidationError("proof alternative group and alternative IDs must be supplied together")
+        if proof_alternative_id is not None:
+            if not source_profile_id or not source_adapter_ref or not str(source_adapter_ref).strip():
+                raise ContractValidationError("proof alternative evidence requires its selected source profile and adapter reference")
         acquired_at = acquired_at.astimezone(timezone.utc)
         canonical_environment, preserved_environment_label = normalize_source_environment(
             source_environment,
@@ -183,6 +191,15 @@ class InstitutionalRawEvidenceAdapter:
                         "source_evidence_profile_version": source_evidence_profile_version,
                     }
                     if source_profile_id is not None
+                    else {}
+                ),
+                **(
+                    {
+                        "source_adapter_ref": str(source_adapter_ref).strip(),
+                        "proof_alternative_group_id": str(proof_alternative_group_id).strip(),
+                        "proof_alternative_id": str(proof_alternative_id).strip(),
+                    }
+                    if proof_alternative_id is not None
                     else {}
                 ),
                 "institutional_source_record_id": native_id,
