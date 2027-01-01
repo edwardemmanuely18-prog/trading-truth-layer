@@ -222,20 +222,26 @@ class UCSRequirementMapping:
             raise UCSRequirementMappingError("mapping pillar_refs must be explicit and non-empty")
         if not self.source_acquisition_required:
             raise UCSRequirementMappingError("UCS acquisition mapping cannot represent a derived/non-acquisition requirement")
-        for name in ("source_profile_id", "source_schema_version", "source_adapter_ref"):
-            value = getattr(self, name)
-            if value is None or not str(value).strip():
+        selectors = (
+            self.source_profile_id,
+            self.source_evidence_profile_version,
+            self.source_schema_version,
+            self.source_adapter_ref,
+        )
+        if any(value is not None for value in selectors):
+            if (
+                any(value is None or not str(value).strip() for value in (
+                    self.source_profile_id,
+                    self.source_schema_version,
+                    self.source_adapter_ref,
+                ))
+                or isinstance(self.source_evidence_profile_version, bool)
+                or not isinstance(self.source_evidence_profile_version, int)
+                or self.source_evidence_profile_version < 1
+            ):
                 raise UCSRequirementMappingError(
-                    f"{name} is required for a source-qualified institutional proof alternative"
+                    "source-qualified proof mappings require source_profile_id, positive source_evidence_profile_version, source_schema_version and source_adapter_ref"
                 )
-        if (
-            isinstance(self.source_evidence_profile_version, bool)
-            or not isinstance(self.source_evidence_profile_version, int)
-            or self.source_evidence_profile_version < 1
-        ):
-            raise UCSRequirementMappingError(
-                "source_evidence_profile_version must be a positive integer for an institutional proof alternative"
-            )
         if not 0.0 <= float(self.minimum_coverage_ratio) <= 1.0:
             raise UCSRequirementMappingError("minimum_coverage_ratio must be in [0, 1]")
         if int(self.minimum_independent_sources) < 1:
@@ -345,7 +351,16 @@ class UCSRequirementMapping:
         return self.mapping_id
 
     @property
-    def source_qualification(self) -> tuple[str | None, int, str | None, str | None]:
+    def has_source_qualification(self) -> bool:
+        return all((
+            self.source_profile_id,
+            self.source_evidence_profile_version,
+            self.source_schema_version,
+            self.source_adapter_ref,
+        ))
+
+    @property
+    def source_qualification(self) -> tuple[str | None, int | None, str | None, str | None]:
         return (
             self.source_profile_id,
             self.source_evidence_profile_version,
@@ -382,7 +397,11 @@ class UCSRequirementMapping:
         return "sha256:" + hashlib.sha256(repr(payload).encode("utf-8")).hexdigest()
 
     def to_proof_alternative(self):
-        """Project the approved IEC mapping into the shared claim proof contract."""
+        """Project a source-qualified IEC mapping into the shared proof contract."""
+        if not self.has_source_qualification:
+            raise UCSRequirementMappingError(
+                "unqualified legacy mappings cannot be projected as source-qualified proof alternatives"
+            )
         from app.services.claim_operations_v2.proof_alternative_registry import (
             PROOF_KIND_RAW_AND_SOURCE_METRIC,
             PROOF_KIND_RAW_RECORD,
@@ -460,8 +479,12 @@ class UCSRequirementMapping:
             applicability_rule_ref=self.applicability_rule_ref,
             failure_policy=self.failure_policy,
             source_acquisition_required=True,
-            proof_alternative_group_id=self.proof_alternative_group_id,
-            proof_alternative_id=self.proof_alternative_id,
+            proof_alternative_group_id=(
+                self.proof_alternative_group_id if self.has_source_qualification else None
+            ),
+            proof_alternative_id=(
+                self.proof_alternative_id if self.has_source_qualification else None
+            ),
             source_profile_id=self.source_profile_id,
             source_evidence_profile_version=self.source_evidence_profile_version,
             source_schema_version=self.source_schema_version,
@@ -546,12 +569,21 @@ class UCSRequirementMappingRegistry:
                 entry.granularity,
             )
             known = qualifications_by_signature.setdefault(entry.signature, set())
+            existing = grouped.setdefault(entry.signature, [])
+            if not entry.has_source_qualification and existing:
+                raise UCSRequirementMappingError(
+                    "multiple mappings for one requirement require complete source qualification"
+                )
+            if entry.has_source_qualification and any(not item.has_source_qualification for item in existing):
+                raise UCSRequirementMappingError(
+                    "source-qualified alternatives cannot be mixed with an unqualified legacy mapping"
+                )
             if qualification in known:
                 raise UCSRequirementMappingError(
                     "duplicate active mapping signature: identical source qualification and proof contract"
                 )
             known.add(qualification)
-            grouped.setdefault(entry.signature, []).append(entry)
+            existing.append(entry)
         self._mappings_by_signature = {
             signature: tuple(sorted(values, key=lambda item: item.mapping_id))
             for signature, values in grouped.items()
@@ -564,9 +596,13 @@ class UCSRequirementMappingRegistry:
             for signature, values in self._mappings_by_signature.items()
         }
         self._mappings_by_id = {entry.mapping_id: entry for entry in entries}
+        # Legacy single mappings remain usable by the existing request/lifecycle
+        # path. Only fully source-qualified entries are projected into the shared
+        # OR-alternative registry; no source identity is fabricated for legacy data.
+        qualified_entries = tuple(entry for entry in entries if entry.has_source_qualification)
         self._proof_alternative_registry = ProofAlternativeRegistry(
             registry_version=DEFAULT_PROOF_ALTERNATIVE_REGISTRY_VERSION,
-            alternatives=tuple(entry.to_proof_alternative() for entry in entries),
+            alternatives=tuple(entry.to_proof_alternative() for entry in qualified_entries),
         )
 
     @property
@@ -634,7 +670,10 @@ class UCSRequirementMappingRegistry:
                 len(canonical_acquisition) - len(requirements)
             ),
             proof_alternative_count=sum(
-                len(self._mappings_by_signature.get(_requirement_signature(claim_type, item), ()))
+                sum(
+                    1 for entry in self._mappings_by_signature.get(_requirement_signature(claim_type, item), ())
+                    if entry.has_source_qualification
+                )
                 for item in requirements
             ),
         )
