@@ -53,15 +53,13 @@ from app.services.public_trust_layer_v2.services.ownership_structure_service imp
     withdraw_ownership_structure,
 )
 from app.services.public_trust_layer_v2.services.profile_service import activate_subject
-from app.services.public_trust_layer_v2.services import (
+from app.services.public_trust_layer_v2.services.artifact_errors import (
     PTLArtifactNotFound,
     PTLArtifactConflict,
     PTLArtifactValidationError,
     PTLArtifactSourceUnavailable,
-    list_artifacts,
-    get_artifact,
-    load_artifact_bytes,
-    create_artifact,
+)
+from app.services.public_trust_layer_v2.services import (
     PTLConflict,
     PTLNotFound,
     PTLValidationError,
@@ -868,6 +866,8 @@ def get_ptl_artifacts(
     access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.artifacts.list")),
     commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_REPORTS_PAGE),
 ):
+    from app.services.public_trust_layer_v2.services.artifact_service import list_artifacts
+
     try:
         return list_artifacts(db, workspace_id=workspace_id, page=page, page_size=page_size, artifact_type=artifact_type)
     except (PTLArtifactNotFound, PTLArtifactConflict, PTLArtifactValidationError, PTLArtifactSourceUnavailable) as exc:
@@ -883,6 +883,8 @@ def post_ptl_artifact(
     ucs: ClaimOperationsService = Depends(get_ucs_service),
     _artifact_integrity_runtime=Depends(get_ptl_artifact_integrity_runtime),
 ):
+    from app.services.public_trust_layer_v2.services.artifact_service import create_artifact
+
     try:
         return create_artifact(db, ucs=ucs, workspace_id=workspace_id, actor_user_id=access.user_id, payload=payload)
     except (PTLArtifactNotFound, PTLArtifactConflict, PTLArtifactValidationError, PTLArtifactSourceUnavailable) as exc:
@@ -899,6 +901,8 @@ def get_ptl_artifact(
     commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_REPORTS_PAGE),
     integrity_db: Session = Depends(get_artifact_integrity_db),
 ):
+    from app.services.public_trust_layer_v2.services.artifact_service import get_artifact
+
     try:
         artifact = get_artifact(db, workspace_id=workspace_id, artifact_id=artifact_id, artifact_version=artifact_version)
         link = artifact.get("integrity")
@@ -951,6 +955,8 @@ def download_ptl_artifact(
     commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_REPORTS_PAGE),
     _artifact_integrity_runtime=Depends(get_ptl_artifact_integrity_runtime),
 ):
+    from app.services.public_trust_layer_v2.services.artifact_service import load_artifact_bytes
+
     try:
         metadata, content = load_artifact_bytes(db, workspace_id=workspace_id, artifact_id=artifact_id, artifact_version=artifact_version, actor_user_id=access.user_id)
     except (PTLArtifactNotFound, PTLArtifactConflict, PTLArtifactValidationError, PTLArtifactSourceUnavailable) as exc:
