@@ -45,6 +45,16 @@ class ProviderDescriptor:
 
         self.translator = translator
 
+        identity = resolve_provider_identity(name, engine_hint="desktop_trading")
+        self.provider_id = (
+            identity.provider_id if identity and identity.kind == "provider" else None
+        )
+        self.engine_id = identity.engine_id if identity else "desktop_trading"
+        self.identity_kind = identity.kind if identity else "provider"
+        self.maturity = getattr(identity, "maturity", "legacy_unclassified")
+        self.target = getattr(identity, "target", False)
+        self.pack = getattr(identity, "pack", None)
+
     def __repr__(self) -> str:
         return (
             f"ProviderDescriptor("
