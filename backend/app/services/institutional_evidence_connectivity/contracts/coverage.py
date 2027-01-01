@@ -103,7 +103,8 @@ class CoverageSnapshot:
             if not registered:
                 return False
             source_ids = {item.source_node_id for item in registered if item.source_node_id}
-            registered_sources = len(source_ids) if source_ids else len(registered)
+            # Missing source identities cannot be counted as independent sources.
+            registered_sources = len(source_ids)
             minimum = max(item.minimum_independent_sources for item in values)
             return registered_sources >= minimum
 
