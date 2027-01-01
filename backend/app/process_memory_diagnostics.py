@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import sys
 import time
 from typing import Any
@@ -34,6 +35,31 @@ _MODULE_GROUPS: dict[str, tuple[str, ...]] = {
     "yfinance": ("yfinance",),
     "ib_insync": ("ib_insync",),
 }
+
+
+def _safe_route_signature(scope: dict[str, Any]) -> str:
+    """Return a path signature with common identifier-shaped segments redacted."""
+    route = scope.get("route")
+    route_template = getattr(route, "path", None)
+    if route_template:
+        return str(route_template)[:160]
+
+    raw_path = str(scope.get("path") or "/")
+    segments = raw_path.split("/")
+    safe_segments: list[str] = []
+    for segment in segments:
+        if not segment:
+            safe_segments.append(segment)
+        elif (
+            re.fullmatch(r"[0-9]+", segment)
+            or re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}", segment)
+            or "@" in segment
+            or len(segment) > 48
+        ):
+            safe_segments.append("{param}")
+        else:
+            safe_segments.append(segment)
+    return "/".join(safe_segments)[:160] or "/"
 
 
 def process_memory_snapshot() -> dict[str, float] | None:
@@ -162,9 +188,7 @@ class ProcessMemoryRequestTelemetryMiddleware:
                         or peak_growth
                         or rss_after >= self.high_rss_mib
                     ):
-                        route = scope.get("route")
-                        route_template = getattr(route, "path", None) or "unmatched"
-                        route_template = str(route_template)[:160]
+                        route_template = _safe_route_signature(scope)
                         method = str(scope.get("method") or "UNKNOWN").upper()[:12]
                         duration_ms = round((time.perf_counter() - started_at) * 1000.0, 2)
                         peak_rss = peak_after if peak_after is not None else "unavailable"
