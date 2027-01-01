@@ -154,6 +154,8 @@ def _eligibility(db: Session, *, workspace_id: int, archive_id: UUID) -> tuple[d
         and archive.get("record_status") == "EXPIRY_REACHED"
         and archive.get("current_record_status") == "EXPIRY_REACHED"
         and archive.get("current_evaluation_id") == archive.get("evaluation_id")
+        and str(archive.get("observed_evaluation_sha256") or "").strip()
+            == str(archive.get("evaluation_sha256") or "").strip()
         and str(archive.get("current_evaluation_sha256") or "").strip()
             == str(archive.get("evaluation_sha256") or "").strip()
         and expiry is not None and expiry <= now
