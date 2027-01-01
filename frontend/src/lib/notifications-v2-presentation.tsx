@@ -38,6 +38,9 @@ function resolveEventIcon(sourceDomain: string, sourceEventType: string): { Icon
   }
   if (eventType.includes("EVIDENCE")) return { Icon: FileCheck2, category: "Evidence" };
   if (eventType.includes("CLAIM") || eventType.includes("VERIFICATION")) return { Icon: ShieldCheck, category: "Claims and verification" };
+  if (domain === "temporal_trust") {
+    return { Icon: Activity, category: "Temporal Trust" };
+  }
   if (domain === "provider_reporting") {
     return { Icon: FileChartColumn, category: "Provider reports" };
   }

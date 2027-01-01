@@ -99,15 +99,13 @@ def test_batch_2_direct_publisher_contracts_preserve_exact_source_identities():
         assert item.recipient_policy_key == "authenticated_actor"
         assert item.source_entity_type == entity_type
         assert item.uses_source_projector is False
-
-    assert get_notification_event_definition("claim_operations", "CLAIM_GOVERNANCE_REVIEW_CREATED") is None
+    assert get_notification_event_definition("claim_operations", "CLAIM_APPROVAL_RECORDED") is None
     assert get_notification_event_definition("temporal_trust", "CLAIM_REVALIDATION_COMPLETED") is None
 
 
 def test_batch_2_direct_catalogue_is_congruent_with_founder_candidate_inventory():
     backend = Path(__file__).resolve().parents[2]
     import json
-
     registry = json.loads(
         (
             backend
@@ -129,9 +127,7 @@ def test_batch_2_direct_catalogue_is_congruent_with_founder_candidate_inventory(
         for row in registry["delivery_path_inventory"]["direct_receipt_enqueue"]["events"]
         if row.get("producer_family") in family_domains
     }
-    assert batch_2_keys == direct_inventory - {
-        ("claim_operations", "CLAIM_APPROVAL_RECORDED"),
-    }
+    assert batch_2_keys == direct_inventory - {("claim_operations", "CLAIM_APPROVAL_RECORDED")}
     assert registry["is_frozen"] is False
     assert registry["effective_for_runtime"] is False
     assert registry["implementation_change_authorized"] is False
