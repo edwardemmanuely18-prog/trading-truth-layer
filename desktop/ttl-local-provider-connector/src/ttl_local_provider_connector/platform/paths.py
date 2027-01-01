@@ -21,6 +21,7 @@ def application_data_dir(
     system: str | None = None,
     home: str | Path | None = None,
     environ: Mapping[str, str] | None = None,
+    app_name: str = APP_NAME,
 ) -> Path:
     """Return the current user's LPC data directory.
 
@@ -42,4 +43,6 @@ def application_data_dir(
             "The LPC desktop runtime currently supports Windows and macOS only."
         )
 
-    return root / APP_VENDOR / APP_NAME
+    if not isinstance(app_name, str) or not app_name.strip() or app_name.strip() in {".", ".."}:
+        raise ValueError("Application data directory name is invalid.")
+    return root / APP_VENDOR / app_name.strip()
