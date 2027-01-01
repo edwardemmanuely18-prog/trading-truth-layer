@@ -806,6 +806,14 @@ class InstitutionalSourceAcquisitionHandler:
             )
             for item in source_result.source_metrics
         )
+        for metric in source_metrics:
+            if source_profile_id is not None and (
+                metric.source_profile_id != source_profile_id
+                or metric.source_evidence_profile_version != source_evidence_profile_version
+            ):
+                raise ContractValidationError(
+                    "SourceMetric does not match the selected ProviderEvidenceProfile identity and revision"
+                )
         perf_logger.info(
             "TTL_PERF event=source_metric_parse_complete request_id=%s route_id=%s elapsed_ms=%.3f source_metric_count=%d",
             request.request_id, route.route_id,
@@ -853,6 +861,7 @@ class InstitutionalSourceAcquisitionHandler:
                 "source_system_id": source_result.system_id,
                 "source_schema_version": source_result.schema_version,
                 "source_profile_id": source_profile_id,
+                "source_evidence_profile_version": source_evidence_profile_version,
                 "acquired_at": self.clock(),
                 "source_environment": source_environment,
                 "source_environment_label": source_environment_label,
@@ -927,6 +936,11 @@ class InstitutionalSourceAcquisitionHandler:
                     raise ContractValidationError("Institutional RawEvidence adapter must preserve the recoverable source-native payload")
                 if str(native_schema or "") != source_result.schema_version:
                     raise ContractValidationError("Institutional RawEvidence adapter must preserve the source schema version")
+                if source_profile_id is not None:
+                    if custom_fields.get("source_profile_id") != source_profile_id:
+                        raise ContractValidationError("Institutional RawEvidence adapter must preserve the selected source profile ID")
+                    if custom_fields.get("source_evidence_profile_version") != source_evidence_profile_version:
+                        raise ContractValidationError("Institutional RawEvidence adapter must preserve the selected source profile version")
                 if str(custom_fields.get("institutional_source_connection_id", "")) != connection_id:
                     raise ContractValidationError("Institutional RawEvidence adapter must preserve the institutional connection reference")
             if seen_native_pairs != {(item["record_type"], item["source_record_id"]) for item in records}:
@@ -982,6 +996,7 @@ class InstitutionalSourceAcquisitionHandler:
                     "system_id": source_result.system_id,
                     "schema_version": source_result.schema_version,
                     "source_profile_id": source_profile_id,
+                    "source_evidence_profile_version": source_evidence_profile_version,
                     "source_record_id": record["source_record_id"],
                     "record_type": record["record_type"],
                     "dispatch_family": AcquisitionDispatchFamily.INSTITUTIONAL_SOURCE_ADAPTER.value,
@@ -1013,6 +1028,7 @@ class InstitutionalSourceAcquisitionHandler:
                     "system_id": source_result.system_id,
                     "schema_version": source_result.schema_version,
                     "source_profile_id": metric.source_profile_id,
+                    "source_evidence_profile_version": metric.source_evidence_profile_version,
                     "source_metric_id": metric.source_metric_id,
                     "metric_key": metric.metric_key,
                     "dispatch_family": AcquisitionDispatchFamily.INSTITUTIONAL_SOURCE_ADAPTER.value,
