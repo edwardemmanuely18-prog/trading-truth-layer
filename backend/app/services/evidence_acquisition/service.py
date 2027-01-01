@@ -58,6 +58,11 @@ from app.services.provider_connections.service import (
     provider_connections_service,
 )
 from .desktop_provider_catalogue import PROVIDER_NAMES_BY_ENGINE
+from .provider_identity import (
+    TransportIdentity,
+    normalize_engine_id,
+    resolve_provider_identity,
+)
 
 
 # ============================================================================
@@ -115,6 +120,9 @@ class EvidenceAcquisitionService:
 
     @staticmethod
     def _overview_engine_key(value: Any) -> str:
+        canonical = normalize_engine_id(value)
+        if canonical:
+            return canonical
         raw = str(value or "unclassified").strip().lower()
         return {
             "desktop": "desktop_trading",
@@ -150,20 +158,53 @@ class EvidenceAcquisitionService:
             for engine, names in PROVIDER_NAMES_BY_ENGINE.items()
             for name in names
         ]
-        def canonical_provider_key(value: Any) -> str:
+        def canonical_provider_key(value: Any, engine: str) -> str:
+            """Use canonical provider/transport IDs, retaining unknown legacy keys."""
+            engine_id = normalize_engine_id(engine)
+            if engine_id:
+                identity = resolve_provider_identity(value, engine_hint=engine_id)
+                if identity is not None:
+                    if isinstance(identity, TransportIdentity):
+                        return f"transport:{identity.transport_id}"
+                    return f"provider:{identity.provider_id}"
             normalized = "".join(
                 character
                 for character in str(value or "").casefold()
                 if character.isalnum()
             )
+            return normalized
+
+        def identity_projection(value: Any, engine: str) -> dict[str, Any]:
+            engine_id = normalize_engine_id(engine)
+            if not engine_id:
+                return {}
+            identity = resolve_provider_identity(value, engine_hint=engine_id)
+            if identity is None:
+                return {}
+            if isinstance(identity, TransportIdentity):
+                return {
+                    "provider_id": None,
+                    "identity_kind": "transport",
+                    "transport_id": identity.transport_id,
+                    "engine_id": identity.engine_id,
+                    "target": False,
+                    "maturity": "transport_only",
+                    "pack": "transport",
+                    "legacy_provider_code": None,
+                }
             return {
-                "mt4": "metatrader4",
-                "mt5": "metatrader5",
-                "ibkr": "interactivebrokers",
-            }.get(normalized, normalized)
+                "provider_id": identity.provider_id,
+                "identity_kind": "provider",
+                "transport_id": None,
+                "engine_id": identity.engine_id,
+                "target": identity.target,
+                "maturity": identity.maturity,
+                "pack": identity.pack,
+                "legacy_provider_code": identity.legacy_provider_code,
+            }
 
         catalogue_display_names = {
-            (engine, canonical_provider_key(name)): str(name).strip()
+            (engine, canonical_provider_key(name, engine)): str(name).strip()
             for engine, name in catalogue_entries
             if str(name).strip()
         }
@@ -186,7 +227,7 @@ class EvidenceAcquisitionService:
             for value in names:
                 name = str(value or "").strip()
                 if name:
-                    engine_registry_keys.add((engine_key, canonical_provider_key(name)))
+                    engine_registry_keys.add((engine_key, canonical_provider_key(name, engine_key)))
 
         desktop_engine = getattr(self.bridge, "desktop_engine", None)
         desktop_registry = getattr(desktop_engine, "registry", None)
@@ -230,10 +271,11 @@ class EvidenceAcquisitionService:
             engine = self._overview_engine_key(getattr(provider, "engine", None))
             if not name:
                 continue
-            key = (engine, canonical_provider_key(name))
+            key = (engine, canonical_provider_key(name, engine))
             existing = provider_registry.get(key)
             provider_registry[key] = {
                 **(existing or {}),
+                **identity_projection(name, engine),
                 "name": catalogue_display_names.get(key, name),
                 "engine": engine,
                 "provider_type": str(
@@ -257,10 +299,11 @@ class EvidenceAcquisitionService:
                 name = str(provider_name or "").strip()
                 if not name:
                     continue
-                key = (engine, canonical_provider_key(name))
+                key = (engine, canonical_provider_key(name, engine))
                 provider_registry.setdefault(
                     key,
                     {
+                        **identity_projection(name, engine),
                         "name": name,
                         "engine": engine,
                         "provider_type": (
@@ -286,8 +329,9 @@ class EvidenceAcquisitionService:
                 raise TypeError("Provider Connection aggregate row is invalid.")
             engine = self._overview_engine_key(item.get("engine"))
             provider_name = str(item.get("provider") or "").strip()
-            key = (engine, canonical_provider_key(provider_name))
+            key = (engine, canonical_provider_key(provider_name, engine))
             definition = provider_registry.setdefault(key, {
+                **identity_projection(provider_name, engine),
                 "name": provider_name,
                 "engine": engine,
                 "provider_type": "Trading provider",
@@ -300,6 +344,14 @@ class EvidenceAcquisitionService:
             normalized_connections.append({
                 "engine": engine,
                 "provider": provider_name,
+                "provider_id": definition.get("provider_id"),
+                "identity_kind": definition.get("identity_kind", "provider"),
+                "transport_id": definition.get("transport_id"),
+                "engine_id": definition.get("engine_id"),
+                "target": definition.get("target"),
+                "maturity": definition.get("maturity", "legacy_unclassified"),
+                "pack": definition.get("pack"),
+                "legacy_provider_code": definition.get("legacy_provider_code"),
                 "provider_type": str(definition.get("provider_type") or "Trading provider"),
                 "catalogue_registered": bool(definition.get("catalogue_registered", False)),
                 "registry_registered": bool(definition.get("registry_registered", False)),

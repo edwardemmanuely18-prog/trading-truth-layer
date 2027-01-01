@@ -76,6 +76,10 @@ from app.services.evidence_acquisition.bootstrap import (
 from app.services.evidence_acquisition.service import (
     EvidenceAcquisitionService,
 )
+from app.services.evidence_acquisition.provider_identity import (
+    TransportIdentity,
+    resolve_provider_identity,
+)
 
 # ============================================================================
 # Router
@@ -321,14 +325,10 @@ def sources(
     connections = projection.get("workspace_connections", [])
     definitions = projection.get("provider_definitions", [])
     def normalized_engine(value: Any) -> str:
-        key = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
-        return {
-            "desktop": "desktop_trading",
-            "desktop_trading_engine": "desktop_trading",
-            "gateway_engine": "gateway",
-            "gateway_trading_engine": "gateway",
-            "financial_engine": "financial",
-        }.get(key, key)
+        canonical = normalize_engine_key(value)
+        if canonical:
+            return canonical
+        return str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
 
     def normalized_provider(value: Any) -> str:
         key = "".join(character for character in str(value or "").casefold() if character.isalnum())
@@ -338,11 +338,26 @@ def sources(
             "ibkr": "interactivebrokers",
         }.get(key, key)
 
+    def connection_identity_key(item: dict[str, Any]) -> tuple[str, str, str]:
+        engine = normalized_engine(item.get("engine"))
+        provider_id = str(item.get("provider_id") or "").strip()
+        if provider_id:
+            return ("provider_id", engine, provider_id)
+        try:
+            identity = resolve_provider_identity(
+                item.get("provider"),
+                engine_hint=engine,
+            )
+        except ValueError:
+            identity = None
+        if identity is not None:
+            if isinstance(identity, TransportIdentity):
+                return ("transport_id", engine, identity.transport_id)
+            return ("provider_id", engine, identity.provider_id)
+        return ("legacy_name", engine, normalized_provider(item.get("provider")))
+
     connection_by_key = {
-        (
-            normalized_engine(item.get("engine")),
-            normalized_provider(item.get("provider")),
-        ): item
+        connection_identity_key(item): item
         for item in connections
     }
 
@@ -352,10 +367,43 @@ def sources(
         name = str(definition.get("name") or "").strip()
         if not name:
             continue
-        aggregate = connection_by_key.get(
-            (engine, normalized_provider(name)),
-            {},
+        definition_provider_id = str(definition.get("provider_id") or "").strip()
+        definition_transport_id = str(definition.get("transport_id") or "").strip()
+        definition_kind = definition.get("identity_kind")
+        if not definition_provider_id and not definition_transport_id:
+            try:
+                definition_identity = resolve_provider_identity(
+                    name,
+                    engine_hint=engine,
+                )
+            except ValueError:
+                definition_identity = None
+            if definition_identity is not None:
+                if isinstance(definition_identity, TransportIdentity):
+                    definition_kind = "transport"
+                    definition_transport_id = definition_identity.transport_id
+                else:
+                    definition_kind = "provider"
+                    definition_provider_id = definition_identity.provider_id
+
+        identity_key = (
+            ("transport_id", engine, definition_transport_id)
+            if definition_kind == "transport" and definition_transport_id
+            else ("provider_id", engine, definition_provider_id)
+            if definition_provider_id
+            else ("legacy_name", engine, normalized_provider(name))
         )
+        aggregate = connection_by_key.get(identity_key, {})
+        if not aggregate and definition.get("identity_kind") == "transport":
+            aggregate = connection_by_key.get(
+                ("transport_id", engine, str(definition.get("transport_id"))),
+                {},
+            )
+        if not aggregate:
+            aggregate = connection_by_key.get(
+                ("legacy_name", engine, normalized_provider(name)),
+                {},
+            )
         configured = int(aggregate.get("configured_connections") or 0)
         connected = int(aggregate.get("connected_connections") or 0)
         healthy = int(aggregate.get("healthy_connections") or 0)
@@ -363,6 +411,14 @@ def sources(
         result.append({
             "name": name,
             "engine": engine,
+            "provider_id": definition.get("provider_id"),
+            "identity_kind": definition.get("identity_kind", "provider"),
+            "transport_id": definition.get("transport_id"),
+            "engine_id": definition.get("engine_id"),
+            "target": definition.get("target"),
+            "maturity": definition.get("maturity", "legacy_unclassified"),
+            "pack": definition.get("pack"),
+            "legacy_provider_code": definition.get("legacy_provider_code"),
             "provider_type": definition.get("provider_type", "Provider"),
             "catalogue_registered": bool(definition.get("catalogue_registered", False)),
             "registry_registered": bool(definition.get("registry_registered", False)),

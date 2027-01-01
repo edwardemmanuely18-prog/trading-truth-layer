@@ -107,16 +107,11 @@ type GatewayConnectionConfiguration = {
 };
 
 const PROVIDERS = [
-    ["interactive_brokers", "Interactive Brokers Gateway"],
-    ["binance", "Binance Spot"],
-    ["bybit", "Bybit V5"],
-    ["kraken", "Kraken Spot"],
-    ["tradestation", "TradeStation Gateway"],
-    ["fix", "FIX Gateway"],
-    ["rest", "REST Gateway"],
-    ["websocket", "WebSocket Gateway"],
-    ["grpc", "gRPC Gateway"],
-    ["openapi", "OpenAPI Gateway"],
+    ["interactive_brokers", "Interactive Brokers"],
+    ["binance", "Binance"],
+    ["bybit", "Bybit"],
+    ["kraken", "Kraken"],
+    ["tradestation", "TradeStation"],
 ] as const;
 
 

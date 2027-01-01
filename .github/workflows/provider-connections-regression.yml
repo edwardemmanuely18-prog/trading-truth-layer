@@ -9,6 +9,7 @@ on:
       - feat/mt5-native-ea-bridge-no-agent-20261228
       - fix/mt5-webrequest-origin-and-form
       - feat/lpc-02a-canonical-provider-identity-20270101
+      - feat/lpc-02b-runtime-provider-registry-reconciliation-20270101
     paths:
       - "frontend/src/app/workspace/**/provider-connections/**"
       - "frontend/src/components/provider-connections/**"
@@ -23,7 +24,18 @@ on:
       - "scripts/sync-provider-identity-contract.mjs"
       - "backend/app/services/evidence_acquisition/provider_identity_catalogue.json"
       - "backend/app/services/evidence_acquisition/provider_identity.py"
+      - "backend/app/services/evidence_acquisition/runtime.py"
+      - "backend/app/services/evidence_acquisition/provider_registry.py"
+      - "backend/app/services/evidence_acquisition/provider_bootstrap.py"
+      - "backend/app/services/evidence_acquisition/service.py"
+      - "backend/app/services/evidence_acquisition/desktop_provider_catalogue.py"
+      - "backend/app/services/evidence_acquisition/desktop_trading_engine/registry.py"
+      - "backend/app/services/evidence_acquisition/gateway_engine/**"
+      - "backend/app/services/evidence_acquisition/financial_engine/provider.py"
+      - "backend/app/api/routes/provider_connections.py"
+      - "backend/app/api/routes/evidence_acquisition.py"
       - "backend/tests/test_provider_identity_contract.py"
+      - "backend/tests/test_evidence_acquisition_overview_contract.py"
       - "backend/app/api/acquisition_entitlement.py"
       - "frontend/tests/providerConnectionCatalogue.regression.ts"
       - "frontend/tests/ibkrGatewayFormLayout.regression.mjs"
@@ -65,14 +77,24 @@ on:
     branches:
       - main
       - feat/ttl-local-provider-connector-architecture-20270101
+      - feat/lpc-02a-canonical-provider-identity-20270101
     paths:
       - "backend/app/services/provider_connections/**"
       - "backend/app/core/config.py"
       - "backend/app/api/routes/provider_connections.py"
-      - "backend/app/services/evidence_acquisition/desktop_trading_engine/**"
+      - "backend/app/services/evidence_acquisition/**"
+      - "backend/app/api/routes/evidence_acquisition.py"
       - "backend/app/services/universal_evidence_adapter/synchronization/synchronizer.py"
       - "backend/tests/universal_evidence_adapter/test_workspace_scoped_deduplicator.py"
       - "backend/app/services/evidence_acquisition/gateway_engine/**"
+      - "backend/app/services/evidence_acquisition/financial_engine/provider.py"
+      - "backend/app/services/evidence_acquisition/provider_registry.py"
+      - "backend/app/services/evidence_acquisition/provider_bootstrap.py"
+      - "backend/app/services/evidence_acquisition/runtime.py"
+      - "backend/app/services/evidence_acquisition/service.py"
+      - "backend/app/services/evidence_acquisition/desktop_provider_catalogue.py"
+      - "backend/app/api/routes/evidence_acquisition.py"
+      - "backend/tests/test_evidence_acquisition_overview_contract.py"
       - "backend/requirements.txt"
       - "backend/tests/gateway_engine/**"
       - "backend/tests/billing_v2_batch_2_4_3_2/test_acquisition_entitlement_guard.py"
@@ -169,6 +191,7 @@ jobs:
             tests/desktop_trading_engine/test_mt5_native_bridge_pipeline.py \
             tests/provider_connections/test_tradestation_desktop_client.py \
             tests/test_provider_identity_contract.py \
+            tests/test_evidence_acquisition_overview_contract.py \
             tests/provider_connections/test_provider_enrollment_v2.py \
             tests/provider_connections/test_desktop_agent_binding.py \
             tests/ttl_windows_agent_v1/test_mt5_certification_gate.py \
@@ -222,6 +245,8 @@ jobs:
           npx eslint \
             'src/app/workspace/[workspaceId]/provider-connections/desktop/new/page.tsx' \
             'src/app/workspace/[workspaceId]/provider-connections/gateway/new/page.tsx' \
+            src/components/provider-connections/forms/registry.ts \
+            src/components/provider-connections/forms/gateway/GatewayEngineProviderForm.tsx \
             src/components/provider-connections/MT4EnrollmentDesktopPanel.tsx \
             src/components/provider-connections/MT5EnrollmentDesktopPanel.tsx \
             src/components/provider-connections/forms/desktop_engine/providers/TradeStationForm.tsx

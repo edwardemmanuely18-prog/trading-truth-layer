@@ -28,6 +28,7 @@ from typing import List
 from typing import Optional
 
 from .connectors import FinancialConnector
+from ..provider_identity import resolve_provider_identity
 
 
 # ============================================================================
@@ -50,6 +51,28 @@ class ProviderDescriptor:
     description: str
 
     vendor: str
+
+    provider_id: str | None = None
+    engine_id: str | None = None
+    identity_kind: str = "provider"
+    target: bool | None = None
+    maturity: str | None = None
+    pack: str | None = None
+
+    def __post_init__(self) -> None:
+        identity = resolve_provider_identity(self.name, engine_hint="financial")
+        if identity is not None:
+            self.provider_id = (
+                identity.provider_id if identity.kind == "provider" else None
+            )
+            self.engine_id = identity.engine_id
+            self.identity_kind = identity.kind
+            self.target = getattr(identity, "target", False)
+            self.maturity = getattr(identity, "maturity", "transport_only")
+            self.pack = getattr(identity, "pack", "transport")
+        else:
+            self.engine_id = "financial"
+            self.maturity = "legacy_unclassified"
 
 
 # ============================================================================
@@ -159,24 +182,50 @@ class FinancialProviderRegistry:
             FinancialProvider,
         ] = {}
 
+    def _resolve_key(self, name: str) -> str | None:
+        key = str(name or "").strip()
+        if key in self._providers:
+            return key
+        normalized = key.casefold()
+        identity = resolve_provider_identity(name, engine_hint="financial")
+        for registered_name, existing in self._providers.items():
+            existing_normalized = str(registered_name).strip().casefold()
+            if normalized == existing_normalized:
+                return registered_name
+            if identity is None:
+                continue
+            existing_identity = resolve_provider_identity(
+                existing.name(), engine_hint="financial"
+            )
+            if existing_identity is None or existing_identity.kind != identity.kind:
+                continue
+            if identity.kind == "provider":
+                if existing_identity.provider_id == identity.provider_id:
+                    return registered_name
+            elif existing_identity.transport_id == identity.transport_id:
+                return registered_name
+        return None
+
     def register(
         self,
         provider: FinancialProvider,
     ) -> None:
-
-        self._providers[
-            provider.name()
-        ] = provider
+        name = provider.name()
+        existing = self._resolve_key(name)
+        if existing is not None:
+            raise ValueError(
+                f"Financial provider identity '{name}' is already registered as '{existing}'."
+            )
+        self._providers[name] = provider
 
     def unregister(
         self,
         name: str,
     ) -> None:
 
-        self._providers.pop(
-            name,
-            None,
-        )
+        key = self._resolve_key(name)
+        if key is not None:
+            self._providers.pop(key, None)
 
     def provider(
         self,
@@ -185,9 +234,8 @@ class FinancialProviderRegistry:
         FinancialProvider
     ]:
 
-        return self._providers.get(
-            name
-        )
+        key = self._resolve_key(name)
+        return self._providers.get(key) if key is not None else None
 
     def providers(
         self,

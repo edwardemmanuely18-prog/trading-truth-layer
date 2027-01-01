@@ -20,12 +20,18 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from typing import Dict, Optional
+from collections.abc import Mapping
 
 from .base_engine import AcquisitionEngine
 
 from .provider_registry import (
     ProviderRecord,
     ProviderRegistry,
+)
+from .provider_identity import (
+    TransportIdentity,
+    normalize_engine_id,
+    resolve_provider_identity,
 )
 from .lifecycle import Lifecycle
 from .startup import StartupSequence
@@ -273,22 +279,49 @@ class EvidenceAcquisitionRuntime:
         Engine registries remain the owners of the provider objects.
         """
 
+        canonical_engine_id = normalize_engine_id(engine)
+        identity = (
+            resolve_provider_identity(name, engine_hint=canonical_engine_id)
+            if canonical_engine_id
+            else None
+        )
+        identity_fields: dict[str, object] = {}
+        if identity is not None:
+            identity_fields = {
+                "provider_id": (
+                    None if isinstance(identity, TransportIdentity)
+                    else identity.provider_id
+                ),
+                "engine_id": identity.engine_id,
+                "identity_kind": identity.kind,
+                "transport_id": (
+                    identity.transport_id
+                    if isinstance(identity, TransportIdentity)
+                    else None
+                ),
+                "target": (
+                    None if isinstance(identity, TransportIdentity)
+                    else identity.target
+                ),
+                "maturity": (
+                    None if isinstance(identity, TransportIdentity)
+                    else identity.maturity
+                ),
+                "pack": (
+                    None if isinstance(identity, TransportIdentity)
+                    else identity.pack
+                ),
+            }
+
         record = ProviderRecord(
-
             name=name,
-
             engine=engine,
-
             provider=provider,
-
             certified=certified,
-
             active=active,
-
             connected=connected,
-
             metadata=metadata or {},
-
+            **identity_fields,
         )
 
         self._provider_registry.register(record)
@@ -302,12 +335,13 @@ class EvidenceAcquisitionRuntime:
     def unregister_provider(
         self,
         name: str,
+        engine: str | None = None,
     ) -> None:
         """
         Remove a provider.
         """
 
-        self._provider_registry.unregister(name)
+        self._provider_registry.unregister(name, engine)
 
         self.statistics.registered_providers = (
             self._provider_registry.statistics().total
@@ -316,12 +350,13 @@ class EvidenceAcquisitionRuntime:
     def provider(
         self,
         name: str,
+        engine: str | None = None,
     ) -> object:
         """
         Retrieve a provider.
         """
 
-        return self._provider_registry.get(name)
+        return self._provider_registry.get(name, engine)
 
     @property
     def providers(self) -> Dict[str, object]:
@@ -382,6 +417,17 @@ class EvidenceAcquisitionRuntime:
     # Provider Discovery
     # ============================================================
 
+    @staticmethod
+    def _engine_name(engine: object) -> str:
+        value = getattr(engine, "name", None)
+        if callable(value):
+            value = value()
+        if value is None or not str(value).strip():
+            raise ValueError(
+                f"Acquisition engine '{engine.__class__.__name__}' has no name."
+            )
+        return str(value).strip()
+
     def _discover_providers(self) -> None:
         """
         Discover providers exposed by every registered
@@ -399,17 +445,29 @@ class EvidenceAcquisitionRuntime:
         self._provider_registry.clear()
 
         for engine in self._engines.values():
+            providers = getattr(engine, "providers", ())
+            if callable(providers):
+                providers = providers()
 
-            for provider in engine.providers:
+            engine_name = self._engine_name(engine)
+            if isinstance(providers, Mapping):
+                provider_items = list(providers.items())
+            else:
+                provider_items = [(None, item) for item in (providers or ())]
+
+            for registered_name, provider in provider_items:
+                provider_name = getattr(provider, "provider_name", None)
+                if provider_name is None:
+                    provider_name = getattr(provider, "name", None)
+                if callable(provider_name):
+                    provider_name = provider_name()
+                if provider_name is None:
+                    provider_name = registered_name if registered_name is not None else provider
 
                 self.register_provider(
-
-                    name=provider,
-
-                    engine=engine.name,
-
+                    name=str(provider_name),
+                    engine=engine_name,
                     provider=provider,
-
                 )
 
 

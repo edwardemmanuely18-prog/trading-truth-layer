@@ -16,6 +16,7 @@ from .exceptions import RegistryError
 from .translators import BaseTranslator
 from .translators import DesktopTranslator
 from ..desktop_provider_catalogue import DESKTOP_PROVIDER_NAMES
+from ..provider_identity import normalize_identity_key, resolve_provider_identity
 
 
 # ============================================================================
@@ -44,6 +45,16 @@ class ProviderDescriptor:
 
         self.translator = translator
 
+        identity = resolve_provider_identity(name, engine_hint="desktop_trading")
+        self.provider_id = (
+            identity.provider_id if identity and identity.kind == "provider" else None
+        )
+        self.engine_id = identity.engine_id if identity else "desktop_trading"
+        self.identity_kind = identity.kind if identity else "provider"
+        self.maturity = getattr(identity, "maturity", "legacy_unclassified")
+        self.target = getattr(identity, "target", False)
+        self.pack = getattr(identity, "pack", None)
+
     def __repr__(self) -> str:
         return (
             f"ProviderDescriptor("
@@ -65,6 +76,23 @@ class ProviderRegistry:
     def __init__(self) -> None:
         self._providers: Dict[str, ProviderDescriptor] = {}
 
+    def _resolve_key(self, provider: str) -> str | None:
+        key = str(provider or "").strip().lower()
+        if key in self._providers:
+            return key
+        identity = resolve_provider_identity(provider, engine_hint="desktop_trading")
+        if identity is None:
+            return None
+        for registered_key, descriptor in self._providers.items():
+            if descriptor.identity_kind != identity.kind:
+                continue
+            if identity.kind == "transport":
+                if getattr(descriptor, "transport_id", None) == identity.transport_id:
+                    return registered_key
+            elif descriptor.provider_id == identity.provider_id:
+                return registered_key
+        return None
+
     # ---------------------------------------------------------------------
     # Registration
     # ---------------------------------------------------------------------
@@ -78,12 +106,11 @@ class ProviderRegistry:
         """
 
         provider = descriptor.name
-
-        if provider in self._providers:
+        existing = self._resolve_key(provider)
+        if existing is not None:
             raise RegistryError(
-                f"Provider '{provider}' is already registered."
+                f"Provider identity '{provider}' is already registered as '{existing}'."
             )
-
         self._providers[provider] = descriptor
 
     def unregister(
@@ -94,14 +121,12 @@ class ProviderRegistry:
         Remove a provider.
         """
 
-        provider = provider.lower()
-
-        if provider not in self._providers:
+        key = self._resolve_key(provider)
+        if key is None:
             raise RegistryError(
                 f"Provider '{provider}' is not registered."
             )
-
-        del self._providers[provider]
+        del self._providers[key]
 
     # ---------------------------------------------------------------------
     # Lookup
@@ -115,15 +140,12 @@ class ProviderRegistry:
         Retrieve a provider descriptor.
         """
 
-        provider = provider.lower()
-
-        try:
-            return self._providers[provider]
-
-        except KeyError as exc:
+        key = self._resolve_key(provider)
+        if key is None:
             raise RegistryError(
                 f"Unknown provider '{provider}'."
-            ) from exc
+            )
+        return self._providers[key]
 
     def translator(
         self,
@@ -147,7 +169,7 @@ class ProviderRegistry:
         Determine whether a provider exists.
         """
 
-        return provider.lower() in self._providers
+        return self._resolve_key(provider) is not None
 
     def providers(
         self,

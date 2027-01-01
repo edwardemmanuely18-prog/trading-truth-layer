@@ -40,6 +40,13 @@ export type ResolvedProviderIdentity =
   | (CanonicalProviderRecord & { kind: "provider" })
   | (TransportRecord & { kind: "transport" });
 
+export class ProviderTransportIdentityError extends Error {
+  constructor(provider: string, transportId: string) {
+    super("Gateway transport identity " + provider + " (" + transportId + ") is not a provider identity.");
+    this.name = "ProviderTransportIdentityError";
+  }
+}
+
 export class UnknownProviderIdentityError extends Error {
   constructor(provider: string) {
     super(`Unknown TTL provider or transport identity: ${provider}`);
@@ -130,6 +137,9 @@ export function getProviderEngineFromIdentity(
 ): ProviderEngine {
   const identity = resolveProviderIdentity(provider, engineHint);
   if (!identity) throw new UnknownProviderIdentityError(provider);
+  if (identity.kind === "transport") {
+    throw new ProviderTransportIdentityError(provider, identity.transport_id);
+  }
   return formEngine(identity.engine_id);
 }
 
@@ -139,6 +149,9 @@ export function assertProviderEngineMatches(
 ): ResolvedProviderIdentity {
   const identity = resolveProviderIdentity(provider, engine);
   if (!identity) throw new UnknownProviderIdentityError(provider);
+  if (identity.kind === "transport") {
+    throw new ProviderTransportIdentityError(provider, identity.transport_id);
+  }
   if (formEngine(identity.engine_id) !== engine) {
     throw new Error(`Provider '${provider}' is not owned by engine '${engine}'.`);
   }

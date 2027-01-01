@@ -143,10 +143,6 @@ class GatewayEngine(AcquisitionEngine):
                 "Gateway provider must expose provider_name."
             )
 
-        self.providers[
-            provider_name
-        ] = provider
-
         descriptor = getattr(
             provider,
             "descriptor",
@@ -184,17 +180,20 @@ class GatewayEngine(AcquisitionEngine):
                 ),
             )
 
-        if self.registry.exists(
-            provider_name
-        ):
-            self.registry.unregister(
-                provider_name
-            )
+        registered_key = self.registry.registered_key(provider_name)
+        if registered_key is not None:
+            if registered_key != provider_name:
+                raise ValueError(
+                    f"Gateway provider identity '{provider_name}' is already registered as '{registered_key}'."
+                )
+            self.registry.unregister(provider_name)
+            self.providers.pop(provider_name, None)
 
         self.registry.register(
             descriptor,
             provider,
         )
+        self.providers[provider_name] = provider
 
     def unregister_provider(
         self,
@@ -204,14 +203,22 @@ class GatewayEngine(AcquisitionEngine):
             provider_name
         ).strip().lower()
 
-        self.providers.pop(
-            normalized_name,
-            None,
-        )
-
-        self.registry.unregister(
-            normalized_name
-        )
+        registered_key = self.registry.registered_key(normalized_name)
+        if registered_key is not None:
+            # The engine map is keyed by the adapter's provider_name, whereas
+            # the descriptor registry may use a display label. Resolve every
+            # map key before removing the canonical registry entry so alias
+            # unregister cannot leave an orphaned provider in synchronize_all.
+            provider_keys = [
+                key
+                for key in self.providers
+                if self.registry.registered_key(key) == registered_key
+            ]
+            self.registry.unregister(normalized_name)
+            for key in provider_keys:
+                self.providers.pop(key, None)
+        else:
+            self.providers.pop(normalized_name, None)
 
     # ------------------------------------------------------------------
     # Discovery
@@ -221,9 +228,7 @@ class GatewayEngine(AcquisitionEngine):
         self,
         provider_name: str,
     ) -> Any:
-        return self.providers[
-            str(provider_name).strip().lower()
-        ]
+        return self.registry.get(provider_name)
 
     def provider_names(
         self,

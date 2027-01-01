@@ -7,6 +7,7 @@ import type {
 import {
     assertProviderEngineMatches,
     getProviderEngineFromIdentity,
+    resolveProviderIdentity,
 } from "../../../lib/providerIdentity";
 
 import {
@@ -58,11 +59,40 @@ export function getProviderEngine(
 
 export function getProviderFormDefinition(
     provider: string,
-    engine: ProviderEngine = getProviderEngine(provider),
+    engine?: ProviderEngine,
 ): ProviderFormDefinition {
-    assertProviderEngineMatches(provider, engine);
+    let resolvedEngine = engine;
+    try {
+        resolvedEngine = resolvedEngine ?? getProviderEngine(provider);
+        assertProviderEngineMatches(provider, resolvedEngine);
+    } catch (error) {
+        const message = error instanceof Error
+            ? error.message
+            : "Provider identity is not valid for this engine.";
+        const identity = (() => {
+            try {
+                return resolveProviderIdentity(provider, engine);
+            } catch {
+                return null;
+            }
+        })();
+        const unavailableEngine: ProviderEngine = resolvedEngine
+            ?? (identity?.engine_id === "gateway"
+                ? "gateway"
+                : identity?.engine_id === "financial"
+                    ? "financial"
+                    : "desktop_engine");
+        return {
+            provider,
+            engine: unavailableEngine,
+            title: `${provider} Configuration Unavailable`,
+            description: message,
+            fields: [],
+            emptyState: message + " Gateway transport profiles are configured by the provider adapter, not as standalone providers.",
+        };
+    }
 
-    switch (engine) {
+    switch (resolvedEngine) {
         case "desktop_engine":
             return getDesktopProviderFormDefinition(provider);
         case "gateway":
@@ -70,10 +100,18 @@ export function getProviderFormDefinition(
         case "financial":
             return {
                 provider,
-                engine,
+                engine: resolvedEngine,
                 title: `${provider} Financial Configuration`,
                 description:
                     "No provider-specific Financial Engine form is registered yet.",
+                fields: [],
+            };
+        default:
+            return {
+                provider,
+                engine: "desktop_engine",
+                title: `${provider} Configuration Unavailable`,
+                description: "The selected provider engine could not be resolved.",
                 fields: [],
             };
     }

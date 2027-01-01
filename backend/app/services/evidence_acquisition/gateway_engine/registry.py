@@ -19,6 +19,7 @@ from .exceptions import (
     ProviderRegistrationError,
 )
 from .models import GatewayType
+from ..provider_identity import TransportIdentity, resolve_provider_identity
 
 
 # ============================================================================
@@ -75,6 +76,13 @@ class ProviderDescriptor:
     # Compatibility aliases used by the existing provider adapter catalogue.
     display_name: Optional[str] = None
     version: Optional[str] = None
+    provider_id: Optional[str] = None
+    engine_id: Optional[str] = None
+    identity_kind: str = "provider"
+    transport_id: Optional[str] = None
+    target: Optional[bool] = None
+    maturity: Optional[str] = None
+    pack: Optional[str] = None
 
     def __post_init__(self) -> None:
         self.provider_name = str(
@@ -91,9 +99,35 @@ class ProviderDescriptor:
                 self.display_name
             )
 
+        identity = resolve_provider_identity(
+            self.provider_name,
+            engine_hint="gateway",
+        )
+        self.engine_id = identity.engine_id if identity else "gateway"
+        self.identity_kind = identity.kind if identity else "provider"
+        if isinstance(identity, TransportIdentity):
+            self.provider_id = None
+            self.transport_id = identity.transport_id
+            self.target = False
+            self.maturity = "transport_only"
+            self.pack = "transport"
+        elif identity is not None:
+            self.provider_id = identity.provider_id
+            self.transport_id = None
+            self.target = identity.target
+            self.maturity = identity.maturity
+            self.pack = identity.pack
+
     def to_dict(self) -> Dict[str, object]:
         return {
             "provider_name": self.provider_name,
+            "provider_id": self.provider_id,
+            "engine_id": self.engine_id,
+            "identity_kind": self.identity_kind,
+            "transport_id": self.transport_id,
+            "target": self.target,
+            "maturity": self.maturity,
+            "pack": self.pack,
             "gateway_type": self.gateway_type.value,
             "provider_version": self.provider_version,
             "vendor": self.vendor,
@@ -156,23 +190,50 @@ class GatewayProviderRegistry:
             RegistryEntry,
         ] = {}
 
+    def registered_key(self, provider_name: str) -> str | None:
+        """Return the stored key for a canonical provider/transport alias."""
+        return self._resolve_key(provider_name)
+
+    def _resolve_key(self, provider_name: str) -> str | None:
+        """Resolve exact registered keys and aliases to their existing entry."""
+        key = str(provider_name or "").strip().lower()
+        if key in self._providers:
+            return key
+
+        identity = resolve_provider_identity(
+            provider_name,
+            engine_hint="gateway",
+        )
+        if identity is None:
+            return None
+
+        for registered_key, entry in self._providers.items():
+            descriptor = entry.descriptor
+            if descriptor.identity_kind != identity.kind:
+                continue
+            if identity.kind == "transport":
+                if descriptor.transport_id == identity.transport_id:
+                    return registered_key
+            elif descriptor.provider_id == identity.provider_id:
+                return registered_key
+        return None
+
     def register(
         self,
         descriptor: ProviderDescriptor,
         provider: object,
     ) -> None:
-        """
-        Register a Gateway provider.
-        """
-
+        """Register one provider identity, rejecting duplicate aliases."""
         name = str(descriptor.provider_name).strip().lower()
-
         if name in self._providers:
-
             raise ProviderRegistrationError(
                 f"Provider '{name}' is already registered."
             )
-
+        existing_key = self._resolve_key(descriptor.provider_name)
+        if existing_key is not None:
+            raise ProviderRegistrationError(
+                f"Provider identity '{descriptor.provider_name}' is already registered as '{existing_key}'."
+            )
         self._providers[name] = RegistryEntry(
             descriptor=descriptor,
             provider=provider,
@@ -182,14 +243,10 @@ class GatewayProviderRegistry:
         self,
         provider_name: str,
     ) -> None:
-        """
-        Remove a provider from the registry.
-        """
-
-        self._providers.pop(
-            str(provider_name).strip().lower(),
-            None,
-        )
+        """Remove a provider by its stored key or canonical alias."""
+        key = self._resolve_key(provider_name)
+        if key is not None:
+            self._providers.pop(key, None)
 
     def clear(self) -> None:
         """
@@ -206,7 +263,7 @@ class GatewayProviderRegistry:
         Determine whether a provider is registered.
         """
 
-        return str(provider_name).strip().lower() in self._providers
+        return self._resolve_key(provider_name) is not None
 
     def count(self) -> int:
         """
@@ -228,9 +285,8 @@ class GatewayProviderRegistry:
         Retrieve a registered provider instance.
         """
 
-        entry = self._providers.get(
-            str(provider_name).strip().lower()
-        )
+        key = self._resolve_key(provider_name)
+        entry = self._providers.get(key) if key is not None else None
 
         if entry is None:
 
@@ -248,9 +304,8 @@ class GatewayProviderRegistry:
         Retrieve provider descriptor.
         """
 
-        entry = self._providers.get(
-            str(provider_name).strip().lower()
-        )
+        key = self._resolve_key(provider_name)
+        entry = self._providers.get(key) if key is not None else None
 
         if entry is None:
 
@@ -268,9 +323,8 @@ class GatewayProviderRegistry:
         Retrieve the complete registry entry.
         """
 
-        entry = self._providers.get(
-            str(provider_name).strip().lower()
-        )
+        key = self._resolve_key(provider_name)
+        entry = self._providers.get(key) if key is not None else None
 
         if entry is None:
 
@@ -616,6 +670,27 @@ class GatewayProviderRegistry:
 
                 "provider_name":
                     descriptor.provider_name,
+
+                "provider_id":
+                    descriptor.provider_id,
+
+                "engine_id":
+                    descriptor.engine_id,
+
+                "identity_kind":
+                    descriptor.identity_kind,
+
+                "transport_id":
+                    descriptor.transport_id,
+
+                "target":
+                    descriptor.target,
+
+                "maturity":
+                    descriptor.maturity,
+
+                "pack":
+                    descriptor.pack,
 
                 "gateway_type":
                     descriptor.gateway_type.value,

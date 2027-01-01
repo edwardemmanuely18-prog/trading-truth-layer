@@ -98,6 +98,11 @@ from app.services.evidence_acquisition.desktop_trading_engine.adapters.mt5_adapt
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt5_bridge import MT5BridgeError
 
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt4_bridge import MT4BridgeError
+from app.services.evidence_acquisition.provider_identity import (
+    AmbiguousProviderIdentityError,
+    TransportIdentity,
+    resolve_provider_identity,
+)
 from app.services.evidence_acquisition.desktop_trading_engine.exceptions import SynchronizationError
 
 from app.services.provider_connections.models import (
@@ -259,6 +264,98 @@ router = APIRouter(
 
 def _connection_engine_key(connection: dict[str, Any]) -> str | None:
     return normalize_engine_key(connection.get("engine"))
+
+
+def _validate_new_provider_identity(provider: str, *, engine_key: str) -> None:
+    """Reject unknown, cross-engine and transport-only identities for new connections.
+
+    Transport profiles remain usable by internal Gateway adapter composition,
+    but they are not broker/provider identities and cannot own a workspace
+    ProviderConnection. Historical rows are read using their persisted engine
+    context and are intentionally not rewritten here.
+    """
+    try:
+        identity = resolve_provider_identity(provider, engine_hint=engine_key)
+    except AmbiguousProviderIdentityError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "provider_identity_ambiguous", "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "provider_identity_invalid", "message": str(exc)},
+        ) from exc
+
+    if identity is None:
+        try:
+            unscoped_identity = resolve_provider_identity(provider)
+        except AmbiguousProviderIdentityError:
+            unscoped_identity = None
+        if (
+            unscoped_identity is not None
+            and not isinstance(unscoped_identity, TransportIdentity)
+            and unscoped_identity.engine_id != engine_key
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "provider_engine_mismatch",
+                    "message": "The selected provider belongs to a different acquisition engine.",
+                },
+            )
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "provider_identity_unknown",
+                "message": "The selected provider is not present in the TTL canonical identity contract for this engine.",
+            },
+        )
+    if isinstance(identity, TransportIdentity):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "provider_identity_is_transport",
+                "message": (
+                    f"{identity.display_name} is a Gateway transport profile, not a provider. "
+                    "Select the provider that owns the connection instead."
+                ),
+            },
+        )
+    if identity.engine_id != engine_key:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "provider_engine_mismatch",
+                "message": "The selected provider does not belong to the requested acquisition engine.",
+            },
+        )
+    if identity.provider_id in {
+        "ibkr_desktop_legacy",
+        "trading_technologies_desktop_legacy",
+        "bank",
+    }:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "provider_legacy_identity_not_enrollable",
+                "message": (
+                    f"{identity.display_name} is retained for historical identity compatibility "
+                    "and cannot be used to create a new provider connection."
+                ),
+            },
+        )
+    if identity.maturity == "planned":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "provider_implementation_pending",
+                "message": (
+                    f"{identity.display_name} is registered in the TTL roadmap, "
+                    "but its provider integration has not reached connection-ready implementation."
+                ),
+            },
+        )
 
 
 def _filtered_connections(service: ProviderConnectionsService, db: Session, workspace_id: int) -> list[dict[str, Any]]:
@@ -1179,6 +1276,7 @@ def test_desktop_connection(
     db: Session = Depends(get_db),
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.desktop_test.manage")),
 ):
+    _validate_new_provider_identity(request.provider, engine_key="desktop_trading")
     ensure_acquisition_engine_entitlement(db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=request.provider)
 
 
@@ -1217,6 +1315,7 @@ def create_desktop_connection(
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.desktop_create.manage")),
     current_user: User = Depends(get_current_user),
 ):
+    _validate_new_provider_identity(request.provider, engine_key="desktop_trading")
     ensure_acquisition_engine_entitlement(db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=request.provider)
 
 
@@ -1314,6 +1413,7 @@ def test_financial_connection(
     db: Session = Depends(get_db),
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.financial_test.manage")),
 ):
+    _validate_new_provider_identity(request.provider, engine_key="financial")
     ensure_acquisition_adapter_access(db, workspace_id=workspace_id, engine_key="financial", provider_code=request.provider)
 
 
@@ -1372,6 +1472,7 @@ def create_financial_connection(
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.financial_create.manage")),
     current_user: User = Depends(get_current_user),
 ):
+    _validate_new_provider_identity(request.provider, engine_key="financial")
     ensure_acquisition_adapter_access(db, workspace_id=workspace_id, engine_key="financial", provider_code=request.provider)
 
 
@@ -1436,6 +1537,7 @@ def test_gateway_connection(
     db: Session = Depends(get_db),
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.gateway_test.manage")),
 ):
+    _validate_new_provider_identity(request.provider, engine_key="gateway")
     ensure_acquisition_engine_entitlement(db, workspace_id=workspace_id, engine_key="gateway", provider_code=request.provider)
 
 
@@ -1492,6 +1594,7 @@ def create_gateway_connection(
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.gateway_create.manage")),
     current_user: User = Depends(get_current_user),
 ):
+    _validate_new_provider_identity(request.provider, engine_key="gateway")
     ensure_acquisition_engine_entitlement(db, workspace_id=workspace_id, engine_key="gateway", provider_code=request.provider)
 
 
