@@ -89,7 +89,7 @@ def test_invalid_reference_and_empty_secret_are_rejected():
     store = OSCredentialStore(
         system="Windows",
         keyring_module=FakeKeyring(),
-        backend=WindowsBackend(),
+        backend=WinVaultKeyring(),
     )
     with pytest.raises(CredentialStoreError):
         store.set_secret("../outside", "not-accepted")
