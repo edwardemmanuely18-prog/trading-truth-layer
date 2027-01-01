@@ -305,6 +305,9 @@ def _parse_source_metric(
     source_environment: str = "UNKNOWN", source_environment_label: str | None = None,
     source_profile_id: str | None = None,
     source_evidence_profile_version: int | None = None,
+    source_adapter_ref: str | None = None,
+    proof_alternative_group_id: str | None = None,
+    proof_alternative_id: str | None = None,
 ) -> SourceMetric:
     metric_key = str(item["metric_key"]).strip()
     source_metric_id = item.get("source_metric_id")
@@ -370,10 +373,14 @@ def _parse_source_metric(
         "precision": item.get("precision"),
         "limitations": limitations,
     }
-    # Preserve stable metric IDs for legacy sources without evidence profiles.
+    # Preserve stable metric IDs for legacy sources without evidence profiles
+    # or explicit proof-alternative qualification.
     if source_profile_id is not None:
         metric_material["source_profile_id"] = source_profile_id
         metric_material["source_evidence_profile_version"] = source_evidence_profile_version
+    if proof_alternative_id is not None:
+        metric_material["proof_alternative_group_id"] = proof_alternative_group_id
+        metric_material["proof_alternative_id"] = proof_alternative_id
     digest = hashlib.sha256(json.dumps(metric_material, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()
     return SourceMetric(
         metric_id=f"source-metric:{psc_id}:{digest}",
@@ -408,6 +415,9 @@ def _parse_source_metric(
         source_system_id=system_key,
         source_profile_id=source_profile_id,
         source_evidence_profile_version=source_evidence_profile_version,
+        source_adapter_ref=source_adapter_ref,
+        proof_alternative_group_id=proof_alternative_group_id,
+        proof_alternative_id=proof_alternative_id,
         source_native_payload=dict(item.get("source_native_payload") or {}),
         source_environment=source_environment,
         source_environment_label=source_environment_label,
@@ -805,6 +815,9 @@ class InstitutionalSourceAcquisitionHandler:
                 source_environment_label=source_environment_label,
                 source_profile_id=source_profile_id,
                 source_evidence_profile_version=source_evidence_profile_version,
+                source_adapter_ref=requirement.source_adapter_ref,
+                proof_alternative_group_id=requirement.proof_alternative_group_id,
+                proof_alternative_id=requirement.proof_alternative_id,
             )
             for item in source_result.source_metrics
         )
