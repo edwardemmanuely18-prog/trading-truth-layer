@@ -391,9 +391,11 @@ class TTLIBKRBridge:
                 raise RuntimeError("The local IBKR bridge returned an invalid result.")
 
             if name == "health":
+                with self.accounts_lock:
+                    account_count = len(self.account_ids)
                 return {
                     "connected": self._gateway_connected(),
-                    "account_count": len(self.account_ids),
+                    "account_count": account_count,
                 }
             if name == "connect":
                 if not isinstance(result.get("connected"), bool):
