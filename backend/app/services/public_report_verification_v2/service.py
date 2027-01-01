@@ -182,6 +182,7 @@ def resolve_public_report_verification(
     session: Session,
     *,
     report_id: str,
+    include_workspace_id: bool = False,
 ) -> dict[str, Any] | None:
     """Resolve a published V2 report and verify its exact linked AIV2 artifact.
 
@@ -261,7 +262,7 @@ def resolve_public_report_verification(
         if artifact_revoked:
             proof["verification_status"] = "NOT_VERIFIED"
 
-        return {
+        result = {
             "report": {
                 "report_id": str(row["report_id"]),
                 "report_series_id": str(row["report_series_id"]),
@@ -279,6 +280,9 @@ def resolve_public_report_verification(
             },
             "artifact_integrity": proof,
         }
+        if include_workspace_id:
+            result["_workspace_id"] = int(row["workspace_id"])
+        return result
     except SQLAlchemyError as exc:
         raise PublicReportVerificationUnavailable("The public report verification store is unavailable.") from exc
 

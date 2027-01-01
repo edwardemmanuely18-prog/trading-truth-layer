@@ -4,11 +4,15 @@ import logging
 import os
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app.core.db import get_db
+from app.services.workspace_settings_v2.public_trust_preferences import workspace_public_trust_preference_enabled
 
 from app.services.artifact_integrity_v2.database import (
     ArtifactIntegrityDatabaseUnavailable,
@@ -38,7 +42,7 @@ logger = logging.getLogger("uvicorn.error")
     "/public/verify/report/{report_id}",
     response_model=PublicReportVerificationResponse,
 )
-def get_public_report_verification_v2(report_id: str) -> JSONResponse:
+def get_public_report_verification_v2(report_id: str, db: Session = Depends(get_db)) -> JSONResponse:
     """Resolve one published, immutable V2 report version and its AIV2 proof."""
     integrity_db = None
     try:
@@ -46,10 +50,13 @@ def get_public_report_verification_v2(report_id: str) -> JSONResponse:
             raise HTTPException(status_code=404, detail="The public report was not found.")
         integrity_db = get_artifact_integrity_session()
         try:
-            result = resolve_public_report_verification(integrity_db, report_id=report_id)
+            result = resolve_public_report_verification(integrity_db, report_id=report_id, include_workspace_id=True)
         except PublicReportVerificationContractError as exc:
             raise HTTPException(status_code=404, detail="The public report was not found.") from exc
         if result is None:
+            raise HTTPException(status_code=404, detail="The public report was not found.")
+        workspace_id = result.pop("_workspace_id", None)
+        if workspace_id is None or not workspace_public_trust_preference_enabled(db, workspace_id=int(workspace_id), preference="public_reports_and_certificates"):
             raise HTTPException(status_code=404, detail="The public report was not found.")
         response = PublicReportVerificationResponse(**result)
         return JSONResponse(
@@ -80,7 +87,7 @@ def get_public_report_verification_v2(report_id: str) -> JSONResponse:
 
 
 @router.get("/public/verify/report/{report_id}/qr")
-def get_public_report_verification_qr_v2(report_id: str) -> Response:
+def get_public_report_verification_qr_v2(report_id: str, db: Session = Depends(get_db)) -> Response:
     """Return a QR locator only for an exact currently published V2 report.
 
     The route re-resolves the report and its linked AIV2 proof before
@@ -94,10 +101,13 @@ def get_public_report_verification_qr_v2(report_id: str) -> Response:
             raise HTTPException(status_code=404, detail="The public report was not found.")
         integrity_db = get_artifact_integrity_session()
         try:
-            result = resolve_public_report_verification(integrity_db, report_id=report_id)
+            result = resolve_public_report_verification(integrity_db, report_id=report_id, include_workspace_id=True)
         except PublicReportVerificationContractError as exc:
             raise HTTPException(status_code=404, detail="The public report was not found.") from exc
         if result is None:
+            raise HTTPException(status_code=404, detail="The public report was not found.")
+        workspace_id = result.pop("_workspace_id", None)
+        if workspace_id is None or not workspace_public_trust_preference_enabled(db, workspace_id=int(workspace_id), preference="public_reports_and_certificates"):
             raise HTTPException(status_code=404, detail="The public report was not found.")
 
         public_origin = configured_public_report_verification_origin()
