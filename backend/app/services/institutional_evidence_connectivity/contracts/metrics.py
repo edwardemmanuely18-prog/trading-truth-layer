@@ -84,6 +84,17 @@ class SourceMetric:
     # TTL-derived result and is stored separately from normalized metric fields.
     source_schema_version: str | None = None
     source_system_id: str | None = None
+    source_adapter_family: str | None = None
+    source_profile_id: str | None = None
+    source_evidence_profile_version: int | None = None
+    source_adapter_ref: str | None = None
+    proof_alternative_group_id: str | None = None
+    proof_alternative_id: str | None = None
+    # SHA-256 computed by the IEC parser from the validated source metric contract.
+    source_native_payload_hash: str | None = None
+    proof_integrity_valid: bool = False
+    proof_alternative_contract: dict[str, Any] | None = None
+    proof_alternative_registry_contracts: tuple[dict[str, Any], ...] = ()
     source_native_payload: dict[str, Any] = field(default_factory=dict)
     # Canonical institutional runtime/deployment environment, separate from
     # trading-account environment. UNKNOWN is explicit when the source does not
@@ -137,6 +148,89 @@ class SourceMetric:
             raise ContractValidationError("source metric native payload must be finite JSON data") from exc
         if self.source_schema_version is not None and (not isinstance(self.source_schema_version, str) or len(self.source_schema_version) > 256):
             raise ContractValidationError("source metric schema version must be a string of at most 256 characters")
+        for name in ("source_profile_id", "source_adapter_ref", "source_adapter_family"):
+            value = getattr(self, name)
+            if value is not None and (not isinstance(value, str) or not value.strip()):
+                raise ContractValidationError(f"{name} must be a non-empty string when supplied")
+        if self.source_evidence_profile_version is not None and (
+            isinstance(self.source_evidence_profile_version, bool)
+            or not isinstance(self.source_evidence_profile_version, int)
+            or self.source_evidence_profile_version < 1
+        ):
+            raise ContractValidationError("source evidence profile version must be a positive integer when supplied")
+        if self.source_native_payload_hash is not None:
+            digest = str(self.source_native_payload_hash).strip()
+            if len(digest) != 64 or any(char not in "0123456789abcdefABCDEF" for char in digest):
+                raise ContractValidationError("source metric payload hash must be a 64-character SHA-256 digest")
+            object.__setattr__(self, "source_native_payload_hash", digest.lower())
+        if not isinstance(self.proof_integrity_valid, bool):
+            raise ContractValidationError("source metric proof_integrity_valid must be a boolean")
+        if self.proof_integrity_valid is True and self.source_native_payload_hash is None:
+            raise ContractValidationError("source metric proof integrity cannot be valid without a server-computed payload hash")
+        if self.proof_alternative_id is not None and self.proof_alternative_contract is None:
+            raise ContractValidationError("source-qualified source metrics require a fingerprinted proof alternative contract")
+        if self.proof_alternative_contract is not None:
+            if not isinstance(self.proof_alternative_contract, dict):
+                raise ContractValidationError("source metric proof alternative contract must be an object")
+            assert_no_secret_material(
+                self.proof_alternative_contract,
+                field_name="source_metric.proof_alternative_contract",
+            )
+            from app.services.claim_operations_v2.proof_alternative_registry import ProofAlternative
+            try:
+                proof_contract = ProofAlternative.from_payload(self.proof_alternative_contract)
+            except Exception as exc:
+                raise ContractValidationError("source metric proof alternative contract is invalid") from exc
+            if (
+                proof_contract.alternative_id != self.proof_alternative_id
+                or proof_contract.group_id != self.proof_alternative_group_id
+                or proof_contract.source_profile_id != self.source_profile_id
+                or proof_contract.source_evidence_profile_version != self.source_evidence_profile_version
+                or proof_contract.source_schema_version != self.source_schema_version
+                or proof_contract.source_adapter_ref != self.source_adapter_ref
+            ):
+                raise ContractValidationError("source metric proof contract does not match its source qualification")
+        registry_payloads = tuple(self.proof_alternative_registry_contracts or ())
+        if len(registry_payloads) > 500:
+            raise ContractValidationError("source metric proof registry cannot exceed 500 alternatives")
+        if registry_payloads:
+            if self.proof_alternative_id is None:
+                raise ContractValidationError("source metric proof registry requires a selected source-qualified alternative")
+            from app.services.claim_operations_v2.proof_alternative_registry import ProofAlternative
+            try:
+                registry_alternatives = tuple(
+                    ProofAlternative.from_payload(payload)
+                    for payload in registry_payloads
+                )
+                selected_contract = ProofAlternative.from_payload(self.proof_alternative_contract or {})
+            except Exception as exc:
+                raise ContractValidationError("source metric proof registry contains an invalid contract") from exc
+            ids = [item.alternative_id for item in registry_alternatives]
+            if len(ids) != len(set(ids)):
+                raise ContractValidationError("source metric proof registry contains duplicate alternative IDs")
+            if len({item.registry_version for item in registry_alternatives}) != 1 or len({item.claim_type for item in registry_alternatives}) != 1:
+                raise ContractValidationError("source metric proof registry must contain one claim type and one registry version")
+            if not any(
+                item.alternative_id == selected_contract.alternative_id
+                and item.fingerprint == selected_contract.fingerprint
+                for item in registry_alternatives
+            ):
+                raise ContractValidationError("selected source metric proof contract is missing from the approved proof registry")
+            registry_payloads = tuple(dict(payload) for payload in registry_payloads)
+        elif self.proof_alternative_id is not None:
+            # Older source connections may still emit the selected contract only.
+            registry_payloads = ()
+        object.__setattr__(self, "proof_alternative_registry_contracts", registry_payloads)
+        if bool(self.proof_alternative_group_id) != bool(self.proof_alternative_id):
+            raise ContractValidationError("source metric proof group and alternative IDs must be supplied together")
+        if self.proof_alternative_id is not None:
+            if not all((
+                self.source_profile_id,
+                self.source_evidence_profile_version,
+                self.source_schema_version,
+                self.source_adapter_ref,
+            )):
+                raise ContractValidationError("source-qualified metrics require the complete profile/schema/adapter identity")
         for ref in self.input_evidence_refs:
             if not isinstance(ref, str) or not ref.strip():
                 raise ContractValidationError("source metric canonical input evidence references must be non-empty strings")

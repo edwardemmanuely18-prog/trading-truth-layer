@@ -1,0 +1,77 @@
+name: Claim proof alternatives regression
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "backend/app/api/routes/iec_claim_acquisition.py"
+      - "backend/app/services/claim_operations_v2/claim_lifecycle_gate.py"
+      - "backend/app/services/claim_operations_v2/claim_materialization.py"
+      - "backend/app/services/claim_operations_v2/evidence_eligibility.py"
+      - "backend/app/services/claim_operations_v2/models.py"
+      - "backend/app/services/claim_operations_v2/proof_alternative_registry.py"
+      - "backend/app/services/institutional_evidence_connectivity/**"
+      - "backend/app/services/source_native_contract_v2/**"
+      - "backend/tests/test_claim_proof_alternative_registry.py"
+      - "backend/tests/test_claim_lifecycle_gate_metric_alternatives.py"
+      - "backend/tests/test_source_native_contract_v2.py"
+      - ".github/workflows/claim-proof-alternatives-regression.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  proof-alternative-contracts:
+    name: Proof alternative contracts and Verify lifecycle gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: sqlite:///./claim-proof-alternatives-ci.db
+      TTL_DATABASE_SERVICE: api
+      APP_ENV: test
+      SECRET_KEY: claim-proof-alternatives-ci-only
+      TTL_ENTITLEMENTS_V2_ENABLED: "true"
+      PYTHONPATH: app/services
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend requirements and pytest
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pytest
+
+      - name: Compile proof registry, acquisition, and lifecycle modules
+        run: |
+          python -m compileall -q \
+            app/services/claim_operations_v2/claim_lifecycle_gate.py \
+            app/services/claim_operations_v2/claim_materialization.py \
+            app/services/claim_operations_v2/evidence_eligibility.py \
+            app/services/claim_operations_v2/models.py \
+            app/services/claim_operations_v2/proof_alternative_registry.py \
+            app/services/institutional_evidence_connectivity \
+            app/services/source_native_contract_v2/contract.py \
+            app/api/routes/iec_claim_acquisition.py
+
+      - name: Run proof registry and Verify lifecycle regressions
+        run: |
+          python -m pytest -q \
+            tests/test_claim_proof_alternative_registry.py \
+            tests/test_claim_lifecycle_gate_metric_alternatives.py \
+            tests/test_source_native_contract_v2.py \
+            app/services/institutional_evidence_connectivity/tests/test_ucs_requirement_mapping.py \
+            app/services/institutional_evidence_connectivity/tests/test_capability_routing.py \
+            app/services/institutional_evidence_connectivity/tests/test_institutional_uea_adapter.py \
+            app/services/institutional_evidence_connectivity/tests/test_iec_claim_acquisition_route.py

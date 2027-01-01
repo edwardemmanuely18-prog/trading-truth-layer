@@ -89,6 +89,12 @@ class EvidenceRequirement:
     applicability_rule_ref: str | None = None
     failure_policy: str = "REPORT_LIMITATION"
     source_acquisition_required: bool = True
+    proof_alternative_group_id: str | None = None
+    proof_alternative_id: str | None = None
+    source_profile_id: str | None = None
+    source_evidence_profile_version: int | None = None
+    source_schema_version: str | None = None
+    source_adapter_ref: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -123,6 +129,32 @@ class EvidenceRequirement:
                 "IEC cannot acquire raw evidence directly for TRUST_INTELLIGENCE; "
                 "that pillar consumes canonical lower-pillar states"
             )
+        if bool(self.proof_alternative_group_id) != bool(self.proof_alternative_id):
+            raise ContractValidationError("proof alternative group and alternative IDs must be supplied together")
+        for name in ("proof_alternative_group_id", "proof_alternative_id"):
+            value = getattr(self, name)
+            if value is not None and (not isinstance(value, str) or not value.strip()):
+                raise ContractValidationError(f"{name} must be a non-empty string")
+        source_selectors = (
+            self.source_profile_id,
+            self.source_evidence_profile_version,
+            self.source_schema_version,
+            self.source_adapter_ref,
+        )
+        if any(value is not None for value in source_selectors) and self.proof_alternative_id is None:
+            raise ContractValidationError("source-qualified selectors require an explicit proof alternative")
+        if self.proof_alternative_id is not None:
+            if (
+                not isinstance(self.source_profile_id, str) or not self.source_profile_id.strip()
+                or isinstance(self.source_evidence_profile_version, bool)
+                or not isinstance(self.source_evidence_profile_version, int)
+                or self.source_evidence_profile_version < 1
+                or not isinstance(self.source_schema_version, str) or not self.source_schema_version.strip()
+                or not isinstance(self.source_adapter_ref, str) or not self.source_adapter_ref.strip()
+            ):
+                raise ContractValidationError(
+                    "source-qualified requirements require profile ID, positive profile version, schema version and adapter reference"
+                )
 
 
 @dataclass(frozen=True, slots=True)
