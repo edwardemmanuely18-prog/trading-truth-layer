@@ -42,7 +42,7 @@ _SHA256 = re.compile(r"^[a-f0-9]{64}$")
 _PROVIDER_ID = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _ALLOWED_INTERPRETER_FLAGS = frozenset({"-I", "-u", "-B"})
 _ALLOWED_ENVIRONMENT_KEYS = frozenset({
-    "PATH", "HOME", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR",
+    "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR",
     "LANG", "LC_ALL",
 })
 _MAX_STDERR_BYTES = 64 * 1024
@@ -92,10 +92,11 @@ class WorkerLaunchSpec:
         object.__setattr__(self, "package_root", root)
         object.__setattr__(self, "runtime_executable", executable)
 
+        if not isinstance(self.entrypoint, str):
+            raise ValueError("Worker entrypoint must be a safe relative package path.")
         relative_entrypoint = Path(self.entrypoint)
         if (
-            not isinstance(self.entrypoint, str)
-            or not self.entrypoint
+            not self.entrypoint
             or relative_entrypoint.is_absolute()
             or ".." in relative_entrypoint.parts
             or relative_entrypoint == Path(".")
@@ -220,7 +221,7 @@ class WorkerProcessHost:
             self._record_failure("operation_not_enabled")
             raise WorkerExecutionError("operation_not_enabled")
 
-        if self._queued >= self._queue_limit:
+        if self._semaphore.locked() and self._queued >= self._queue_limit:
             self._record_failure("worker_queue_full")
             raise WorkerExecutionError("worker_queue_full")
         self._queued += 1
@@ -294,7 +295,7 @@ class WorkerProcessHost:
             async with self._lifecycle_lock:
                 if self._closed:
                     raise WorkerExecutionError("worker_host_closed")
-                process = await asyncio.create_subprocess_exec(
+                spawn_task = asyncio.create_task(asyncio.create_subprocess_exec(
                     *command,
                     stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE,
@@ -303,7 +304,16 @@ class WorkerProcessHost:
                     env=environment,
                     limit=MAX_FRAME_BYTES,
                     **creation_options,
-                )
+                ))
+                try:
+                    process = await asyncio.shield(spawn_task)
+                except asyncio.CancelledError:
+                    # Shield process creation so cancellation cannot orphan a
+                    # child between OS creation and registration in _processes.
+                    process = await spawn_task
+                    self._processes.add(process)
+                    await self._terminate(process)
+                    raise
                 self._processes.add(process)
         except WorkerExecutionError:
             raise
@@ -371,8 +381,14 @@ class WorkerProcessHost:
             if not package_root.is_dir() or definition.package_root.is_symlink():
                 raise WorkerExecutionError("worker_package_root_invalid")
 
+            if definition.runtime_executable.is_symlink():
+                raise WorkerExecutionError("worker_runtime_symlink_rejected")
             executable = definition.runtime_executable.resolve(strict=True)
-            if not executable.is_file() or _sha256_file(executable) != definition.runtime_sha256:
+            if (
+                not executable.is_file()
+                or (os.name != "nt" and not os.access(executable, os.X_OK))
+                or _sha256_file(executable) != definition.runtime_sha256
+            ):
                 raise WorkerExecutionError("worker_runtime_integrity_mismatch")
 
             candidate = package_root / definition.entrypoint
