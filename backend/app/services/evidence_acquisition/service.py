@@ -58,6 +58,11 @@ from app.services.provider_connections.service import (
     provider_connections_service,
 )
 from .desktop_provider_catalogue import PROVIDER_NAMES_BY_ENGINE
+from .provider_identity import (
+    TransportIdentity,
+    normalize_engine_id,
+    resolve_provider_identity,
+)
 
 
 # ============================================================================
