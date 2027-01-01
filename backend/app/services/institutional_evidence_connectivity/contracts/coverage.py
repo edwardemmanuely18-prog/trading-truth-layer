@@ -37,6 +37,9 @@ class CoverageItem:
     source_node_id: str | None = None
     route_id: str | None = None
     registered_source_metric_refs: tuple[str, ...] = ()
+    proof_alternative_group_id: str | None = None
+    proof_alternative_id: str | None = None
+    minimum_independent_sources: int = 1
 
     def __post_init__(self) -> None:
         require_non_empty(self.requirement_id, "requirement_id")
@@ -46,6 +49,10 @@ class CoverageItem:
             raise ValueError("expected_count cannot be negative")
         if self.returned_count is not None and self.returned_count < 0:
             raise ValueError("returned_count cannot be negative")
+        if bool(self.proof_alternative_group_id) != bool(self.proof_alternative_id):
+            raise ValueError("proof alternative group and alternative IDs must be supplied together")
+        if self.minimum_independent_sources < 1:
+            raise ValueError("minimum_independent_sources must be >= 1")
         if self.registered and not (self.registered_evidence_refs or self.registered_source_metric_refs):
             raise ValueError("registered coverage requires a durable evidence or source-metric reference")
         assert_no_secret_material(self.returned_scope, field_name="coverage_item.returned_scope")
@@ -76,22 +83,51 @@ class CoverageSnapshot:
         assert_no_secret_material(self.metadata, field_name="coverage_snapshot.metadata")
 
     def summary(self) -> dict[str, int | float]:
-        """Operational coverage counts only; deliberately emits no verification verdict."""
-        by_requirement: dict[str, list[CoverageItem]] = {}
+        """Aggregate operational coverage by semantic requirement, OR-ing proof alternatives.
+
+        Coverage remains descriptive: a registered acquisition is not a claim
+        sufficiency or verification verdict. Within one alternative, independent
+        source thresholds are retained; alternatives are combined with OR.
+        """
+        grouped: dict[str, dict[str, list[CoverageItem]]] = {}
         for item in self.items:
-            by_requirement.setdefault(item.requirement_id, []).append(item)
-        total = len(by_requirement)
-        count_if = lambda predicate: sum(1 for values in by_requirement.values() if any(predicate(item) for item in values))
-        requested = count_if(lambda item: item.requested)
-        registered = count_if(lambda item: item.registered)
+            semantic_key = item.proof_alternative_group_id or item.requirement_id
+            alternative_key = item.proof_alternative_id or item.requirement_id
+            grouped.setdefault(semantic_key, {}).setdefault(alternative_key, []).append(item)
+
+        def alternative_matches(values: list[CoverageItem], predicate) -> bool:
+            return any(predicate(item) for item in values)
+
+        def alternative_registered(values: list[CoverageItem]) -> bool:
+            registered = [item for item in values if item.registered]
+            if not registered:
+                return False
+            source_ids = {item.source_node_id for item in registered if item.source_node_id}
+            registered_sources = len(source_ids) if source_ids else len(registered)
+            minimum = max(item.minimum_independent_sources for item in values)
+            return registered_sources >= minimum
+
+        def count_if(predicate) -> int:
+            return sum(
+                1
+                for alternatives in grouped.values()
+                if any(predicate(values) for values in alternatives.values())
+            )
+
+        requested = count_if(lambda values: alternative_matches(values, lambda item: item.requested))
+        registered = count_if(alternative_registered)
+        alternative_count = sum(len(alternatives) for alternatives in grouped.values())
+        alternative_group_count = sum(1 for alternatives in grouped.values() if len(alternatives) > 1)
         return {
             "requirements_requested": requested,
-            "requirements_supported": count_if(lambda item: item.capability_supported is True),
-            "requirements_accessible": count_if(lambda item: item.access_authorized is True),
-            "requirements_returned": count_if(lambda item: item.returned),
+            "requirements_supported": count_if(lambda values: alternative_matches(values, lambda item: item.capability_supported is True)),
+            "requirements_accessible": count_if(lambda values: alternative_matches(values, lambda item: item.access_authorized is True)),
+            "requirements_returned": count_if(lambda values: alternative_matches(values, lambda item: item.returned)),
             "requirements_registered": registered,
-            "requirements_with_known_gaps": count_if(lambda item: bool(item.reason_codes or item.limitations)),
-            "requirement_count": total,
+            "requirements_with_known_gaps": count_if(lambda values: alternative_matches(values, lambda item: bool(item.reason_codes or item.limitations))),
+            "requirement_count": len(grouped),
             "coverage_item_count": len(self.items),
+            "proof_alternative_group_count": alternative_group_count,
+            "proof_alternative_count": alternative_count,
             "registration_ratio": (registered / requested) if requested else 0.0,
         }
