@@ -296,10 +296,11 @@ class EvidenceAcquisitionService:
                 name = str(provider_name or "").strip()
                 if not name:
                     continue
-                key = (engine, canonical_provider_key(name))
+                key = (engine, canonical_provider_key(name, engine))
                 provider_registry.setdefault(
                     key,
                     {
+                        **identity_projection(name, engine),
                         "name": name,
                         "engine": engine,
                         "provider_type": (
