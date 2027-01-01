@@ -5590,11 +5590,18 @@ class ClaimMaterializationService:
         integrity controls remain fail-closed.
         """
         records = tuple(getattr(eligibility, "records", ()) or ())
+
+        def _token_value(value: Any) -> str:
+            return str(getattr(value, "value", value) or "").strip().upper().replace("-", "_")
+
         registry = self.proof_alternative_registry
         if registry is None:
             # Background materialization runs in a different worker/process from
-            # the IEC request. Rebuild only from fingerprint-verified contracts
-            # persisted in trusted Registry source-native descriptors.
+            # the IEC request. Rebuild the approved registry from fingerprint-
+            # verified contracts carried by trusted source-native descriptors.
+            # Each acquired observation carries the full request's approved
+            # proof registry, not just the selected alternative. That preserves
+            # empty mandatory groups when another group returned evidence.
             from app.services.claim_operations_v2.proof_alternative_registry import (
                 ProofAlternative,
                 ProofAlternativeRegistry,
@@ -5610,29 +5617,67 @@ class ClaimMaterializationService:
                 )
                 if not isinstance(descriptor, Mapping):
                     continue
-                payload = descriptor.get("proof_alternative_contract")
-                if payload is None:
+                selected_payload = descriptor.get("proof_alternative_contract")
+                if selected_payload is None:
                     continue
-                alternative = ProofAlternative.from_payload(payload)
+                selected_alternative = ProofAlternative.from_payload(selected_payload)
                 if (
-                    alternative.alternative_id != str(descriptor.get("proof_alternative_id") or "")
-                    or alternative.group_id != str(descriptor.get("proof_alternative_group_id") or "")
-                    or alternative.source_profile_id != descriptor.get("source_profile_id")
-                    or alternative.source_evidence_profile_version != descriptor.get("source_evidence_profile_version")
-                    or alternative.source_schema_version != descriptor.get("source_schema_version")
-                    or alternative.source_adapter_ref != descriptor.get("source_adapter_ref")
-                    or alternative.source_adapter_family != _token_value(descriptor.get("source_adapter_family"))
+                    selected_alternative.alternative_id != str(descriptor.get("proof_alternative_id") or "")
+                    or selected_alternative.group_id != str(descriptor.get("proof_alternative_group_id") or "")
+                    or selected_alternative.source_profile_id != descriptor.get("source_profile_id")
+                    or selected_alternative.source_evidence_profile_version != descriptor.get("source_evidence_profile_version")
+                    or selected_alternative.source_schema_version != descriptor.get("source_schema_version")
+                    or selected_alternative.source_adapter_ref != descriptor.get("source_adapter_ref")
+                    or selected_alternative.source_adapter_family != _token_value(descriptor.get("source_adapter_family"))
                 ):
                     raise ProofAlternativeRegistryError(
                         "persisted proof contract does not match its trusted source-native descriptor"
                     )
-                previous = by_id.get(alternative.alternative_id)
-                if previous is not None and previous.fingerprint != alternative.fingerprint:
-                    raise ProofAlternativeRegistryError(
-                        "conflicting persisted contracts share one proof alternative ID"
+
+                registry_payloads = descriptor.get("proof_alternative_registry_contracts")
+                if registry_payloads is None:
+                    # Backward compatibility for existing observations: only
+                    # their selected alternative is known, so no absent group
+                    # can be inferred from an incomplete historical descriptor.
+                    expected_alternatives = (selected_alternative,)
+                else:
+                    if (
+                        not isinstance(registry_payloads, (list, tuple))
+                        or not registry_payloads
+                        or len(registry_payloads) > 500
+                    ):
+                        raise ProofAlternativeRegistryError(
+                            "persisted proof alternative registry contracts are malformed or exceed the active limit"
+                        )
+                    expected_alternatives = tuple(
+                        ProofAlternative.from_payload(payload)
+                        for payload in registry_payloads
                     )
-                by_id[alternative.alternative_id] = alternative
-                versions.add(alternative.registry_version)
+                    if not any(
+                        item.alternative_id == selected_alternative.alternative_id
+                        and item.fingerprint == selected_alternative.fingerprint
+                        for item in expected_alternatives
+                    ):
+                        raise ProofAlternativeRegistryError(
+                            "selected proof contract is not present in its persisted approved registry"
+                        )
+                    if any(
+                        item.registry_version != selected_alternative.registry_version
+                        or item.claim_type != selected_alternative.claim_type
+                        for item in expected_alternatives
+                    ):
+                        raise ProofAlternativeRegistryError(
+                            "one acquired request cannot persist mixed proof registry versions or claim types"
+                        )
+
+                for alternative in expected_alternatives:
+                    previous = by_id.get(alternative.alternative_id)
+                    if previous is not None and previous.fingerprint != alternative.fingerprint:
+                        raise ProofAlternativeRegistryError(
+                            "conflicting persisted contracts share one proof alternative ID"
+                        )
+                    by_id[alternative.alternative_id] = alternative
+                    versions.add(alternative.registry_version)
             if not by_id:
                 return {}
             if len(versions) != 1:
@@ -5656,9 +5701,6 @@ class ClaimMaterializationService:
         results: dict[str, dict[str, Any]] = {}
 
         def _token(value: Any) -> str:
-            return str(getattr(value, "value", value) or "").strip().upper().replace("-", "_")
-
-        def _token_value(value: Any) -> str:
             return str(getattr(value, "value", value) or "").strip().upper().replace("-", "_")
 
         def _single(values: Sequence[Any]) -> Any:
