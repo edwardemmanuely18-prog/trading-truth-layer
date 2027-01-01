@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from typing import Dict, Optional
+from collections.abc import Mapping
 
 from .base_engine import AcquisitionEngine
 
@@ -444,17 +445,29 @@ class EvidenceAcquisitionRuntime:
         self._provider_registry.clear()
 
         for engine in self._engines.values():
+            providers = getattr(engine, "providers", ())
+            if callable(providers):
+                providers = providers()
 
-            for provider in engine.providers:
+            engine_name = self._engine_name(engine)
+            if isinstance(providers, Mapping):
+                provider_items = list(providers.items())
+            else:
+                provider_items = [(None, item) for item in (providers or ())]
+
+            for registered_name, provider in provider_items:
+                provider_name = getattr(provider, "provider_name", None)
+                if provider_name is None:
+                    provider_name = getattr(provider, "name", None)
+                if callable(provider_name):
+                    provider_name = provider_name()
+                if provider_name is None:
+                    provider_name = registered_name if registered_name is not None else provider
 
                 self.register_provider(
-
-                    name=provider,
-
-                    engine=self._engine_name(engine),
-
+                    name=str(provider_name),
+                    engine=engine_name,
                     provider=provider,
-
                 )
 
 
