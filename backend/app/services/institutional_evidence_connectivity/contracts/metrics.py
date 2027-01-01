@@ -91,6 +91,8 @@ class SourceMetric:
     proof_alternative_id: str | None = None
     # SHA-256 computed by the IEC parser from the validated source metric contract.
     source_native_payload_hash: str | None = None
+    proof_integrity_valid: bool = False
+    proof_alternative_contract: dict[str, Any] | None = None
     source_native_payload: dict[str, Any] = field(default_factory=dict)
     # Canonical institutional runtime/deployment environment, separate from
     # trading-account environment. UNKNOWN is explicit when the source does not
@@ -159,6 +161,29 @@ class SourceMetric:
             if len(digest) != 64 or any(char not in "0123456789abcdefABCDEF" for char in digest):
                 raise ContractValidationError("source metric payload hash must be a 64-character SHA-256 digest")
             object.__setattr__(self, "source_native_payload_hash", digest.lower())
+        if not isinstance(self.proof_integrity_valid, bool):
+            raise ContractValidationError("source metric proof_integrity_valid must be a boolean")
+        if self.proof_alternative_contract is not None:
+            if not isinstance(self.proof_alternative_contract, dict):
+                raise ContractValidationError("source metric proof alternative contract must be an object")
+            assert_no_secret_material(
+                self.proof_alternative_contract,
+                field_name="source_metric.proof_alternative_contract",
+            )
+            from app.services.claim_operations_v2.proof_alternative_registry import ProofAlternative
+            try:
+                proof_contract = ProofAlternative.from_payload(self.proof_alternative_contract)
+            except Exception as exc:
+                raise ContractValidationError("source metric proof alternative contract is invalid") from exc
+            if (
+                proof_contract.alternative_id != self.proof_alternative_id
+                or proof_contract.group_id != self.proof_alternative_group_id
+                or proof_contract.source_profile_id != self.source_profile_id
+                or proof_contract.source_evidence_profile_version != self.source_evidence_profile_version
+                or proof_contract.source_schema_version != self.source_schema_version
+                or proof_contract.source_adapter_ref != self.source_adapter_ref
+            ):
+                raise ContractValidationError("source metric proof contract does not match its source qualification")
         if bool(self.proof_alternative_group_id) != bool(self.proof_alternative_id):
             raise ContractValidationError("source metric proof group and alternative IDs must be supplied together")
         if self.proof_alternative_id is not None:
