@@ -319,6 +319,7 @@ BEGIN
     (OLD.status='PENDING_APPROVAL' AND NEW.status IN ('APPROVED','REJECTED','REVALIDATION_REQUIRED','CANCELLED'))
     OR (OLD.status='APPROVED' AND NEW.status IN ('EXECUTED','EXECUTION_BLOCKED','REVALIDATION_REQUIRED','CANCELLED'))
     OR (OLD.status='EXECUTION_BLOCKED' AND NEW.status IN ('EXECUTED','REVALIDATION_REQUIRED','CANCELLED'))
+    OR (OLD.status='REVALIDATION_REQUIRED' AND NEW.status='CANCELLED')
   ) THEN
     RAISE EXCEPTION 'DG-10 invalid disposition lifecycle transition: % -> %',OLD.status,NEW.status;
   END IF;
@@ -387,6 +388,12 @@ BEGIN
     ) THEN RAISE EXCEPTION 'DG-10 disposition adapter is not active'; END IF;
   END IF;
   IF NEW.status='EXECUTED' THEN
+    IF NOT EXISTS (
+      SELECT 1 FROM public.ttl_dg_disposition_adapters_v2 a
+      WHERE a.adapter_key=NEW.adapter_key AND a.record_type_code=NEW.record_type_code
+        AND a.source_relation=NEW.source_relation AND a.adapter_version=NEW.adapter_version
+        AND a.contract_sha256=NEW.adapter_contract_sha256 AND a.status='ACTIVE'
+    ) THEN RAISE EXCEPTION 'DG-10 source-specific disposition adapter is not active'; END IF;
     IF OLD.status NOT IN ('APPROVED','EXECUTION_BLOCKED')
        OR NEW.approval_expires_at<=clock_timestamp() THEN
       RAISE EXCEPTION 'DG-10 approval is expired or not in an executable state';
