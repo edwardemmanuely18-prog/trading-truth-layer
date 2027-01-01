@@ -146,8 +146,6 @@ class InstitutionalRawEvidenceAdapter:
                 # same native source observation in the Evidence Registry.
                 "source_system_id": source_system_id,
                 "source_schema_version": source_schema_version,
-                "source_profile_id": str(source_profile_id).strip() if source_profile_id is not None else None,
-                "source_evidence_profile_version": source_evidence_profile_version,
                 # Canonical environment is part of evidence identity. Preserve the
                 # source's free-form environment label in lineage only so label
                 # spelling changes do not create duplicate observations.
@@ -160,6 +158,12 @@ class InstitutionalRawEvidenceAdapter:
                 "fields": fields_doc,
                 "raw_payload_hash": source_raw_hash,
             }
+            # Keep legacy evidence hashes byte-for-byte stable when no
+            # ProviderEvidenceProfile is selected. Profile identity/revision
+            # become part of the observation identity only for qualified proofs.
+            if source_profile_id is not None:
+                identity_material["source_profile_id"] = str(source_profile_id).strip()
+                identity_material["source_evidence_profile_version"] = source_evidence_profile_version
             evidence_hash = hashlib.sha256(_json(identity_material).encode("utf-8")).hexdigest()
             payload_size = len(source_raw_text.encode("utf-8"))
             lineage = {
