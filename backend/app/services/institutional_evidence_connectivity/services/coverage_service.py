@@ -89,6 +89,11 @@ class CoverageService:
                     limitations=outcome.limitations + route_result.limitations,
                     source_node_id=route_result.source_node_id,
                     route_id=route_result.route_id,
+                    proof_alternative_group_id=requirement.proof_alternative_group_id,
+                    proof_alternative_id=requirement.proof_alternative_id,
+                    minimum_independent_sources=requirement.minimum_independent_sources,
+                    source_metric_policy=requirement.source_metric_policy.value,
+                    required_source_metric_keys=requirement.accepted_source_metric_keys,
                 ))
         # Every requested requirement appears in coverage, including requirements for
         # which no authorized route/result exists. Missing acquisition is not invisible.
@@ -122,6 +127,11 @@ class CoverageService:
                 requirement_scope=requirement.scope,
                 reason_codes=reasons,
                 limitations=("NO_ACQUISITION_RESULT_AVAILABLE_FOR_REQUIREMENT",),
+                proof_alternative_group_id=requirement.proof_alternative_group_id,
+                proof_alternative_id=requirement.proof_alternative_id,
+                minimum_independent_sources=requirement.minimum_independent_sources,
+                source_metric_policy=requirement.source_metric_policy.value,
+                required_source_metric_keys=requirement.accepted_source_metric_keys,
             ))
         return tuple(items)
 
@@ -152,6 +162,11 @@ class CoverageService:
         source_node_id: str | None = None,
         route_id: str | None = None,
         registered_source_metric_refs: tuple[str, ...] = (),
+        proof_alternative_group_id: str | None = None,
+        proof_alternative_id: str | None = None,
+        minimum_independent_sources: int = 1,
+        source_metric_policy: str = "RAW_EVIDENCE_REQUIRED",
+        required_source_metric_keys: tuple[str, ...] = (),
     ) -> CoverageItem:
         return CoverageItem(
             requirement_id=requirement_id,
@@ -178,4 +193,9 @@ class CoverageService:
             returned_scope=returned_scope or {},
             source_node_id=source_node_id,
             route_id=route_id,
+            proof_alternative_group_id=proof_alternative_group_id,
+            proof_alternative_id=proof_alternative_id,
+            minimum_independent_sources=minimum_independent_sources,
+            source_metric_policy=source_metric_policy,
+            required_source_metric_keys=required_source_metric_keys,
         )
