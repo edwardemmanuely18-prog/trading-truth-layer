@@ -70,6 +70,22 @@ def test_wrong_environment_rejects_canonical_mapping():
     assert descriptor.get("canonical_metric_key") is None
 
 
+def test_source_profile_selector_disambiguates_identical_native_metric_contracts():
+    expected = describe_source_metric(
+        _metric(source_profile_id="institution-a-profile"),
+        mapping_rules=(_rule(source_profile_id="institution-a-profile"),),
+    )
+    other_profile = describe_source_metric(
+        _metric(source_profile_id="institution-b-profile"),
+        mapping_rules=(_rule(source_profile_id="institution-a-profile"),),
+    )
+
+    assert expected["mapping_status"] == "APPROVED"
+    assert expected["canonical_metric_key"] == "gateway_availability_ratio"
+    assert other_profile["mapping_status"] == "UNMAPPED"
+    assert other_profile.get("canonical_metric_key") is None
+
+
 def test_adding_mapping_key_preserves_legacy_fingerprints_and_versions_target():
     common = {
         "source_adapter_family": "INSTITUTIONAL_SOURCE_ADAPTER",
