@@ -325,14 +325,10 @@ def sources(
     connections = projection.get("workspace_connections", [])
     definitions = projection.get("provider_definitions", [])
     def normalized_engine(value: Any) -> str:
-        key = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
-        return {
-            "desktop": "desktop_trading",
-            "desktop_trading_engine": "desktop_trading",
-            "gateway_engine": "gateway",
-            "gateway_trading_engine": "gateway",
-            "financial_engine": "financial",
-        }.get(key, key)
+        canonical = normalize_engine_key(value)
+        if canonical:
+            return canonical
+        return str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
 
     def normalized_provider(value: Any) -> str:
         key = "".join(character for character in str(value or "").casefold() if character.isalnum())
