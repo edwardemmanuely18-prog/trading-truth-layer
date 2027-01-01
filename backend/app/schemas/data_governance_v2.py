@@ -279,7 +279,7 @@ class DispositionRequestCreate(BaseModel):
     def validate_disposition_request_text(self):
         if len(self.idempotency_key) < 16 or len(self.request_reason) < 10:
             raise ValueError("A strong idempotency key and substantive reason are required.")
-        if "\\x00" in self.idempotency_key or "\\x00" in self.request_reason or "\\x00" in self.legal_basis_reference:
+        if "\x00" in self.idempotency_key or "\x00" in self.request_reason or "\x00" in self.legal_basis_reference:
             raise ValueError("Disposition request text must not contain NUL characters.")
         return self
 
