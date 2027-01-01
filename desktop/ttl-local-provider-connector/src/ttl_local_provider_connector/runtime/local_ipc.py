@@ -465,9 +465,11 @@ class _ThreadedIPCServer(socketserver.ThreadingTCPServer):
         if not self.ipc_owner._slots.acquire(blocking=False):  # type: ignore[attr-defined]
             self.shutdown_request(request)
             return
+        self.ipc_owner._handler_started()  # type: ignore[attr-defined]
         try:
             super().process_request(request, client_address)
         except Exception:
+            self.ipc_owner._handler_finished()  # type: ignore[attr-defined]
             self.ipc_owner._slots.release()  # type: ignore[attr-defined]
             raise
 
@@ -478,6 +480,7 @@ class _ThreadedIPCServer(socketserver.ThreadingTCPServer):
             self.handle_error(request, client_address)
         finally:
             self.shutdown_request(request)
+            self.ipc_owner._handler_finished()  # type: ignore[attr-defined]
             self.ipc_owner._slots.release()  # type: ignore[attr-defined]
 
 
@@ -506,6 +509,8 @@ class LocalIPCServer:
         self._secret = _secret_bytes(secret)
         self.endpoint_file = Path(endpoint_file or default_ibkr_endpoint_file())
         self._slots = threading.BoundedSemaphore(max_concurrent_clients)
+        self._handler_condition = threading.Condition()
+        self._active_handlers = 0
         self._lock = threading.RLock()
         self._server: _ThreadedIPCServer | None = None
         self._thread: threading.Thread | None = None
@@ -519,6 +524,26 @@ class LocalIPCServer:
     def is_running(self) -> bool:
         with self._lock:
             return self._server is not None and not self._closed
+
+    def _handler_started(self) -> None:
+        with self._handler_condition:
+            self._active_handlers += 1
+
+    def _handler_finished(self) -> None:
+        with self._handler_condition:
+            self._active_handlers = max(0, self._active_handlers - 1)
+            self._handler_condition.notify_all()
+
+    def _wait_for_handlers(self, timeout_seconds: float = 50.0) -> bool:
+        deadline = threading.Event()
+        end = __import__("time").monotonic() + timeout_seconds
+        with self._handler_condition:
+            while self._active_handlers:
+                remaining = end - __import__("time").monotonic()
+                if remaining <= 0:
+                    return False
+                self._handler_condition.wait(timeout=min(remaining, 0.5))
+            return True
 
     def _acquire_instance_lock(self) -> None:
         _ensure_private_directory(self._lock_file.parent)
@@ -732,10 +757,17 @@ class LocalIPCServer:
             self._server = None
             self._thread = None
         if server is not None:
+            # Stop accepting new sessions before waiting for already-authenticated
+            # diagnostic operations to finish. The Bridge closes its IBKR adapter
+            # only after this bounded drain returns.
             server.shutdown()
             server.server_close()
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=3.0)
+        if not self._wait_for_handlers():
+            # Keep the endpoint and instance lock so another Bridge process
+            # cannot take ownership while an old handler may still be active.
+            raise LocalIPCError("ipc_shutdown_active_requests")
         try:
             record = read_verified_endpoint(self.endpoint_file, secret=self._secret)
             if record.get("instance_id") == self._instance_id:
