@@ -279,20 +279,33 @@ class RoutePlanner:
                 unrouteable.append(requirement.requirement_id)
 
         # Proof alternatives are OR branches of one semantic obligation.
-        # Keep all successful alternative routes, but do not report an individual
-        # branch as unrouteable when another approved branch has a valid route.
-        routes_by_requirement = {route.requirement_id for route in routes}
+        # A branch is routeable only when it meets its own minimum independent
+        # route count. allow_partial_results may return partial acquisitions for
+        # diagnostics, but a partial branch must never satisfy the OR group.
+        requirements_by_id = {item.requirement_id: item for item in request.requirements}
+        source_ids_by_requirement: dict[str, set[str]] = {}
+        for route in routes:
+            source_ids_by_requirement.setdefault(route.requirement_id, set()).add(route.source_node_id)
+
         alternative_groups: dict[str, set[str]] = {}
         for requirement in request.requirements:
             if requirement.proof_alternative_group_id:
                 alternative_groups.setdefault(requirement.proof_alternative_group_id, set()).add(requirement.requirement_id)
-        unrouteable_set = set(unrouteable)
-        routeable_requirement_ids = routes_by_requirement - unrouteable_set
-        routeable_groups = {
-            group_id
-            for group_id, requirement_ids in alternative_groups.items()
-            if requirement_ids & routeable_requirement_ids
-        }
+
+        routeable_groups: set[str] = set()
+        for group_id, requirement_ids in alternative_groups.items():
+            group_has_complete_branch = any(
+                len(source_ids_by_requirement.get(requirement_id, set()))
+                >= requirements_by_id[requirement_id].minimum_independent_sources
+                for requirement_id in requirement_ids
+            )
+            if group_has_complete_branch:
+                routeable_groups.add(group_id)
+            else:
+                # The semantic requirement is still unrouteable even when
+                # partial-result mode emitted one or more diagnostic routes.
+                unrouteable.extend(requirement_ids)
+
         if routeable_groups:
             routeable_alternative_ids = set().union(
                 *(alternative_groups[group_id] for group_id in routeable_groups)
