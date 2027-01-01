@@ -243,7 +243,10 @@ def read_verified_endpoint(
         record = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise LocalIPCError("ipc_endpoint_invalid") from exc
-    if not isinstance(record, dict):
+    if not isinstance(record, dict) or set(record) != {
+        "protocol_version", "endpoint_id", "instance_id", "host",
+        "port", "pid", "started_at", "mac",
+    }:
         raise LocalIPCError("ipc_endpoint_invalid")
     supplied_mac = record.get("mac")
     if not isinstance(supplied_mac, str) or not hmac.compare_digest(
@@ -262,6 +265,9 @@ def read_verified_endpoint(
     try:
         record["endpoint_id"] = str(uuid.UUID(str(record["endpoint_id"])))
         record["instance_id"] = str(uuid.UUID(str(record["instance_id"])))
+        started = datetime.fromisoformat(str(record["started_at"]).replace("Z", "+00:00"))
+        if started.utcoffset() is None or (datetime.now(timezone.utc) - started).total_seconds() > 24 * 60 * 60:
+            raise ValueError("endpoint age")
         pid = record["pid"]
         if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
             raise ValueError("pid")
@@ -385,6 +391,27 @@ class _ThreadedIPCServer(socketserver.ThreadingTCPServer):
     block_on_close = False
     request_queue_size = 16
 
+    def process_request(self, request: socket.socket, client_address: Any) -> None:
+        # Acquire before creating a thread, so unauthenticated clients cannot
+        # exhaust the process with unbounded ThreadingTCPServer handler threads.
+        if not self.ipc_owner._slots.acquire(blocking=False):  # type: ignore[attr-defined]
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self.ipc_owner._slots.release()  # type: ignore[attr-defined]
+            raise
+
+    def process_request_thread(self, request: socket.socket, client_address: Any) -> None:
+        try:
+            self.finish_request(request, client_address)
+        except Exception:
+            self.handle_error(request, client_address)
+        finally:
+            self.shutdown_request(request)
+            self.ipc_owner._slots.release()  # type: ignore[attr-defined]
+
 
 class _IPCRequestHandler(socketserver.BaseRequestHandler):
     def handle(self) -> None:
@@ -427,6 +454,8 @@ class LocalIPCServer:
 
     def _acquire_instance_lock(self) -> None:
         _ensure_private_directory(self._lock_file.parent)
+        if self._lock_file.is_symlink():
+            raise LocalIPCError("ipc_instance_lock_symlink_rejected")
         for _ in range(2):
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
             if hasattr(os, "O_NOFOLLOW"):
@@ -448,6 +477,8 @@ class LocalIPCServer:
                 return
             except FileExistsError:
                 try:
+                    if self._lock_file.is_symlink():
+                        raise LocalIPCError("ipc_instance_lock_symlink_rejected")
                     previous = json.loads(self._lock_file.read_text(encoding="utf-8"))
                     previous_pid = previous.get("pid") if isinstance(previous, dict) else None
                     if isinstance(previous_pid, bool) or not isinstance(previous_pid, int) or previous_pid <= 0:
@@ -515,8 +546,6 @@ class LocalIPCServer:
                 raise
 
     def _handle_connection(self, connection: socket.socket) -> None:
-        if not self._slots.acquire(blocking=False):
-            return
         try:
             self._serve_authenticated_request(connection)
         except LocalIPCError:
@@ -524,8 +553,6 @@ class LocalIPCServer:
             return
         except Exception:
             return
-        finally:
-            self._slots.release()
 
     def _serve_authenticated_request(self, connection: socket.socket) -> None:
         server_nonce = secrets.token_bytes(32)
@@ -687,8 +714,7 @@ class LocalIPCClient:
                 timeout=self.timeout_seconds,
             ) as connection:
                 connection.settimeout(IPC_SOCKET_TIMEOUT_SECONDS)
-                self._perform_handshake(connection, endpoint)
-                session_key = self._session_key
+                session_key = self._perform_handshake(connection, endpoint)
                 request = {
                     "schema_version": IPC_PROTOCOL_VERSION,
                     "message_type": "request",
@@ -713,9 +739,6 @@ class LocalIPCClient:
             raise
         except (OSError, TimeoutError) as exc:
             raise LocalIPCError("ipc_connection_failed") from exc
-        finally:
-            self._session_key = b""
-
         if set(response) != {
             "schema_version", "message_type", "request_id", "operation",
             "outcome", "result", "error_code",
@@ -735,7 +758,7 @@ class LocalIPCClient:
             raise LocalIPCError(code)
         return _validate_summary(operation, response.get("result"))
 
-    def _perform_handshake(self, connection: socket.socket, endpoint: Mapping[str, Any]) -> None:
+    def _perform_handshake(self, connection: socket.socket, endpoint: Mapping[str, Any]) -> bytes:
         hello = _receive_json_packet(connection, limit=IPC_MAX_HANDSHAKE_BYTES)
         if (
             hello.get("protocol_version") != IPC_PROTOCOL_VERSION
@@ -770,7 +793,7 @@ class LocalIPCClient:
         )
         if not hmac.compare_digest(str(server_message.get("server_proof", "")), expected):
             raise LocalIPCError("ipc_server_authentication_failed")
-        self._session_key = _derive_session_key(
+        return _derive_session_key(
             self._secret,
             server_nonce,
             client_nonce,
