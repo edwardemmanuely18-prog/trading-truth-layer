@@ -34,13 +34,20 @@ _SECRET_KEYS = frozenset({
 def _reject_secret_fields(value: Any, *, location: str = "parameters") -> None:
     if isinstance(value, Mapping):
         for raw_key, child in value.items():
-            key = re.sub(r"(?<!^)(?=[A-Z])", "_", str(raw_key).strip()).casefold().replace("-", "_")
-            if key in _SECRET_KEYS or key in {"mfa", "otp", "totp"} or key.endswith(("_password", "_secret", "_token", "_mfa_code", "_otp_code")):
+            # Compacting separators and case handles accessToken, APIKey,
+            # MfaCode and similarly named nested secret fields consistently.
+            key = re.sub(r"[^a-z0-9]", "", str(raw_key).casefold())
+            secret_fragments = (
+                "password", "passwd", "secret", "token", "apikey",
+                "authorization", "cookie", "privatekey", "mfacode",
+                "otpcode", "totpcode",
+            )
+            if key in {"mfa", "otp", "totp"} or any(part in key for part in secret_fragments):
                 raise WorkerProtocolError(
                     f"Raw credential field is not permitted in worker {location}."
                 )
             _reject_secret_fields(child, location=location)
-    elif isinstance(value, list):
+    elif isinstance(value, (list, tuple)):
         for child in value:
             _reject_secret_fields(child, location=location)
 
