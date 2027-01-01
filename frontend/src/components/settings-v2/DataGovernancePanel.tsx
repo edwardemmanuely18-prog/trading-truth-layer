@@ -771,7 +771,7 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
         ) : null}
       </section>
       <LegalHoldRegister workspaceId={workspaceId} />
-      {data ? <DataGovernanceArchiveDispositionPanel workspaceId={workspaceId} permissions={data.permissions} /> : null}
+      {data ? <DataGovernanceArchiveDispositionPanel key={workspaceId} workspaceId={workspaceId} permissions={data.permissions} /> : null}
     </div>
   );
 }
