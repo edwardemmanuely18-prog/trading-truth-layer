@@ -6,7 +6,7 @@ When different existing engines require different adapter bindings, callers shou
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Callable
 
 from ..contracts.capability import CapabilityProfile, SourceMetricCapability
@@ -31,6 +31,29 @@ def _date_value(value: Any) -> datetime | None:
         except ValueError:
             return None
     return None
+
+
+def _source_profile_validity_date(value: Any, *, field_name: str) -> datetime | None:
+    """Parse an explicit ProviderEvidenceProfile validity bound without fail-open coercion.
+
+    None means the source profile intentionally has no bound. Any supplied value
+    must be a timezone-aware datetime or ISO-8601 timestamp; malformed, blank,
+    naive or non-date values invalidate the profile.
+    """
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str) and value.strip():
+        try:
+            parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError(f"ProviderEvidenceProfile {field_name} is malformed") from exc
+    else:
+        raise ValueError(f"ProviderEvidenceProfile {field_name} must be a timezone-aware timestamp or null")
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError(f"ProviderEvidenceProfile {field_name} must be timezone-aware")
+    return parsed.astimezone(timezone.utc)
 
 
 def family_scoped_metric_declarations(
@@ -101,13 +124,51 @@ def capability_profiles_from_psc(
     *,
     source_node: SourceNode,
     adapter_ref_resolver: Callable[[str], str | None],
+    source_evidence_profile: Any | None = None,
 ) -> tuple[CapabilityProfile, ...]:
     """Project a PSC capability into explicit engine/adapter-specific IEC candidates.
 
     PSC remains authoritative for durable capability facts. The returned profiles are
     transient route-planning projections. Unsupported engines and engines without an
     adapter binding are omitted rather than silently routed through an assumed adapter.
+    Source-profile qualification is projected only from a separately loaded, persisted
+    ProviderEvidenceProfile that belongs to this exact workspace and PSC.
     """
+    source_profile_metadata: dict[str, Any] = {}
+    if source_evidence_profile is not None:
+        if (
+            getattr(source_evidence_profile, "workspace_id", None) != source_node.workspace_id
+            or str(getattr(source_evidence_profile, "psc_id", "") or "") != source_node.psc_id
+        ):
+            raise ValueError("ProviderEvidenceProfile must belong to the same workspace and PSC as the capability")
+        if getattr(source_evidence_profile, "active", False) is not True:
+            raise ValueError("inactive ProviderEvidenceProfile cannot qualify a proof alternative")
+        raw_version = getattr(source_evidence_profile, "version", None)
+        if isinstance(raw_version, bool) or not isinstance(raw_version, int) or raw_version < 1:
+            raise ValueError("ProviderEvidenceProfile version must be a positive integer")
+        now = datetime.now(timezone.utc)
+        effective_from = _source_profile_validity_date(
+            getattr(source_evidence_profile, "effective_from", None), field_name="effective_from"
+        )
+        effective_to = _source_profile_validity_date(
+            getattr(source_evidence_profile, "effective_to", None), field_name="effective_to"
+        )
+        if effective_from is not None and effective_to is not None and effective_from >= effective_to:
+            raise ValueError("ProviderEvidenceProfile validity interval is empty or inverted")
+        if effective_from is not None and effective_from > now:
+            raise ValueError("ProviderEvidenceProfile is not yet effective")
+        if effective_to is not None and effective_to <= now:
+            raise ValueError("ProviderEvidenceProfile has expired")
+        profile_id = str(getattr(source_evidence_profile, "profile_id", "") or "").strip()
+        schema_identity = str(getattr(source_evidence_profile, "schema_identity", "") or "").strip()
+        if not profile_id or not schema_identity:
+            raise ValueError("ProviderEvidenceProfile must declare a profile_id and exact schema_identity")
+        source_profile_metadata = {
+            "source_profile_id": profile_id,
+            "source_schema_version": schema_identity,
+            "source_evidence_profile_version": raw_version,
+        }
+
     basis_value = str(_enum_value(getattr(capability, "evidence_basis", None) or "UNKNOWN")).upper()
     # The PSC declaration vocabulary predates IEC's enum spelling. Normalize this
     # explicit institutional discovery label to the canonical evidence-basis enum.
@@ -245,6 +306,7 @@ def capability_profiles_from_psc(
                 "source_capability_key": base_id,
                 "dispatch_family": AcquisitionDispatchFamily.INSTITUTIONAL_SOURCE_ADAPTER.value,
                 "supported_operations": tuple(str(x) for x in (getattr(capability, "supported_operations", ()) or ())),
+                **source_profile_metadata,
             },
         ),)
 
@@ -285,6 +347,7 @@ def capability_profiles_from_psc(
                 "source_capability_key": base_id,
                 "supported_operations": tuple(str(x) for x in (getattr(capability, "supported_operations", ()) or ())),
                 "engine_adapter_binding": {engine: adapter_ref for engine in sorted(engine_names)},
+                **source_profile_metadata,
             },
         ))
     return tuple(projected)
@@ -295,10 +358,12 @@ def capability_profile_from_psc(
     *,
     source_node: SourceNode,
     adapter_ref_resolver: Callable[[str], str | None],
+    source_evidence_profile: Any | None = None,
 ) -> CapabilityProfile:
     """Single-profile convenience API; fails closed if PSC needs multiple adapters."""
     profiles = capability_profiles_from_psc(
-        capability, source_node=source_node, adapter_ref_resolver=adapter_ref_resolver
+        capability, source_node=source_node, adapter_ref_resolver=adapter_ref_resolver,
+        source_evidence_profile=source_evidence_profile,
     )
     if len(profiles) != 1:
         if not profiles:
