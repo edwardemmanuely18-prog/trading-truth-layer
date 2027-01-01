@@ -19,6 +19,7 @@ from .exceptions import (
     ProviderRegistrationError,
 )
 from .models import GatewayType
+from ..provider_identity import TransportIdentity, resolve_provider_identity
 
 
 # ============================================================================
