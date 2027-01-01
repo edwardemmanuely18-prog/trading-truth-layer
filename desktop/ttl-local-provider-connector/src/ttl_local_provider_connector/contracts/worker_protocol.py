@@ -27,7 +27,7 @@ _PROVIDER_ID = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _REFERENCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 _SECRET_KEYS = frozenset({
     "password", "secret", "access_token", "refresh_token", "bearer_token",
-    "authorization", "cookie", "private_key", "api_key", "apikey", "mfa_code", "mf a_code", "otp_code",
+    "authorization", "cookie", "private_key", "api_key", "apikey", "mfa_code", "otp_code", "totp_code",
 })
 
 
@@ -35,7 +35,7 @@ def _reject_secret_fields(value: Any, *, location: str = "parameters") -> None:
     if isinstance(value, Mapping):
         for raw_key, child in value.items():
             key = re.sub(r"(?<!^)(?=[A-Z])", "_", str(raw_key).strip()).casefold().replace("-", "_")
-            if key in _SECRET_KEYS or key.endswith(("_password", "_secret", "_token")):
+            if key in _SECRET_KEYS or key in {"mfa", "otp", "totp"} or key.endswith(("_password", "_secret", "_token", "_mfa_code", "_otp_code")):
                 raise WorkerProtocolError(
                     f"Raw credential field is not permitted in worker {location}."
                 )
@@ -74,15 +74,25 @@ class WorkerRequest:
             object.__setattr__(self, "request_id", str(uuid.UUID(self.request_id)))
         except (ValueError, TypeError, AttributeError) as exc:
             raise WorkerProtocolError("Worker request_id must be a UUID.") from exc
-        if not _PROVIDER_ID.fullmatch(str(self.provider_id or "")):
+        if not isinstance(self.provider_id, str) or not _PROVIDER_ID.fullmatch(self.provider_id):
             raise WorkerProtocolError("Worker provider_id is invalid.")
+        if not isinstance(self.operation, str):
+            raise WorkerProtocolError("Worker operation is invalid.")
+        if not isinstance(self.environment, str):
+            raise WorkerProtocolError("Worker environment is invalid.")
+        if not isinstance(self.credential_refs, (tuple, list)):
+            raise WorkerProtocolError("Worker credential_refs must be a sequence.")
+        if not isinstance(self.evidence_categories, (tuple, list)):
+            raise WorkerProtocolError("Worker evidence_categories must be a sequence.")
+        if self.parameters is not None and not isinstance(self.parameters, Mapping):
+            raise WorkerProtocolError("Worker parameters must be a JSON object.")
         if self.operation not in ALLOWED_OPERATIONS:
             raise WorkerProtocolError("Worker operation is not in the read-only allowlist.")
         if self.environment not in ALLOWED_ENVIRONMENTS:
             raise WorkerProtocolError("Worker environment must be demo or live.")
         if not _REFERENCE.fullmatch(str(self.connection_ref or "")):
             raise WorkerProtocolError("Worker connection_ref is invalid.")
-        if self.account_ref is not None and not _REFERENCE.fullmatch(self.account_ref):
+        if self.account_ref is not None and (not isinstance(self.account_ref, str) or not _REFERENCE.fullmatch(self.account_ref)):
             raise WorkerProtocolError("Worker account_ref is invalid.")
         if len(self.credential_refs) > MAX_CREDENTIAL_REFS:
             raise WorkerProtocolError("Worker credential reference count exceeds its limit.")
@@ -131,8 +141,16 @@ class WorkerResponse:
             object.__setattr__(self, "request_id", str(uuid.UUID(self.request_id)))
         except (ValueError, TypeError, AttributeError) as exc:
             raise WorkerProtocolError("Worker response request_id must be a UUID.") from exc
-        if not _PROVIDER_ID.fullmatch(str(self.provider_id or "")):
+        if not isinstance(self.provider_id, str) or not _PROVIDER_ID.fullmatch(self.provider_id):
             raise WorkerProtocolError("Worker response provider_id is invalid.")
+        if not isinstance(self.operation, str):
+            raise WorkerProtocolError("Worker response operation is invalid.")
+        if not isinstance(self.outcome, str):
+            raise WorkerProtocolError("Worker response outcome is invalid.")
+        if not isinstance(self.evidence_refs, (tuple, list)):
+            raise WorkerProtocolError("Worker response evidence_refs must be a sequence.")
+        if self.result is not None and not isinstance(self.result, Mapping):
+            raise WorkerProtocolError("Worker response result must be a JSON object.")
         if self.operation not in ALLOWED_OPERATIONS:
             raise WorkerProtocolError("Worker response operation is invalid.")
         if self.outcome not in {"succeeded", "failed", "unsupported", "authorization_required"}:
@@ -140,7 +158,9 @@ class WorkerResponse:
         if not isinstance(self.completed_at, str) or not self.completed_at.strip() or len(self.completed_at) > 64:
             raise WorkerProtocolError("Worker response completed_at is invalid.")
         try:
-            datetime.fromisoformat(self.completed_at.replace("Z", "+00:00"))
+            timestamp = datetime.fromisoformat(self.completed_at.replace("Z", "+00:00"))
+            if timestamp.utcoffset() is None:
+                raise ValueError("timezone offset required")
         except ValueError as exc:
             raise WorkerProtocolError("Worker response completed_at must be ISO 8601.") from exc
         if not isinstance(self.verified, bool):
@@ -253,4 +273,3 @@ def decode_frame(frame: bytes) -> dict[str, Any]:
         error_code=value.get("error_code"),
         result=result,
     ).to_dict()
-    return value
