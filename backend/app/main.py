@@ -278,7 +278,8 @@ if SENTRY_DSN:
 # =========================
 app = FastAPI(title="Trading Truth Layer API")
 _emit_startup_memory("fastapi_app_initialized")
-app = FastAPI(title="Trading Truth Layer API")
+from app.process_memory_diagnostics import ProcessMemoryRequestTelemetryMiddleware
+app.add_middleware(ProcessMemoryRequestTelemetryMiddleware)
 
 # TEMPORARY DSH-02E: request-scoped timing for the Dashboard overview route only.
 from app.services.dashboard_v2.diagnostics import DashboardDiagnosticsMiddleware
