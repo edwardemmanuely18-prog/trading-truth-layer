@@ -2903,6 +2903,23 @@
     },
     {
       "method": "GET",
+      "path": "/api/workspaces/{workspace_id}/claims/{claim_id}/ucs/materialize/latest-status",
+      "module": "app.api.routes.claim_operations_v2",
+      "endpoint": "get_latest_ucs_claim_materialization_status",
+      "router_alias": "router",
+      "source_file": "app/api/routes/claim_operations_v2.py",
+      "dependencies": [
+        "require_ucs_workspace_access"
+      ],
+      "policy_id": null,
+      "required_domain": "claim_operations",
+      "minimum_level": "read_only",
+      "security_class": "workspace_user",
+      "coverage_status": "existing_v2_dependency_review",
+      "route_id": "GET|/api/workspaces/{workspace_id}/claims/{claim_id}/ucs/materialize/latest-status|app.api.routes.claim_operations_v2.get_latest_ucs_claim_materialization_status"
+    },
+    {
+      "method": "GET",
       "path": "/api/workspaces/{workspace_id}/claims/ucs",
       "module": "app.api.routes.claim_operations_v2",
       "endpoint": "list_ucs_claims",
