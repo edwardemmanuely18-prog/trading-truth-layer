@@ -415,6 +415,17 @@ class EvidenceAcquisitionRuntime:
     # Provider Discovery
     # ============================================================
 
+    @staticmethod
+    def _engine_name(engine: object) -> str:
+        value = getattr(engine, "name", None)
+        if callable(value):
+            value = value()
+        if value is None or not str(value).strip():
+            raise ValueError(
+                f"Acquisition engine '{engine.__class__.__name__}' has no name."
+            )
+        return str(value).strip()
+
     def _discover_providers(self) -> None:
         """
         Discover providers exposed by every registered
@@ -439,7 +450,7 @@ class EvidenceAcquisitionRuntime:
 
                     name=provider,
 
-                    engine=engine.name,
+                    engine=self._engine_name(engine),
 
                     provider=provider,
 
