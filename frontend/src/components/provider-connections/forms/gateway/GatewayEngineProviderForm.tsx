@@ -45,21 +45,9 @@ const ALIASES: Record<string, string> = {
     kraken: "kraken",
     "kraken spot": "kraken",
 
-    tws: "tws",
-    "trader workstation": "tws",
-    "trader workstation (tws)": "tws",
-
-    rest: "rest",
-    "rest api": "rest",
-
-    websocket: "websocket",
-    "websocket api": "websocket",
-
-    grpc: "grpc",
-    "grpc services": "grpc",
-
-    openapi: "openapi",
-    "openapi services": "openapi",
+    tws: "interactive_brokers",
+    "trader workstation": "interactive_brokers",
+    "trader workstation (tws)": "interactive_brokers",
 };
 
 export function getGatewayProviderFormDefinition(
