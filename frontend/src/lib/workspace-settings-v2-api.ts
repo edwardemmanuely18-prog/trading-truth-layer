@@ -50,6 +50,7 @@ export type WorkspaceSettingsV2Overview = {
     read_settings_audit: boolean;
     read_institutional_profile: boolean;
     manage_institutional_profile: boolean;
+    manage_public_trust: boolean;
   };
   activity: {
     settings_change_history_visible: boolean;
@@ -75,6 +76,44 @@ export type WorkspaceSettingsV2Overview = {
     workspace_lifecycle: string;
   };
 };
+
+export type WorkspacePublicTrustPreferences = {
+  workspace_id: number;
+  public_profile_publication: boolean;
+  public_reports_and_certificates: boolean;
+  registered_recipient_file_distribution: boolean;
+  public_artifact_verification: boolean;
+  version: number;
+  updated_at: string | null;
+  updated_by_user_id: number | null;
+  can_manage: boolean;
+};
+
+export type WorkspacePublicTrustPreferencesUpdate = {
+  expected_version: number;
+  change_reason: string;
+  public_profile_publication?: boolean;
+  public_reports_and_certificates?: boolean;
+  registered_recipient_file_distribution?: boolean;
+  public_artifact_verification?: boolean;
+};
+
+export function getWorkspacePublicTrustPreferences(workspaceId: number): Promise<WorkspacePublicTrustPreferences> {
+  return apiFetch<WorkspacePublicTrustPreferences>(
+    `/workspaces/${workspaceId}/settings/v2/public-trust`,
+    { cache: "no-store" },
+  );
+}
+
+export function updateWorkspacePublicTrustPreferences(
+  workspaceId: number,
+  payload: WorkspacePublicTrustPreferencesUpdate,
+): Promise<WorkspacePublicTrustPreferences> {
+  return apiFetch<WorkspacePublicTrustPreferences>(
+    `/workspaces/${workspaceId}/settings/v2/public-trust`,
+    { method: "PATCH", body: JSON.stringify(payload) },
+  );
+}
 
 export type WorkspaceIdentityUpdateV2 = {
   expected_updated_at: string;

@@ -247,7 +247,7 @@ def build_settings_overview(
             "workspace_identity": "operational",
             "institutional_profile": "operational",
             "regional_reporting": "operational",
-            "public_trust_preferences": "operational",
+            "public_trust_preferences": "partial",
             "notifications": "operational",
             "data_governance": "operational",
             "workspace_lifecycle": "operational",
