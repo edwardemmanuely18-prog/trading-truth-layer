@@ -451,8 +451,10 @@ class WorkerProcessHost:
         while True:
             chunk = await process.stderr.read(_STDERR_DRAIN_CHUNK)
             if not chunk:
-                return min(total + 0, _MAX_STDERR_BYTES)
-            total = min(total + len(chunk), _MAX_STDERR_BYTES)
+                return total
+            total += len(chunk)
+            if total > _MAX_STDERR_BYTES:
+                raise WorkerExecutionError("worker_stderr_limit_exceeded")
 
     @staticmethod
     async def _terminate(process: asyncio.subprocess.Process) -> None:
