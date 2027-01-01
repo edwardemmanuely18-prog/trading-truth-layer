@@ -338,11 +338,15 @@ def sources(
             "ibkr": "interactivebrokers",
         }.get(key, key)
 
+    def connection_identity_key(item: dict[str, Any]) -> tuple[str, str, str]:
+        engine = normalized_engine(item.get("engine"))
+        provider_id = str(item.get("provider_id") or "").strip()
+        if provider_id:
+            return ("provider_id", engine, provider_id)
+        return ("legacy_name", engine, normalized_provider(item.get("provider")))
+
     connection_by_key = {
-        (
-            normalized_engine(item.get("engine")),
-            normalized_provider(item.get("provider")),
-        ): item
+        connection_identity_key(item): item
         for item in connections
     }
 
@@ -352,10 +356,17 @@ def sources(
         name = str(definition.get("name") or "").strip()
         if not name:
             continue
-        aggregate = connection_by_key.get(
-            (engine, normalized_provider(name)),
-            {},
+        identity_key = (
+            ("provider_id", engine, str(definition.get("provider_id")))
+            if definition.get("provider_id")
+            else ("legacy_name", engine, normalized_provider(name))
         )
+        aggregate = connection_by_key.get(identity_key, {})
+        if not aggregate and not definition.get("provider_id"):
+            aggregate = connection_by_key.get(
+                ("legacy_name", engine, normalized_provider(name)),
+                {},
+            )
         configured = int(aggregate.get("configured_connections") or 0)
         connected = int(aggregate.get("connected_connections") or 0)
         healthy = int(aggregate.get("healthy_connections") or 0)
@@ -363,6 +374,14 @@ def sources(
         result.append({
             "name": name,
             "engine": engine,
+            "provider_id": definition.get("provider_id"),
+            "identity_kind": definition.get("identity_kind", "provider"),
+            "transport_id": definition.get("transport_id"),
+            "engine_id": definition.get("engine_id"),
+            "target": definition.get("target"),
+            "maturity": definition.get("maturity", "legacy_unclassified"),
+            "pack": definition.get("pack"),
+            "legacy_provider_code": definition.get("legacy_provider_code"),
             "provider_type": definition.get("provider_type", "Provider"),
             "catalogue_registered": bool(definition.get("catalogue_registered", False)),
             "registry_registered": bool(definition.get("registry_registered", False)),
