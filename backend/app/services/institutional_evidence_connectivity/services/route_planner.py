@@ -98,6 +98,25 @@ class RoutePlanner:
                 matching = [cap for cap in capability_by_source.get(source.source_node_id, ())
                             if cap.psc_id == source.psc_id
                             and requirement.evidence_family in cap.evidence_families]
+                if requirement.proof_alternative_id:
+                    # A source-qualified proof alternative may use only the exact
+                    # approved adapter binding declared by its mapping. A different
+                    # compatible capability is not an acceptable substitute.
+                    from ..contracts.common import AcquisitionDispatchFamily
+                    expected_adapter_ref = str(requirement.source_adapter_ref or "").strip()
+                    matching = [
+                        cap for cap in matching
+                        if expected_adapter_ref
+                        and str(cap.metadata.get("adapter_ref") or "").strip() == expected_adapter_ref
+                        and cap.dispatch_family == AcquisitionDispatchFamily.INSTITUTIONAL_SOURCE_ADAPTER
+                    ]
+                    if not matching:
+                        rejections.append(RouteRejection(
+                            requirement.requirement_id,
+                            source.source_node_id,
+                            ("PROOF_ALTERNATIVE_ADAPTER_BINDING_MISMATCH",),
+                        ))
+                        continue
                 if not matching:
                     rejections.append(RouteRejection(requirement.requirement_id, source.source_node_id, ("NO_MATCHING_CAPABILITY_PROFILE",)))
                     continue
