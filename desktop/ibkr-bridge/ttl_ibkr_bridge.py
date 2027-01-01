@@ -191,6 +191,7 @@ class TTLIBKRBridge:
         self.stop_event = threading.Event()
         self.session_lock = threading.Lock()
         self.accounts_lock = threading.Lock()
+        self.operation_lock = threading.RLock()
         self.account_ids: list[str] = []
         self.active_request_id: str | None = None
         self.adapter: Any | None = None
@@ -300,7 +301,7 @@ class TTLIBKRBridge:
                 LOG.warning("TTL heartbeat unavailable: %s", exc)
             self.stop_event.wait(HEARTBEAT_SECONDS)
 
-    def _execute(self, command: dict[str, Any]) -> dict[str, Any]:
+    def _execute_unlocked(self, command: dict[str, Any]) -> dict[str, Any]:
         operation = str(command.get("operation") or "").strip().lower()
         payload = command.get("payload")
         payload = payload if isinstance(payload, dict) else {}
@@ -352,6 +353,78 @@ class TTLIBKRBridge:
             return {"connected": False}
 
         raise RuntimeError("TTL requested an unsupported IBKR bridge command.")
+
+    def _execute(self, command: dict[str, Any]) -> dict[str, Any]:
+        """Serialize all local Gateway operations across the poll and LPC paths."""
+        with self.operation_lock:
+            return self._execute_unlocked(command)
+
+    def execute_local_operation(
+        self,
+        operation: str,
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Expose an in-process session-control and sanitized summary port.
+
+        Enrollment and the OS-backed connection credential remain owned by
+        this Bridge. Account identifiers and provider-native snapshots are
+        reduced to counts before returning to the shared connector runtime.
+        """
+        allowed = {
+            "health",
+            "connect",
+            "discover_accounts",
+            "acquire",
+            "disconnect",
+        }
+        name = str(operation or "").strip().lower()
+        if name not in allowed:
+            raise RuntimeError("Unsupported local IBKR bridge operation.")
+        if payload is not None and (not isinstance(payload, dict) or payload):
+            raise RuntimeError("Local IBKR bridge operation payload is not supported.")
+
+        with self.operation_lock:
+            if self.stop_event.is_set():
+                raise RuntimeError("The local IBKR Bridge is stopping.")
+            result = self._execute_unlocked({"operation": name, "payload": {}})
+            if not isinstance(result, dict):
+                raise RuntimeError("The local IBKR bridge returned an invalid result.")
+
+            if name == "health":
+                return {
+                    "connected": self._gateway_connected(),
+                    "account_count": len(self.account_ids),
+                }
+            if name == "connect":
+                if not isinstance(result.get("connected"), bool):
+                    raise RuntimeError("The local IBKR connection result is invalid.")
+                return {"connected": result["connected"]}
+            if name == "discover_accounts":
+                account_ids = result.get("account_ids")
+                if not isinstance(account_ids, list) or any(
+                    not isinstance(value, str) for value in account_ids
+                ):
+                    raise RuntimeError("The local IBKR account discovery result is invalid.")
+                return {"account_count": len(account_ids)}
+            if name == "acquire":
+                snapshot = result.get("snapshot")
+                if not isinstance(snapshot, dict):
+                    raise RuntimeError("The local IBKR acquisition snapshot is invalid.")
+                collection_names = (
+                    "accounts", "balances", "equities", "margins", "positions",
+                    "orders", "executions", "trades", "quotes", "market_data",
+                )
+                counts: dict[str, int] = {}
+                for key in collection_names:
+                    value = snapshot.get(key)
+                    if isinstance(value, list):
+                        counts[key] = len(value)
+                    elif value is not None:
+                        raise RuntimeError("The local IBKR acquisition summary is invalid.")
+                return {"collection_counts": counts}
+            if name == "disconnect":
+                return {"connected": False}
+        raise RuntimeError("Unsupported local IBKR bridge operation.")
 
     def _send_command_response(self, command: dict[str, Any], result: dict[str, Any] | None, error: Exception | None) -> None:
         command_id = str(command.get("request_id") or "")
