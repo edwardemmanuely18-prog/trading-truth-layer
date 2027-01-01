@@ -176,3 +176,29 @@ def test_request_memory_middleware_logs_when_rss_is_high_even_without_growth(mon
     assert "rss_after_mib=405.5" in output
     assert "rss_delta_mib=0.5" in output
 
+
+def test_request_memory_middleware_does_not_suppress_application_exception_when_procfs_unavailable(monkeypatch):
+    monkeypatch.setattr(
+        process_memory_diagnostics,
+        "process_memory_snapshot",
+        lambda: None,
+    )
+
+    async def app(scope, receive, send):
+        raise RuntimeError("application failure")
+
+    async def send(message):
+        return None
+
+    import asyncio
+    middleware = process_memory_diagnostics.ProcessMemoryRequestTelemetryMiddleware(app)
+
+    try:
+        asyncio.run(
+            middleware({"type": "http", "method": "GET", "path": "/broken"}, None, send)
+        )
+    except RuntimeError as exc:
+        assert str(exc) == "application failure"
+    else:
+        raise AssertionError("request telemetry must not suppress application exceptions")
+
