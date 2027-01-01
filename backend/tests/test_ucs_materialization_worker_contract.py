@@ -123,6 +123,32 @@ class UCSMaterializationWorkerContractTests(unittest.TestCase):
         self.assertEqual(snapshot_dependencies[0].snapshot_id, final_snapshot_id)
         self.assertEqual(snapshot_dependencies[0].calculation_run_id, "calculation-run-1")
 
+    def test_worker_snapshot_bundle_release_drops_all_source_graph_references(self) -> None:
+        import gc
+        import weakref
+        from dataclasses import fields
+
+        from app.services.claim_operations_v2.claim_service import (
+            _release_canonical_snapshot_bundle_references,
+        )
+        from app.services.claim_operations_v2.models import CanonicalSnapshotBundle
+
+        class LargeSourcePayload:
+            def __init__(self) -> None:
+                self.items = [bytearray(4096) for _ in range(32)]
+
+        payload = LargeSourcePayload()
+        payload_reference = weakref.ref(payload)
+        bundle = CanonicalSnapshotBundle(evidence=payload)
+        del payload
+
+        _release_canonical_snapshot_bundle_references(bundle)
+        gc.collect()
+
+        self.assertIsNone(payload_reference())
+        for item in fields(CanonicalSnapshotBundle):
+            self.assertIsNone(getattr(bundle, item.name))
+
     def test_1152_registry_detail_objects_are_released_without_changing_decisions(self) -> None:
         from app.services.claim_operations_v2.evidence_eligibility import (
             ClaimEvidenceEligibilityResult,
