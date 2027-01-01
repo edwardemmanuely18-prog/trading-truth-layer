@@ -5537,8 +5537,13 @@ def get_ucs_claim(
             "value",
             str(state_domain.status),
         )
-        state["materialized"] = canonical_status != "DEFINED"
+        # Plane B materialization is defined by an exact current snapshot
+        # being available for this canonical claim/version. ClaimStateSnapshot.status
+        # is a separate domain-state assessment and may legitimately remain DEFINED;
+        # it must not make an existing immutable snapshot appear pending.
+        state["materialized"] = True
         state["snapshot_available"] = True
+        state["materialization_status"] = "MATERIALIZED"
     else:
         state = _build_defined_state_payload(
             result.claim
@@ -5585,11 +5590,10 @@ def get_ucs_claim(
             ),
             "source": result.source,
             "plane_a_available": True,
-            "plane_b_materialized": bool(
-                snapshot_available
-                and canonical_status != "DEFINED"
+            "plane_b_materialized": bool(snapshot_available),
+            "plane_b_status": (
+                "MATERIALIZED" if snapshot_available else canonical_status
             ),
-            "plane_b_status": canonical_status,
             "snapshot_available": snapshot_available,
             "path": (
                 result.metadata.get(
