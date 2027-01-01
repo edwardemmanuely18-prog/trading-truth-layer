@@ -28,7 +28,7 @@ def application_data_dir(
     uses ~/Library/Application Support. Linux is intentionally rejected until
     its institutional-service profile is separately specified and accepted.
     """
-    system_name = (system or platform.system()).strip().casefold()
+    system_name = (platform.system() if system is None else system).strip().casefold()
     user_home = Path(home) if home is not None else Path.home()
     env = os.environ if environ is None else environ
 
