@@ -54,6 +54,8 @@ def verify_resend_webhook_signature(
     if tolerance_seconds < 0:
         return False
     try:
+        if not timestamp.isascii() or not timestamp.isdigit():
+            return False
         signed_at = int(timestamp)
         key_prefix, encoded_secret = secret.strip().split("_", 1)
         if key_prefix != "whsec":
