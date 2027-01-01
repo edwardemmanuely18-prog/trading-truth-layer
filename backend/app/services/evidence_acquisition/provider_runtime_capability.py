@@ -274,6 +274,8 @@ def evaluate_provider_runtime_readiness(
     engine_hint: Any = None,
     runtime_registered: bool = False,
     connection_state: str = "unknown",
+    engine_registry_registered: bool = False,
+    certified: bool = False,
 ) -> dict[str, Any]:
     """Return a read-only readiness assessment for a provider identity.
 
@@ -289,6 +291,8 @@ def evaluate_provider_runtime_readiness(
             "readiness_state": "unknown",
             "runtime_registered": bool(runtime_registered),
             "runtime_state": "registered" if runtime_registered else "not_registered",
+            "engine_registry_registered": bool(engine_registry_registered),
+            "certified": bool(certified),
             "connection_state": connection_state,
             "connection_test_eligible": False,
             "new_connection_eligible": False,
@@ -304,6 +308,8 @@ def evaluate_provider_runtime_readiness(
             "readiness_state": "transport_only",
             "runtime_registered": bool(runtime_registered),
             "runtime_state": "registered" if runtime_registered else "not_registered",
+            "engine_registry_registered": bool(engine_registry_registered),
+            "certified": bool(certified),
             "connection_state": connection_state,
             "connection_test_eligible": False,
             "new_connection_eligible": False,
@@ -333,7 +339,7 @@ def evaluate_provider_runtime_readiness(
         missing = [
             capability
             for capability in required
-            if capabilities.get(capability) in {"partial", "not_implemented"}
+            if capabilities.get(capability) in {"partial", "not_implemented", "not_applicable"}
         ]
         unknown = [
             capability
@@ -384,12 +390,20 @@ def evaluate_provider_runtime_readiness(
         "readiness_state": state,
         "runtime_registered": registered,
         "runtime_state": "registered" if registered else "not_registered",
+        "engine_registry_registered": bool(engine_registry_registered),
+        "certified": bool(certified),
         "connection_state": connection_state,
         "adapter_contract_verified": adapter_verified,
         "identity_maturity_eligible": connection_maturity_eligible,
         "connection_test_eligible": eligible,
         "new_connection_eligible": eligible,
-        "can_acquire_evidence": eligible and registered and connection_state == "connected",
+        "can_acquire_evidence": (
+            eligible
+            and registered
+            and bool(engine_registry_registered)
+            and bool(certified)
+            and connection_state == "connected"
+        ),
     }
 
 
