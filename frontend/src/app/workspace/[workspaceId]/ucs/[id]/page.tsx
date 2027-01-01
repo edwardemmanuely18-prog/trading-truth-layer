@@ -1189,6 +1189,9 @@ export default function InternalClaimViewPage() {
     materializationInFlightRef.current = true;
     materializationStatusRecoveryKeyRef.current = null;
     materializationRecoveryKeyRef.current = null;
+    // A new user-initiated run gets a fresh idempotency key; lease recovery
+    // within this run continues to reuse the key assigned after acceptance.
+    materializationIdempotencyKeyRef.current = null;
     setMaterializing(true);
     setMaterializationError("");
     const optimisticProgress = createImmediateUcsMaterializationProgress({
