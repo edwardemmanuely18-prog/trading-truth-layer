@@ -134,6 +134,7 @@ export default function DataGovernanceArchiveDispositionPanel({
     setRequestReason("");
     setLegalBasisReference("");
     setDecisionReason("");
+    setBusy(false);
     loadSequence.current += 1;
   }, [workspaceId]);
 
@@ -197,13 +198,18 @@ export default function DataGovernanceArchiveDispositionPanel({
         legal_basis_type: legalBasisType,
         legal_basis_reference: legalBasisReference.trim(),
       });
+      if (activeWorkspaceId.current !== workspaceId) return;
       await load();
       await openDisposition(created.disposition_id);
-      setNotice("Disposition request recorded. No source record was deleted or changed.");
+      if (activeWorkspaceId.current === workspaceId) {
+        setNotice("Disposition request recorded. No source record was deleted or changed.");
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to create the disposition review request.");
+      if (activeWorkspaceId.current === workspaceId) {
+        setError(err instanceof Error ? err.message : "Unable to create the disposition review request.");
+      }
     } finally {
-      setBusy(false);
+      if (activeWorkspaceId.current === workspaceId) setBusy(false);
     }
   }
 
@@ -220,13 +226,18 @@ export default function DataGovernanceArchiveDispositionPanel({
         "REJECT",
         decisionReason.trim(),
       );
+      if (activeWorkspaceId.current !== workspaceId) return;
       await load();
       await openDisposition(dispositionDetail.disposition_id);
-      setNotice("Independent rejection recorded in the disposition event history.");
+      if (activeWorkspaceId.current === workspaceId) {
+        setNotice("Independent rejection recorded in the disposition event history.");
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to record the disposition decision.");
+      if (activeWorkspaceId.current === workspaceId) {
+        setError(err instanceof Error ? err.message : "Unable to record the disposition decision.");
+      }
     } finally {
-      setBusy(false);
+      if (activeWorkspaceId.current === workspaceId) setBusy(false);
     }
   }
 

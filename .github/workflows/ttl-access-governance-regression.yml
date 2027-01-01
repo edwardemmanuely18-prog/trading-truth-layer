@@ -162,4 +162,7 @@ jobs:
           npx eslint \
             --rule '@typescript-eslint/no-explicit-any: off' \
             'src/app/workspace/[workspaceId]/members/page.tsx' \
-            'src/app/workspace/[workspaceId]/roles/page.tsx'
+            'src/app/workspace/[workspaceId]/roles/page.tsx' \
+            'src/components/settings-v2/DataGovernancePanel.tsx' \
+            'src/components/settings-v2/DataGovernanceArchiveDispositionPanel.tsx' \
+            'src/lib/workspace-data-governance-v2-api.ts'
