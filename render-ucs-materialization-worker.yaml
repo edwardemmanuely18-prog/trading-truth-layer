@@ -9,6 +9,8 @@ services:
     startCommand: python -m app.scripts.run_ucs_materialization_worker
     autoDeploy: false
     envVars:
+      - key: DATABASE_URL
+        sync: false
       - key: APP_ENV
         value: production
       - key: TTL_DATABASE_SERVICE
