@@ -29,6 +29,23 @@ from urllib.parse import urlsplit
 
 import httpx
 
+# Source ZIPs vendor the shared LPC package; repository development resolves
+# the sibling package. Frozen builds collect it explicitly in the CI workflow.
+for _candidate in (
+    Path(__file__).resolve().parent / "vendor",
+    Path(__file__).resolve().parent.parent / "ttl-local-provider-connector" / "src",
+):
+    if (_candidate / "ttl_local_provider_connector" / "runtime" / "local_ipc.py").is_file():
+        candidate_text = str(_candidate)
+        if candidate_text not in sys.path:
+            sys.path.insert(0, candidate_text)
+        break
+
+from ttl_local_provider_connector.runtime.local_ipc import (  # noqa: E402
+    IBKRLocalIPCService,
+    LocalIPCError,
+    load_local_ipc_secret,
+)
 from ttl_ibkr_bridge_paths import find_ibkr_python_client, get_profile_path
 from ttl_ibkr_bridge_security import get_secure_keyring
 
@@ -169,6 +186,17 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
     environment = str(data.get("environment") or "").strip().lower()
     if environment not in {"demo", "paper", "live"}:
         raise BridgeConfigurationError("The configured IBKR environment must be Demo/Paper or Live.")
+    local_ipc_enabled = data.get("local_ipc_enabled", False)
+    if not isinstance(local_ipc_enabled, bool):
+        raise BridgeConfigurationError("The local connector IPC setting must be a boolean.")
+    if local_ipc_enabled:
+        try:
+            load_local_ipc_secret()
+        except LocalIPCError as exc:
+            raise BridgeConfigurationError(
+                "Authenticated local connector access is enabled but its OS credential is unavailable. "
+                "Open Bridge settings and provision the local connector credential."
+            ) from exc
 
     return {
         "bridge_endpoint": endpoint,
@@ -180,6 +208,7 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
         "local_port": port,
         "client_id": client_id,
         "connection_name": str(data.get("connection_name") or "IBKR connection"),
+        "local_ipc_enabled": local_ipc_enabled,
         "protocol_version": PROTOCOL_VERSION,
     }
 
@@ -195,6 +224,7 @@ class TTLIBKRBridge:
         self.account_ids: list[str] = []
         self.active_request_id: str | None = None
         self.adapter: Any | None = None
+        self.local_ipc_service: IBKRLocalIPCService | None = None
         self.http = httpx.Client(
             verify=True,
             timeout=httpx.Timeout(20.0, connect=10.0),
@@ -477,6 +507,29 @@ class TTLIBKRBridge:
             self.http.close()
             return
 
+        if self.config.get("local_ipc_enabled") is True:
+            try:
+                self.local_ipc_service = IBKRLocalIPCService(self)
+                endpoint = self.local_ipc_service.start()
+                LOG.info(
+                    "Authenticated local provider IPC started on 127.0.0.1:%s",
+                    endpoint["port"],
+                )
+            except Exception as exc:
+                LOG.error(
+                    "Authenticated local provider IPC failed to start; Bridge startup aborted; error_type=%s",
+                    type(exc).__name__,
+                )
+                if self.local_ipc_service is not None:
+                    try:
+                        self.local_ipc_service.close()
+                    except Exception:
+                        LOG.exception("Failed to clean up local IPC after startup failure")
+                    self.local_ipc_service = None
+                self.stop_event.set()
+                self.http.close()
+                return
+
         heartbeat = threading.Thread(target=self._heartbeat_loop, name="ttl-ibkr-heartbeat", daemon=True)
         heartbeat.start()
 
@@ -515,12 +568,37 @@ class TTLIBKRBridge:
                     self.stop_event.wait(POLL_RETRY_SECONDS)
         finally:
             self.stop_event.set()
-            with self.operation_lock:
-                if self.adapter is not None:
+            ipc_drained = True
+            if self.local_ipc_service is not None:
+                while True:
                     try:
-                        self.adapter.close()
+                        self.local_ipc_service.close(drain_timeout_seconds=180.0)
+                        self.local_ipc_service = None
+                        break
+                    except LocalIPCError as exc:
+                        if exc.code != "ipc_shutdown_active_requests":
+                            ipc_drained = False
+                            LOG.error(
+                                "Local IPC shutdown failed; Gateway adapter remains open; error_code=%s",
+                                exc.code,
+                            )
+                            break
+                        LOG.warning(
+                            "Waiting for %s authenticated local IPC request(s) to finish before Gateway shutdown",
+                            self.local_ipc_service._server._active_handlers,
+                        )
+                        time.sleep(1.0)
                     except Exception:
-                        LOG.exception("IBKR Gateway adapter cleanup failed")
+                        ipc_drained = False
+                        LOG.exception("Local IPC shutdown failed; Gateway adapter remains open")
+                        break
+            if ipc_drained:
+                with self.operation_lock:
+                    if self.adapter is not None:
+                        try:
+                            self.adapter.close()
+                        except Exception:
+                            LOG.exception("IBKR Gateway adapter cleanup failed")
             self.http.close()
 
     def stop(self) -> None:
