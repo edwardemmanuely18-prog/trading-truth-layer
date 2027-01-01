@@ -1,69 +1,92 @@
-# TTL Local Provider Connector — shared core substrate
+# TTL Local Provider Connector — shared core and worker host
 
-This package is the first executable-code foundation for LPC-03. It establishes
-platform primitives and local contracts without activating a provider or
-changing the existing TTL Agent, IBKR Bridge, Provider Connections service, or
-any evidence-acquisition engine.
+This package establishes local platform primitives and worker-process
+supervision for the TTL Local Provider Connector. It does not activate a
+provider or replace the existing TTL Windows Agent, IBKR Bridge,
+Provider Connections service, or evidence-acquisition engines.
 
-## Included in this stage
+## Included
 
 - Windows and macOS per-user application-data paths.
 - A fail-closed credential-store abstraction backed only by Windows Credential
   Manager or macOS Keychain.
-- A versioned provider-pack manifest model. Provider identity and engine
-  ownership must be confirmed by a caller-supplied canonical TTL identity
-  resolver; this package is not a second provider registry.
-- A bounded, versioned JSON-lines worker IPC message contract with request
-  correlation and an explicit read-only operation allowlist.
-- Unit tests for platform selection, unsupported-platform failure, manifest
-  validation, canonical ownership checks, message framing and size limits.
+- A versioned provider-pack manifest model and metadata-only local registry.
+  Provider identity and engine ownership are confirmed by an injected resolver
+  backed by TTL's canonical provider identity contract.
+- A bounded, versioned JSON-lines worker request/response contract with
+  correlation, opaque credential references, secret-field rejection and a
+  read-only operation allowlist.
+- A one-request-per-process worker host using private stdin/stdout pipes,
+  hash-pinned interpreter and entrypoint paths, a scrubbed environment,
+  bounded queue/concurrency, request deadlines, process cleanup and
+  sanitized health counters.
+- Regression tests and a dedicated Python 3.11 / 3.12 GitHub Actions workflow.
 
-## Deliberately not included
+## Worker trust and isolation boundary
 
-This stage does not implement or enable cloud/WebSocket transport, device
-pairing, provider-enrollment polling, provider command claiming or execution,
-dynamic code loading, package installation/update, signature verification,
-worker process supervision, provider adapters, production secrets, database
-migrations, provider activation, installers, code signing, notarization or
-customer release.
+The worker host accepts only WorkerLaunchSpec definitions supplied by trusted
+host code. Provider manifests cannot choose an executable, command-line flags,
+entrypoint path or environment variables. Runtime and entrypoint SHA-256 hashes
+are checked immediately before process creation. Package entrypoints cannot
+traverse outside the package root or use symlink components.
 
-A manifest signature is represented and structurally validated, but signature
-verification and trusted-key rotation are not implemented in this stage.
-Consequently, a parsed manifest is descriptive metadata only and is not
-authorization to install or execute a plugin.
+The host starts the interpreter without a shell, passes one validated request
+over stdin, accepts one correlated response from stdout, drains but never
+retains worker stderr, and terminates the worker on timeout, protocol failure,
+cancellation or host shutdown. Queue and process concurrency are bounded.
 
-## Platform boundary
+**This is process supervision, not a complete OS sandbox.** LPC-03B does not
+yet configure Windows restricted tokens/AppContainer/Job Objects, macOS
+sandbox profiles, filesystem ACLs, network denial or resource quotas enforced
+by the operating system. On POSIX the host starts a new process session and
+terminates that process group; on Windows this slice terminates the direct
+worker process only. Before any untrusted provider code is enabled, a later
+platform host must add OS-enforced containment and descendant-process cleanup.
 
-The initial desktop runtime targets Windows x64 and macOS (Intel and Apple
-Silicon). Linux is an architectural target for a later institutional service
-profile; this package currently fails closed on Linux rather than selecting an
-unknown credential backend.
+The package installer and signature-verification/trust-anchor lifecycle are
+also not implemented. Hash pinning detects changes relative to a trusted
+registration record; it does not establish who produced that record and does
+not eliminate a time-of-check/time-of-use race if an attacker can modify the
+package or executable after verification. Runtime and package directories
+must therefore be installed from a trusted source and protected against
+untrusted writes. Manifests remain descriptive metadata, not execution
+authorization.
 
 ## Credential handling
 
-OSCredentialStore explicitly selects the supported operating-system backend.
-It refuses unknown platforms, unavailable backends and plaintext/fallback
-keyrings. The API stores and retrieves opaque values by reference; callers must
-not place credentials in worker messages, logs, manifests or ordinary state
-files.
+OSCredentialStore explicitly selects Windows Credential Manager or macOS
+Keychain. It refuses unknown platforms, unavailable stores and plaintext or
+third-party fallback backends. Worker messages contain credential references,
+not credential values. The host does not fetch credentials or forward secrets
+to a worker in this slice.
 
 The existing Windows Agent continues to use its established DPAPI identity
 stores, and the existing IBKR Bridge continues to use its established OS
-credential-store helper. This stage does not migrate either application's
-persisted secrets or identity records.
+credential-store helper. No identity or persisted secret migration is included.
 
-## Worker IPC contract
+## Platform boundary
 
-Messages are newline-delimited JSON, limited to 256 KiB per frame. Requests
-carry an opaque connection reference, optional account reference and
-credential-reference names—not credential values. Operations are limited to
-discovery, health, connect, verify, acquire and disconnect. Order entry,
-transfers, withdrawals, shell execution and arbitrary command strings are not
-part of the protocol.
+The desktop runtime targets Windows x64 and macOS (Intel and Apple Silicon).
+Linux is not enabled as a desktop profile; it is a future institutional
+service target and the credential-store abstraction fails closed there.
 
-The framing helpers validate messages only. They do not open listeners or
-spawn workers; the future worker host must use private local IPC and enforce
-OS-level peer/process restrictions.
+## Deliberately not included
+
+- Cloud/WebSocket transport, device pairing, provider-enrollment polling or
+  server command claiming.
+- A local network listener or remotely reachable IPC endpoint.
+- Manifest-driven worker registration, dynamic package loading or automatic
+  package installation/update.
+- Cryptographic package signature verification, trusted-key rotation or
+  customer-distributable installers.
+- Windows Job Object/restricted-token/AppContainer enforcement or macOS
+  sandbox-profile enforcement.
+- Provider adapters, live account access, order entry, transfers, withdrawals,
+  database migrations, entitlement changes, provider activation or production
+  deployment.
+
+The current worker process host is an executable primitive and test target.
+It is not wired to a provider registry or production command path.
 
 ## Development
 
