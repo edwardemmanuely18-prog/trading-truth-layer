@@ -385,7 +385,7 @@ class IBKRBridgeRuntimeAdapter:
             if isinstance(count, bool) or not isinstance(count, int) or count < 0:
                 raise RuntimeIntegrationError("ibkr_bridge_discovery_result_invalid")
             return {"account_count": count}
-        if operation == "acquire":
+        if operation == "acquire_summary":
             counts = safe.get("collection_counts")
             if not isinstance(counts, Mapping):
                 raise RuntimeIntegrationError("ibkr_bridge_acquisition_summary_invalid")
