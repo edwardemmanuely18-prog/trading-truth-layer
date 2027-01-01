@@ -1,6 +1,6 @@
--- Notifications V2 Batch 3: Resend delivery-event audit and durable suppression.
--- Apply as neondb_owner only after 033_notifications_v2_resend_webhook_preflight_read_only.sql passes.
--- No existing email preference or workspace policy is changed.
+-- Notifications V2 Batch 3: durable Resend events and email suppression.
+-- Apply as neondb_owner only after the read-only preflight (033) passes.
+-- Does not change user email preferences or workspace notification policy.
 BEGIN;
 
 DO $notifications_033_preconditions$
@@ -8,18 +8,51 @@ BEGIN
     IF current_user <> 'neondb_owner' THEN
         RAISE EXCEPTION 'NOTIFICATIONS-033 must be applied by neondb_owner';
     END IF;
+    IF current_setting('server_version_num')::integer < 170000 THEN
+        RAISE EXCEPTION 'NOTIFICATIONS-033 requires PostgreSQL 17 or newer for pg_catalog.sha256';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_roles
+        WHERE rolname='neondb_owner' AND (rolsuper OR rolbypassrls)
+    ) THEN
+        RAISE EXCEPTION 'neondb_owner must bypass forced RLS for the SECURITY DEFINER functions';
+    END IF;
+    IF NOT has_schema_privilege('neondb_owner','public','USAGE')
+       OR NOT has_schema_privilege('neondb_owner','public','CREATE')
+       OR NOT has_table_privilege('neondb_owner','public.ttl_notification_delivery_outbox_v2','SELECT,INSERT,UPDATE')
+       OR NOT has_table_privilege('neondb_owner','public.ttl_notifications_inbox_v2','SELECT')
+       OR NOT has_table_privilege('neondb_owner','public.users','SELECT') THEN
+        RAISE EXCEPTION 'neondb_owner lacks required Notifications table or schema privileges';
+    END IF;
     IF to_regclass('public.ttl_notification_delivery_outbox_v2') IS NULL
        OR to_regclass('public.ttl_notification_delivery_attempts_v2') IS NULL
        OR to_regclass('public.ttl_notifications_inbox_v2') IS NULL
        OR to_regclass('public.users') IS NULL THEN
         RAISE EXCEPTION 'NOTIFICATIONS-033 requires the existing 01C delivery schema';
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='ttl_app_runtime' AND NOT rolsuper AND NOT rolbypassrls) THEN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_roles
+        WHERE rolname='ttl_app_runtime' AND NOT rolsuper AND NOT rolbypassrls
+    ) THEN
         RAISE EXCEPTION 'NOTIFICATIONS-033 requires a non-elevated ttl_app_runtime role';
     END IF;
     IF to_regclass('public.ttl_notification_resend_events_v2') IS NOT NULL
-       OR to_regclass('public.ttl_notification_email_suppressions_v2') IS NOT NULL THEN
+       OR to_regclass('public.ttl_notification_email_suppressions_v2') IS NOT NULL
+       OR to_regprocedure('public.ttl_notifications_apply_resend_event_v2(text,uuid,text,text,text,text,timestamptz,text)') IS NOT NULL
+       OR EXISTS (
+            SELECT 1 FROM pg_trigger
+            WHERE tgrelid=to_regclass('public.ttl_notification_delivery_outbox_v2')
+              AND tgname='trg_ttl_notifications_suppress_new_email_v2'
+              AND NOT tgisinternal
+       ) THEN
         RAISE EXCEPTION 'NOTIFICATIONS-033 objects already exist; inspect current schema before retrying';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid=to_regclass('public.ttl_notification_delivery_outbox_v2')
+          AND conname='ck_ttl_notification_delivery_suppression_v2'
+    ) THEN
+        RAISE EXCEPTION 'Existing 01C delivery suppression constraint is missing';
     END IF;
 END;
 $notifications_033_preconditions$;
@@ -63,11 +96,14 @@ CREATE TABLE public.ttl_notification_resend_events_v2 (
         REFERENCES public.ttl_notification_delivery_outbox_v2(workspace_id, delivery_id)
         ON DELETE CASCADE,
     CONSTRAINT ck_ttl_notification_resend_event_id_v2
-        CHECK (provider_event_id ~ '^[A-Za-z0-9._:-]{1,128}),
+        CHECK (provider_event_id ~ '^[A-Za-z0-9._:-]{1,128}$'),
     CONSTRAINT ck_ttl_notification_resend_message_id_v2
         CHECK (provider_message_id ~ '^[A-Za-z0-9._:-]{1,128}$'),
     CONSTRAINT ck_ttl_notification_resend_event_type_v2
-        CHECK (event_type IN ('email.delivered','email.delivery_delayed','email.bounced','email.complained','email.suppressed')),
+        CHECK (event_type IN (
+            'email.delivered','email.delivery_delayed','email.bounced',
+            'email.complained','email.suppressed'
+        )),
     CONSTRAINT ck_ttl_notification_resend_recipient_hash_v2
         CHECK (recipient_sha256 ~ '^[0-9a-f]{64}$'),
     CONSTRAINT ck_ttl_notification_resend_payload_hash_v2
@@ -75,7 +111,9 @@ CREATE TABLE public.ttl_notification_resend_events_v2 (
 );
 
 CREATE INDEX ix_ttl_notification_resend_events_delivery_v2
-    ON public.ttl_notification_resend_events_v2(workspace_id, delivery_id, provider_occurred_at DESC);
+    ON public.ttl_notification_resend_events_v2(
+        workspace_id, delivery_id, provider_occurred_at DESC
+    );
 
 CREATE TABLE public.ttl_notification_email_suppressions_v2 (
     recipient_sha256 char(64) PRIMARY KEY,
@@ -126,37 +164,63 @@ BEGIN
     IF session_user <> 'ttl_app_runtime' THEN
         RAISE EXCEPTION 'NOTIFICATIONS_RESEND_WEBHOOK_CALLER_NOT_ALLOWED';
     END IF;
-    IF p_provider_event_id IS NULL OR p_provider_event_id !~ '^[A-Za-z0-9._:-]{1,128}
+    IF p_provider_event_id IS NULL
+       OR p_provider_event_id !~ '^[A-Za-z0-9._:-]{1,128}$'
        OR p_delivery_id IS NULL
-       OR p_provider_message_id IS NULL OR p_provider_message_id !~ '^[A-Za-z0-9._:-]{1,128}$'
-       OR p_event_type IS NULL OR p_event_type NOT IN (
-            'email.delivered','email.delivery_delayed','email.bounced','email.complained','email.suppressed'
+       OR p_provider_message_id IS NULL
+       OR p_provider_message_id !~ '^[A-Za-z0-9._:-]{1,128}$'
+       OR p_event_type IS NULL
+       OR p_event_type NOT IN (
+            'email.delivered','email.delivery_delayed','email.bounced',
+            'email.complained','email.suppressed'
        )
-       OR p_recipient_sha256 IS NULL OR p_recipient_sha256 !~ '^[0-9a-f]{64}$'
-       OR p_payload_sha256 IS NULL OR p_payload_sha256 !~ '^[0-9a-f]{64}$'
+       OR p_recipient_sha256 IS NULL
+       OR p_recipient_sha256 !~ '^[0-9a-f]{64}$'
+       OR p_payload_sha256 IS NULL
+       OR p_payload_sha256 !~ '^[0-9a-f]{64}$'
        OR p_provider_occurred_at IS NULL
-       OR (p_suppression_reason IS NOT NULL AND p_suppression_reason NOT IN ('HARD_BOUNCE','COMPLAINT','PROVIDER_SUPPRESSED'))
-       OR (p_event_type='email.complained' AND p_suppression_reason IS DISTINCT FROM 'COMPLAINT')
-       OR (p_event_type='email.suppressed' AND p_suppression_reason IS DISTINCT FROM 'PROVIDER_SUPPRESSED')
-       OR (p_event_type='email.bounced' AND p_suppression_reason NOT IN ('HARD_BOUNCE') AND p_suppression_reason IS NOT NULL)
-       OR (p_event_type NOT IN ('email.bounced','email.complained','email.suppressed') AND p_suppression_reason IS NOT NULL) THEN
+       OR (
+            p_suppression_reason IS NOT NULL
+            AND p_suppression_reason NOT IN ('HARD_BOUNCE','COMPLAINT','PROVIDER_SUPPRESSED')
+       )
+       OR (
+            p_event_type='email.complained'
+            AND p_suppression_reason IS DISTINCT FROM 'COMPLAINT'
+       )
+       OR (
+            p_event_type='email.suppressed'
+            AND p_suppression_reason IS DISTINCT FROM 'PROVIDER_SUPPRESSED'
+       )
+       OR (
+            p_event_type='email.bounced'
+            AND p_suppression_reason IS NOT NULL
+            AND p_suppression_reason NOT IN ('HARD_BOUNCE','PROVIDER_SUPPRESSED')
+       )
+       OR (
+            p_event_type NOT IN ('email.bounced','email.complained','email.suppressed')
+            AND p_suppression_reason IS NOT NULL
+       ) THEN
         RAISE EXCEPTION 'NOTIFICATIONS_RESEND_WEBHOOK_ARGUMENT_INVALID';
     END IF;
 
-    -- Correlate the provider tag to both the exact delivery and the exact
-    -- normalized recipient captured by Resend. A valid signature alone must
-    -- never let a malformed/mismatched event suppress an unrelated address.
+    -- Bind the provider tag and recipient hash to the actual queued delivery.
+    -- A valid signature must not authorize suppression of an unrelated address.
     SELECT o.workspace_id INTO v_workspace_id
-    FROM public.ttl_notification_delivery_outbox_v2 o
-    JOIN public.ttl_notifications_inbox_v2 n
-      ON n.workspace_id=o.workspace_id AND n.notification_id=o.notification_id
-    JOIN public.users u ON u.id=n.recipient_user_id
-    WHERE o.delivery_id=p_delivery_id
-      AND o.channel='EMAIL'
-      AND o.provider='RESEND'
-      AND (o.provider_message_id IS NULL OR o.provider_message_id=p_provider_message_id)
-      AND encode(pg_catalog.sha256(convert_to(lower(btrim(u.email)),'UTF8')),'hex')=p_recipient_sha256
-    FOR UPDATE OF o;
+      FROM public.ttl_notification_delivery_outbox_v2 o
+      JOIN public.ttl_notifications_inbox_v2 n
+        ON n.workspace_id=o.workspace_id
+       AND n.notification_id=o.notification_id
+      JOIN public.users u ON u.id=n.recipient_user_id
+     WHERE o.delivery_id=p_delivery_id
+       AND o.channel='EMAIL'
+       AND o.provider='RESEND'
+       AND (o.provider_message_id IS NULL OR o.provider_message_id=p_provider_message_id)
+       AND encode(
+            pg_catalog.sha256(convert_to(lower(btrim(u.email)),'UTF8')),
+            'hex'
+       )=p_recipient_sha256
+     FOR UPDATE OF o;
+
     IF NOT FOUND THEN
         RETURN QUERY SELECT 'DELIVERY_NOT_FOUND'::text, NULL::integer;
         RETURN;
@@ -194,7 +258,8 @@ BEGIN
     UPDATE public.ttl_notification_delivery_outbox_v2 o
        SET provider_message_id=COALESCE(o.provider_message_id,p_provider_message_id),
            provider_delivery_status=CASE
-               WHEN o.provider_delivery_event_at IS NULL OR p_provider_occurred_at >= o.provider_delivery_event_at
+               WHEN o.provider_delivery_event_at IS NULL
+                    OR p_provider_occurred_at >= o.provider_delivery_event_at
                THEN CASE p_event_type
                     WHEN 'email.delivered' THEN 'DELIVERED'
                     WHEN 'email.delivery_delayed' THEN 'DELIVERY_DELAYED'
@@ -209,7 +274,8 @@ BEGIN
                p_provider_occurred_at
            ),
            updated_at=now()
-     WHERE o.workspace_id=v_workspace_id AND o.delivery_id=p_delivery_id;
+     WHERE o.workspace_id=v_workspace_id
+       AND o.delivery_id=p_delivery_id;
 
     IF p_suppression_reason IS NOT NULL THEN
         INSERT INTO public.ttl_notification_email_suppressions_v2 (
@@ -226,8 +292,8 @@ BEGIN
                 provider_event_id=EXCLUDED.provider_event_id,
                 updated_at=now();
 
-        -- Suppress queued copies for this exact normalized address. Never modify
-        -- user preferences, workspace policy, in-flight leases or accepted sends.
+        -- Pending items are suppressed immediately. An in-flight lease is not
+        -- revoked; if it later schedules a retry, the trigger below suppresses it.
         UPDATE public.ttl_notification_delivery_outbox_v2 o
            SET delivery_status='SUPPRESSED',
                suppression_reason='RECIPIENT_EMAIL_SUPPRESSED',
@@ -239,7 +305,10 @@ BEGIN
            AND o.notification_id=n.notification_id
            AND o.channel='EMAIL'
            AND o.delivery_status IN ('PENDING','RETRY_SCHEDULED')
-           AND encode(pg_catalog.sha256(convert_to(lower(btrim(u.email)),'UTF8')),'hex')=p_recipient_sha256;
+           AND encode(
+                pg_catalog.sha256(convert_to(lower(btrim(u.email)),'UTF8')),
+                'hex'
+           )=p_recipient_sha256;
     END IF;
 
     RETURN QUERY SELECT 'APPLIED'::text, v_workspace_id;
@@ -259,20 +328,26 @@ DECLARE
     v_recipient_email text;
     v_recipient_hash text;
 BEGIN
-    IF NEW.channel <> 'EMAIL' OR NEW.delivery_status NOT IN ('PENDING','RETRY_SCHEDULED') THEN
+    IF NEW.channel <> 'EMAIL'
+       OR NEW.delivery_status NOT IN ('PENDING','RETRY_SCHEDULED') THEN
         RETURN NEW;
     END IF;
 
     SELECT u.email INTO v_recipient_email
       FROM public.ttl_notifications_inbox_v2 n
       JOIN public.users u ON u.id=n.recipient_user_id
-     WHERE n.workspace_id=NEW.workspace_id AND n.notification_id=NEW.notification_id;
+     WHERE n.workspace_id=NEW.workspace_id
+       AND n.notification_id=NEW.notification_id;
 
     IF v_recipient_email IS NOT NULL THEN
-        v_recipient_hash := encode(pg_catalog.sha256(convert_to(lower(btrim(v_recipient_email)),'UTF8')),'hex');
+        v_recipient_hash := encode(
+            pg_catalog.sha256(convert_to(lower(btrim(v_recipient_email)),'UTF8')),
+            'hex'
+        );
         IF EXISTS (
-            SELECT 1 FROM public.ttl_notification_email_suppressions_v2 s
-            WHERE s.recipient_sha256=v_recipient_hash
+            SELECT 1
+              FROM public.ttl_notification_email_suppressions_v2 s
+             WHERE s.recipient_sha256=v_recipient_hash
         ) THEN
             NEW.delivery_status := 'SUPPRESSED';
             NEW.suppression_reason := 'RECIPIENT_EMAIL_SUPPRESSED';
@@ -292,8 +367,11 @@ FOR EACH ROW EXECUTE FUNCTION public.ttl_notifications_suppress_new_email_v2();
 
 DO $notifications_033_final_guard$
 BEGIN
-    IF NOT has_function_privilege('ttl_app_runtime',
-        'public.ttl_notifications_apply_resend_event_v2(text,uuid,text,text,text,text,timestamp with time zone,text)','EXECUTE') THEN
+    IF NOT has_function_privilege(
+        'ttl_app_runtime',
+        'public.ttl_notifications_apply_resend_event_v2(text,uuid,text,text,text,text,timestamp with time zone,text)',
+        'EXECUTE'
+    ) THEN
         RAISE EXCEPTION 'Notifications webhook function grant missing';
     END IF;
     IF has_table_privilege('ttl_app_runtime','public.ttl_notification_resend_events_v2','SELECT')
@@ -303,13 +381,15 @@ BEGIN
         RAISE EXCEPTION 'API runtime must use the narrow webhook SECURITY DEFINER function only';
     END IF;
     IF NOT EXISTS (
-        SELECT 1 FROM pg_trigger
-        WHERE tgrelid='public.ttl_notification_delivery_outbox_v2'::regclass
-          AND tgname='trg_ttl_notifications_suppress_new_email_v2'
-          AND NOT tgisinternal
-          AND (tgtype & 2) = 2
-          AND (tgtype & 16) = 16
-          AND (tgtype & 4) = 4
+        SELECT 1
+          FROM pg_trigger
+         WHERE tgrelid='public.ttl_notification_delivery_outbox_v2'::regclass
+           AND tgname='trg_ttl_notifications_suppress_new_email_v2'
+           AND NOT tgisinternal
+           AND (tgtype & 1)=1
+           AND (tgtype & 2)=2
+           AND (tgtype & 4)=4
+           AND (tgtype & 16)=16
     ) THEN
         RAISE EXCEPTION 'Suppression-on-enqueue trigger missing';
     END IF;
