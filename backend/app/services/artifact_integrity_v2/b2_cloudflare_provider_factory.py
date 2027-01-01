@@ -5,7 +5,7 @@ import os
 import re
 import sys
 import threading
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -45,12 +45,17 @@ class B2CloudflareArtifactIntegrityProviderFactory:
         immutable_store: BackblazeB2ObjectLockBlobStore | None,
         private_key_provider: CloudflareWorkerEd25519KeyProvider,
         b2_configuration: dict[str, Any] | None = None,
+        b2_environment: Mapping[str, str] | None = None,
     ) -> None:
         self.immutable_store = immutable_store
         self.private_key_provider = private_key_provider
         # Credentials/configuration are retained only so the verified startup
         # client can be released and recreated on the first authorized request.
         self._b2_configuration = dict(b2_configuration) if b2_configuration is not None else None
+        # Retain the environment mapping, not a second long-lived copy of the
+        # B2 secret. The process environment remains the credential source when
+        # the startup client is released and later recreated.
+        self._b2_environment = b2_environment
         self._store_lock = threading.RLock()
         self._closed = False
 
@@ -97,8 +102,6 @@ class B2CloudflareArtifactIntegrityProviderFactory:
         configuration = {
             "region": region,
             "bucket": bucket,
-            "key_id": key_id,
-            "key_secret": key_secret,
             "retention_days": retention_days,
             "endpoint_url": expected_endpoint,
         }
@@ -107,6 +110,7 @@ class B2CloudflareArtifactIntegrityProviderFactory:
             immutable_store=None,
             private_key_provider=signer,
             b2_configuration=configuration,
+            b2_environment=source,
         )
         factory.immutable_store = factory._create_store()
         return factory
@@ -129,6 +133,18 @@ class B2CloudflareArtifactIntegrityProviderFactory:
             ) from None
         _emit_provider_memory_checkpoint("b2_sdk_imported")
 
+        environment = self._b2_environment
+        if environment is None:
+            raise B2CloudflareArtifactIntegrityConfigurationError(
+                "B2 credential environment is unavailable for client initialization"
+            )
+        key_id = str(environment.get("TTL_ARTIFACT_INTEGRITY_B2_APPLICATION_KEY_ID", "")).strip()
+        key_secret = str(environment.get("TTL_ARTIFACT_INTEGRITY_B2_APPLICATION_KEY", ""))
+        if not key_id or not key_secret:
+            raise B2CloudflareArtifactIntegrityConfigurationError(
+                "B2 credentials are unavailable for client initialization"
+            )
+
         client = None
         try:
             session = boto3.session.Session()
@@ -136,8 +152,8 @@ class B2CloudflareArtifactIntegrityProviderFactory:
                 "s3",
                 endpoint_url=configuration["endpoint_url"],
                 region_name=configuration["region"],
-                aws_access_key_id=configuration["key_id"],
-                aws_secret_access_key=configuration["key_secret"],
+                aws_access_key_id=key_id,
+                aws_secret_access_key=key_secret,
                 config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
             )
             _emit_provider_memory_checkpoint("b2_client_created")
