@@ -61,4 +61,18 @@ assert.match(handler, /setMaterializationProgress\(null\)/, "completed operation
 console.log("PASS  progress panel state is committed before the materialization POST");
 console.log("PASS  two-frame browser paint barrier completes before the materialization POST");
 console.log("PASS  duplicate clicks are blocked until the operation exits");
+
+assert.match(handler, /consecutiveStatusFetchFailures/,
+  "status transport failures must have a bounded retry counter");
+assert.match(handler, /maximumStatusFetchFailures = 12/,
+  "status transport retries must be bounded");
+assert.match(handler, /isRetryableMaterializationStatusError\(statusError\)/,
+  "only retryable status failures may reconnect");
+assert.match(handler, /Reconnecting to materialization/,
+  "temporary connection failures must remain a running operation");
+assert.match(handler, /without submitting another operation/,
+  "status reconnection must not create duplicate materializations");
+assert.match(handler, /getUcsV2MaterializationStatus\([\s\S]*?operationId/s,
+  "status polling must retain the original operation identifier");
+
 console.log("PASS  server progress, polling, failure and completion handling are preserved");
