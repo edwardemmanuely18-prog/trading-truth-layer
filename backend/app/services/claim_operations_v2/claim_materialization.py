@@ -230,7 +230,7 @@ class ClaimMaterializationResult:
     claim_id: int
     version_number: int
     claim_type: ClaimType
-    eligibility: ClaimEvidenceEligibilityResult
+    eligibility: ClaimEvidenceEligibilityResult | None
     tps_result: Any | None
     tvs_certificate: Any | None
     snapshot_bundle: Any
@@ -1912,7 +1912,10 @@ class ClaimMaterializationService:
         print("[UCS DEBUG][MATERIALIZE][PHASE_START]", {"phase": "registry_projections"}, flush=True)
         registry_for_engines = self._build_engine_registry_context(
             registry_context=registry_context,
-            eligibility=eligibility,
+            # The isolated background worker consumes only compact completion metadata
+            # and the persisted snapshot identity. Do not retain the resolver's potentially
+            # large in-memory diagnostics graph after the immutable write.
+            eligibility=(eligibility if retain_evidence_details else None),
             include_mapped_evidence=False,
             generated_at=generated,
         )
