@@ -476,6 +476,17 @@ class UCSRequirementMappingRegistryTests(unittest.TestCase):
             {item.proof_alternative_id for item in resolved},
             {first.mapping_id, second.mapping_id},
         )
+        persisted_registry_payloads = resolved[0].metadata["proof_alternative_registry_contracts"]
+        self.assertEqual(
+            {item["alternative_id"] for item in persisted_registry_payloads},
+            {first.mapping_id, second.mapping_id},
+        )
+        self.assertTrue(
+            all(
+                item.metadata["proof_alternative_registry_contracts"] == persisted_registry_payloads
+                for item in resolved
+            )
+        )
         alternatives = registry.proof_alternative_registry.alternatives_for(
             "RISK", "risk_snapshot",
             group_id=first.proof_alternative_group_id,
