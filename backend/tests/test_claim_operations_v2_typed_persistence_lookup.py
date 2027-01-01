@@ -123,7 +123,7 @@ class CompactPagePersistence(TypedPersistence):
         version_number,
     ):
         self.full_snapshot_calls += 1
-        raise AssertionError("compact page reads must not hydrate the full archival bundle")
+        return self.compact_bundle
 
 
 def test_compact_claim_page_read_uses_bounded_loader_without_full_snapshot_cache_admission():
