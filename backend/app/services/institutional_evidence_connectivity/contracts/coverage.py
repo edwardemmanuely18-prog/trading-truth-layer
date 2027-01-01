@@ -99,14 +99,12 @@ class CoverageSnapshot:
             return any(predicate(item) for item in values)
 
         def alternative_registered(values: list[CoverageItem]) -> bool:
-            registered = [item for item in values if item.registered]
-            if not registered:
-                return False
-            source_ids = {item.source_node_id for item in registered if item.source_node_id}
-            # Missing source identities cannot be counted as independent sources.
-            registered_sources = len(source_ids)
-            minimum = max(item.minimum_independent_sources for item in values)
-            return registered_sources >= minimum
+            # This is acquisition coverage only. It reports whether at least one
+            # route under this proof alternative durably registered evidence.
+            # Independent-source sufficiency is evaluated downstream from
+            # lineage/dependency evidence; source-node counts are not proof of
+            # independence and must not be inferred here.
+            return any(item.registered for item in values)
 
         def count_if(predicate) -> int:
             return sum(
