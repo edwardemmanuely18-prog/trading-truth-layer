@@ -1245,6 +1245,86 @@ export default function InternalClaimViewPage() {
     void loadClaim();
   }, [loadClaim]);
 
+  // A hard refresh loses process-local React state, not the durable operation.
+  // Once Plane B has settled, discover the latest request from the durable
+  // ledger and resume the same operation ID without submitting another POST.
+  useEffect(() => {
+    if (!planeBSettled || !response?.claim) return;
+
+    const versionNumber = Number(
+      response.claim.version_number ?? requestedVersion ?? 1,
+    );
+    if (!Number.isInteger(versionNumber) || versionNumber < 1) return;
+
+    let cancelled = false;
+    void api.getLatestUcsV2MaterializationStatus(
+      workspaceId,
+      claimId,
+      versionNumber,
+    ).then((latest) => {
+      if (cancelled) return;
+      const operationId = String(latest.operation_id ?? "").trim();
+      if (!operationId) return;
+
+      const recoveryKey = `${workspaceId}:${claimId}:${versionNumber}:${operationId}`;
+      if (materializationRecoveryKeyRef.current === recoveryKey) return;
+      materializationRecoveryKeyRef.current = recoveryKey;
+
+      const status = String(latest.status ?? "").toUpperCase();
+      if (status === "FAILED") {
+        setMaterializationProgress({
+          ...latest,
+          status: "FAILED",
+          stage: latest.stage ?? "Materialization failed",
+        });
+        setMaterializationError(
+          latest.error ?? latest.message ?? "The latest durable materialization request failed. The previous snapshot remains unchanged.",
+        );
+        return;
+      }
+
+      if (status === "COMPLETED" || status === "COMPLETED_WITH_WARNINGS" || status === "QUEUED" || status === "RUNNING") {
+        if (status === "COMPLETED" || status === "COMPLETED_WITH_WARNINGS") {
+          setMaterializationProgress({
+            ...latest,
+            status,
+            progress_percent: 100,
+            stage_index: 13,
+            stage_count: 13,
+            stage: latest.stage ?? "Materialization complete",
+          });
+        } else {
+          setMaterializing(true);
+          setMaterializationProgress(latest);
+        }
+        void monitorMaterialization(
+          latest,
+          response.claim.claim_type,
+          versionNumber,
+        );
+      }
+    }).catch((error) => {
+      // A 404 means the claim version has never had a materialization request.
+      // Other read failures must not hide the already-rendered canonical claim.
+      if (cancelled || (isApiError(error) && error.status === 404)) return;
+      setPlaneBError((current) =>
+        current || "The latest materialization status could not be reconciled. The existing claim state remains visible.",
+      );
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    planeBSettled,
+    response?.claim?.claim_type,
+    response?.claim?.version_number,
+    workspaceId,
+    claimId,
+    requestedVersion,
+    monitorMaterialization,
+  ]);
+
   const claim = response?.claim ?? null;
   const definition = response?.definition ?? null;
   const state = response?.state ?? null;
