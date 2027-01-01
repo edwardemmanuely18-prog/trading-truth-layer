@@ -10,7 +10,7 @@ const settingsService = read("../backend/app/services/workspace_settings_v2/serv
 assert.match(page, /<PublicTrustSettingsPanel key=\{workspaceId\} workspaceId=\{workspaceId\} \/>/);
 assert.match(panel, /Promise\.allSettled/);
 assert.match(panel, /item\.workspace_id !== workspaceId/);
-assert.match(panel, /draft\.workspace_id !== workspaceId/);
+assert.match(panel, /draftResult\.value\.items\.filter\(\(item\) => item\.workspace_id !== workspaceId\)/);
 assert.match(panel, /listPTLSubjects\(workspaceId\)/);
 assert.match(panel, /listPTLPublicationDrafts\(workspaceId\)/);
 assert.match(panel, /public-claims-verification-records/);
