@@ -1013,6 +1013,9 @@ class EvidenceStateSummary:
     # source Registry actually reports it.
     registry_generated_at: str | None = None
     generated_at: str | None = None
+    # Server-evaluated proof-alternative groups. These are consumed by Verify;
+    # acquisition coverage alone never grants claim verification.
+    proof_alternative_decisions: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
