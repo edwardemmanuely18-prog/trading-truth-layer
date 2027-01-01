@@ -411,10 +411,19 @@ class UCSMaterializationWorkerContractTests(unittest.TestCase):
         materializer = read("backend/app/services/claim_operations_v2/claim_materialization.py")
         route = read("backend/app/api/routes/claim_operations_v2.py")
         self.assertIn("eligibility=(eligibility if retain_evidence_details else None)", materializer)
-        synchronous_start = route.index("def materialize_ucs_claim(")
-        worker_start = route.index("def _run_materialization_operation(")
-        self.assertLess(synchronous_start, worker_start)
-        synchronous_route = route[synchronous_start:worker_start]
+        import ast
+
+        route_tree = ast.parse(route)
+        synchronous_node = next(
+            node
+            for node in ast.walk(route_tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == "materialize_ucs_claim"
+        )
+        route_lines = route.splitlines()
+        synchronous_route = "\n".join(
+            route_lines[synchronous_node.lineno - 1 : synchronous_node.end_lineno]
+        )
         self.assertIn("materializer.materialize(", synchronous_route)
         self.assertNotIn("retain_evidence_details=False", synchronous_route)
 
