@@ -493,6 +493,11 @@ def cancel_disposition_request(
     row = _get_row(db, workspace_id=workspace_id, disposition_id=disposition_id, lock=True)
     if row["status"] not in {"PENDING_APPROVAL", "APPROVED", "EXECUTION_BLOCKED", "REVALIDATION_REQUIRED"}:
         raise DispositionConflict("This disposition request is already in a terminal state.")
+    allowed_actors = {int(row["requested_by_user_id"])}
+    if row.get("decided_by_user_id") is not None:
+        allowed_actors.add(int(row["decided_by_user_id"]))
+    if actor_user_id not in allowed_actors:
+        raise DispositionConflict("Cancellation must be performed by the requester or independent approver.")
     try:
         db.execute(text("""
             UPDATE public.ttl_dg_dispositions_v2
@@ -518,6 +523,33 @@ def execute_disposition(
         raise DispositionConflict("Only an approved disposition can be executed.")
     if actor_user_id in {int(row["requested_by_user_id"]), int(row["decided_by_user_id"])}:
         raise DispositionConflict("Execution requires a third independent actor.")
+    if row["status"] == "EXECUTION_BLOCKED":
+        return {
+            **get_disposition(db, workspace_id=workspace_id, disposition_id=disposition_id),
+            "execution_enabled": False,
+            "execution_blocker": "NO_COMPILED_SOURCE_DISPOSITION_ADAPTER",
+            "source_mutation_performed": False,
+            "reused_blocked_attempt": True,
+        }
+    fresh = _eligibility(db, workspace_id=workspace_id, archive_id=UUID(str(row["archive_id"])))[0]
+    if not fresh["eligible_for_review"]:
+        db.execute(text("""
+            UPDATE public.ttl_dg_dispositions_v2
+            SET status='REVALIDATION_REQUIRED',updated_by_user_id=:actor,
+                updated_at=clock_timestamp(),version=version+1
+            WHERE workspace_id=:w AND disposition_id=:id
+        """), {"actor": actor_user_id, "w": workspace_id, "id": disposition_id})
+        _append_event(db, workspace_id=workspace_id, disposition_id=disposition_id,
+                      actor_user_id=actor_user_id, event_type="REVALIDATION_REQUIRED",
+                      payload={"blockers": fresh["blockers"], "source_mutation_performed": False})
+        db.commit()
+        return {
+            **get_disposition(db, workspace_id=workspace_id, disposition_id=disposition_id),
+            "execution_enabled": False,
+            "execution_blocker": "ELIGIBILITY_CHANGED",
+            "blockers": fresh["blockers"],
+            "source_mutation_performed": False,
+        }
     # No compiled deletion adapters are shipped in DG-10. Do not attempt
     # SQL DELETE, object-store DELETE, or a generic dynamic relation operation.
     # Record the independently observed block and preserve the signed source.
