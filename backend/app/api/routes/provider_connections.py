@@ -1234,6 +1234,7 @@ def test_desktop_connection(
     db: Session = Depends(get_db),
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.desktop_test.manage")),
 ):
+    _validate_new_provider_identity(request.provider, engine_key="desktop_trading")
     ensure_acquisition_engine_entitlement(db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=request.provider)
 
 
@@ -1272,6 +1273,7 @@ def create_desktop_connection(
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.desktop_create.manage")),
     current_user: User = Depends(get_current_user),
 ):
+    _validate_new_provider_identity(request.provider, engine_key="desktop_trading")
     ensure_acquisition_engine_entitlement(db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=request.provider)
 
 
