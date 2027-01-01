@@ -173,7 +173,7 @@ def test_agent_executor_returns_only_correlated_worker_result_and_never_sets_ver
         "success": True,
         "verified": False,
         "operation": "verify",
-        "evidence_refs": ["evidence-ref-1"],
+        "evidence_ref_count": 1,
         "result": {"record_count": 2},
     }
 
@@ -363,3 +363,19 @@ def test_agent_executor_rejects_provider_native_result_fields() -> None:
         "verified": False,
         "error_code": "agent_worker_result_contains_unapproved_field",
     }
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        {"environment": []},
+        {"evidence_categories": [1]},
+        {"collection_counts": {"accounts": True}},
+        {"raw_snapshot": {}},
+    ],
+)
+def test_agent_executor_rejects_malformed_or_unapproved_result_summaries(result) -> None:
+    from ttl_local_provider_connector.runtime.integrations import _validate_worker_result_projection
+
+    with pytest.raises(RuntimeIntegrationError):
+        _validate_worker_result_projection(result)
