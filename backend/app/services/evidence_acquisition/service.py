@@ -326,8 +326,9 @@ class EvidenceAcquisitionService:
                 raise TypeError("Provider Connection aggregate row is invalid.")
             engine = self._overview_engine_key(item.get("engine"))
             provider_name = str(item.get("provider") or "").strip()
-            key = (engine, canonical_provider_key(provider_name))
+            key = (engine, canonical_provider_key(provider_name, engine))
             definition = provider_registry.setdefault(key, {
+                **identity_projection(provider_name, engine),
                 "name": provider_name,
                 "engine": engine,
                 "provider_type": "Trading provider",
