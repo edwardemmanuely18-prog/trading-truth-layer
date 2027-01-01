@@ -8,7 +8,6 @@ import {
   CheckCheck,
   ChevronDown,
   ChevronRight,
-  CircleAlert,
   Inbox,
   Mail,
   RefreshCw,
@@ -31,6 +30,7 @@ import type {
 } from "../../lib/notifications-v2-api";
 import { ApiError } from "../../lib/api";
 import { formatNotificationUtcTimestamp } from "../../lib/notifications-v2-time";
+import { getNotificationEventPresentation } from "../../lib/notifications-v2-presentation";
 import { useWorkspaceTime } from "../WorkspaceTimeProvider";
 
 type Props = { workspaceId: number };
@@ -312,9 +312,23 @@ export default function NotificationCenter({ workspaceId }: Props) {
                   <article key={item.notification_id} className={`px-5 py-5 transition ${item.recipient_state === "UNREAD" ? "bg-slate-50/70" : "bg-white"}`}>
                     <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
                       <div className="flex min-w-0 flex-1 gap-3">
-                        <span className={`mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-xl border ${item.recipient_state === "UNREAD" ? "border-slate-300 bg-white text-slate-900" : "border-slate-200 bg-slate-50 text-slate-500"}`}>
-                          {item.recipient_state === "UNREAD" ? <CircleAlert size={17} /> : <Bell size={16} />}
-                        </span>
+                        {(() => {
+                          const presentation = getNotificationEventPresentation(
+                            item.source_domain,
+                            item.source_event_type,
+                            item.severity,
+                          );
+                          const EventIcon = presentation.Icon;
+                          return (
+                            <span
+                              role="img"
+                              aria-label={presentation.accessibleLabel}
+                              className={`mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-xl border ${presentation.containerClass} ${item.recipient_state === "UNREAD" ? "ring-1 ring-blue-200" : ""}`}
+                            >
+                              <EventIcon size={17} aria-hidden="true" />
+                            </span>
+                          );
+                        })()}
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <h3 className={`text-sm leading-5 ${item.recipient_state === "UNREAD" ? "font-bold text-slate-950" : "font-semibold text-slate-800"}`}>{item.title_text}</h3>

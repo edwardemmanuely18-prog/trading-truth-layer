@@ -1,0 +1,97 @@
+name: Notifications V2 Batch 1 foundation regression
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "backend/app/services/notifications_v2/**"
+      - "backend/app/services/provider_connections/notifications.py"
+      - "backend/app/services/feedback_centre_v1/notifications.py"
+      - "backend/app/scripts/preflight_notifications_source_projector.py"
+      - "backend/app/scripts/run_notifications_source_projector.py"
+      - "backend/scripts/start_notifications_source_projector.sh"
+      - "backend/tests/notifications_v2/**"
+      - "backend/tests/test_provider_connection_notifications_adapter.py"
+      - "backend/tests/test_feedback_platform_notifications_contract.py"
+      - "backend/tests/test_notifications_02b_claim_temporal_publishers.py"
+      - "backend/tests/test_notifications_02b_domain_publishers.py"
+      - "frontend/src/components/notifications-v2/**"
+      - "frontend/src/lib/notifications-v2-presentation.tsx"
+      - "frontend/tests/notificationsV2Presentation.regression.mjs"
+      - "docs/notifications/**"
+      - ".render/notifications-source-projector.yaml"
+      - ".github/workflows/notifications-v2-foundation-regression.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  backend-notifications-foundation:
+    name: Backend notification catalogue, projector and recipient contract
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: sqlite:///./notifications-v2-batch-1-ci.db
+      TTL_DATABASE_SERVICE: api
+      APP_ENV: test
+      SECRET_KEY: notifications-v2-batch-1-ci-only
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install backend requirements
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pytest
+      - name: Compile notification foundation
+        run: |
+          python -m compileall -q app/services/notifications_v2 app/services/provider_connections/notifications.py app/services/feedback_centre_v1/notifications.py app/scripts/preflight_notifications_source_projector.py app/scripts/run_notifications_source_projector.py
+          bash -n scripts/start_notifications_source_projector.sh
+      - name: Test source contracts, worker safety and current publishers
+        run: |
+          python -m pytest -q \
+            tests/notifications_v2/test_notifications_v2_event_catalog.py \
+            tests/notifications_v2/test_notifications_source_projector_contract.py \
+            tests/notifications_v2/test_notifications_source_projector_runtime_acceptance.py \
+            tests/notifications_v2/test_iean_publisher_contract.py \
+            tests/notifications_v2/test_administration_membership_publisher_contract.py \
+            tests/test_provider_connection_notifications_adapter.py \
+            tests/test_feedback_platform_notifications_contract.py \
+            tests/test_notifications_02b_domain_publishers.py
+
+  frontend-notifications-presentation:
+    name: Frontend notification icon and inbox regression
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Type-check frontend
+        run: npx tsc --noEmit --pretty false
+      - name: Test event-aware presentation and inbox source contracts
+        run: |
+          node tests/notificationsV2Presentation.regression.mjs
+          node tests/notificationsV2Source.regression.mjs
+          npm run test:notifications-v2-runtime
+          npm run test:notifications-v2-transport
+      - name: Lint notification inbox presentation
+        run: npx eslint src/components/notifications-v2/NotificationCenter.tsx src/lib/notifications-v2-presentation.tsx
