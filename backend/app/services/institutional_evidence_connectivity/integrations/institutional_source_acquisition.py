@@ -349,8 +349,6 @@ def _parse_source_metric(
         "source_environment": source_environment,
         "metric_key": metric_key,
         "source_metric_id": source_metric_id,
-        "source_profile_id": source_profile_id,
-        "source_evidence_profile_version": source_evidence_profile_version,
         "value": item.get("value"),
         "unit": item.get("unit"),
         "currency": item.get("currency"),
@@ -372,6 +370,10 @@ def _parse_source_metric(
         "precision": item.get("precision"),
         "limitations": limitations,
     }
+    # Preserve stable metric IDs for legacy sources without evidence profiles.
+    if source_profile_id is not None:
+        metric_material["source_profile_id"] = source_profile_id
+        metric_material["source_evidence_profile_version"] = source_evidence_profile_version
     digest = hashlib.sha256(json.dumps(metric_material, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()
     return SourceMetric(
         metric_id=f"source-metric:{psc_id}:{digest}",
