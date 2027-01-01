@@ -244,3 +244,17 @@ def test_request_memory_middleware_detects_transient_peak_even_when_rss_returns_
     assert "rss_delta_mib=0.5" in output
     assert "peak_rss_delta_mib=6.0" in output
 
+
+def test_safe_route_signature_redacts_identifier_segments_when_router_does_not_attach_route():
+    assert process_memory_diagnostics._safe_route_signature(
+        {
+            "path": "/api/workspaces/123/claims/456/ucs/revisions/91",
+        }
+    ) == "/api/workspaces/{param}/claims/{param}/ucs/revisions/{param}"
+
+    assert process_memory_diagnostics._safe_route_signature(
+        {
+            "path": "/api/ptl/subjects/9dc7b6e0-1c11-4cf5-8e2d-3e6e5a839567/reports/private@example.com",
+        }
+    ) == "/api/ptl/subjects/{param}/reports/{param}"
+
