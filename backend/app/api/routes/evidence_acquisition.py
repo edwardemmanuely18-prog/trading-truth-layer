@@ -76,6 +76,10 @@ from app.services.evidence_acquisition.bootstrap import (
 from app.services.evidence_acquisition.service import (
     EvidenceAcquisitionService,
 )
+from app.services.evidence_acquisition.provider_identity import (
+    TransportIdentity,
+    resolve_provider_identity,
+)
 
 # ============================================================================
 # Router
@@ -343,6 +347,17 @@ def sources(
         provider_id = str(item.get("provider_id") or "").strip()
         if provider_id:
             return ("provider_id", engine, provider_id)
+        try:
+            identity = resolve_provider_identity(
+                item.get("provider"),
+                engine_hint=engine,
+            )
+        except ValueError:
+            identity = None
+        if identity is not None:
+            if isinstance(identity, TransportIdentity):
+                return ("transport_id", engine, identity.transport_id)
+            return ("provider_id", engine, identity.provider_id)
         return ("legacy_name", engine, normalized_provider(item.get("provider")))
 
     connection_by_key = {
@@ -362,7 +377,12 @@ def sources(
             else ("legacy_name", engine, normalized_provider(name))
         )
         aggregate = connection_by_key.get(identity_key, {})
-        if not aggregate and not definition.get("provider_id"):
+        if not aggregate and definition.get("identity_kind") == "transport":
+            aggregate = connection_by_key.get(
+                ("transport_id", engine, str(definition.get("transport_id"))),
+                {},
+            )
+        if not aggregate:
             aggregate = connection_by_key.get(
                 ("legacy_name", engine, normalized_provider(name)),
                 {},
