@@ -14,12 +14,8 @@ mode = parameters.get("mode")
 if mode == "sleep":
     time.sleep(float(parameters.get("seconds", 5)))
 elif mode == "stderr":
-    sys.stderr.write("diagnostic contains TOKEN=never-forward-this-value\n")
+    sys.stderr.write("diagnostic contains TOKEN=never-forward-this-value\\n")
     sys.stderr.flush()
-elif mode == "exit":
-    exit_code = 17
-else:
-    exit_code = 0
 elif mode == "no-response":
     raise SystemExit(0)
 elif mode == "malformed":
@@ -31,7 +27,11 @@ elif mode == "oversized-response":
     sys.stdout.buffer.flush()
     raise SystemExit(0)
 
-request_id = "00000000-0000-4000-8000-000000000001" if mode == "wrong-correlation" else request["request_id"]
+request_id = (
+    "00000000-0000-4000-8000-000000000001"
+    if mode == "wrong-correlation"
+    else request["request_id"]
+)
 response = {
     "schema_version": 1,
     "message_type": "worker.response",
@@ -45,12 +45,12 @@ response = {
     "error_code": None,
     "result": {"credential_refs_seen": request.get("credential_refs", [])},
 }
-encoded = json.dumps(response, separators=(",", ":")).encode("utf-8") + b"\n"
+encoded = json.dumps(response, separators=(",", ":")).encode("utf-8") + b"\\n"
 sys.stdout.buffer.write(encoded)
 sys.stdout.buffer.flush()
-if exit_code:
-    raise SystemExit(exit_code)
 
+if mode == "exit":
+    raise SystemExit(17)
 if mode == "extra":
     sys.stdout.buffer.write(encoded)
     sys.stdout.buffer.flush()
