@@ -222,7 +222,15 @@ class WorkerProcessHost:
                 if self._closed:
                     raise WorkerExecutionError("worker_host_closed")
                 self._last_started = _timestamp()
-                response = await self._execute_one(definition, request)
+                try:
+                    # Bound the complete lifecycle, including process creation and
+                    # stdin backpressure, not only the response wait.
+                    response = await asyncio.wait_for(
+                        self._execute_one(definition, request),
+                        timeout=definition.timeout_seconds,
+                    )
+                except asyncio.TimeoutError as exc:
+                    raise WorkerExecutionError("worker_timeout") from exc
                 if response.outcome == "succeeded":
                     self._succeeded += 1
                     self._last_error = None
