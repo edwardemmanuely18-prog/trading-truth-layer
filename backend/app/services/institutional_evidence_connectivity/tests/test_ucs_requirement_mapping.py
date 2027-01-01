@@ -435,6 +435,110 @@ class UCSRequirementMappingRegistryTests(unittest.TestCase):
         self.assertFalse(request.canonical_claim_scope_resolved)
         self.assertIsNone(request.source_environment_scope)
 
+    def test_multiple_source_qualified_mappings_resolve_as_one_semantic_requirement(self):
+        profile = CanonicalProfile()
+        requirement = profile.requirements[0]
+        first = self._mapping(
+            requirement,
+            mapping_id="risk-snapshot-institution-a",
+            source_profile_id="institution-a-profile",
+            source_evidence_profile_version=1,
+            source_schema_version="risk-schema-v1",
+            source_adapter_ref="institution-a-adapter:v1",
+        )
+        second = self._mapping(
+            requirement,
+            mapping_id="risk-snapshot-institution-b",
+            source_profile_id="institution-b-profile",
+            source_evidence_profile_version=2,
+            source_schema_version="risk-schema-v4",
+            source_adapter_ref="institution-b-adapter:v2",
+            record_types=("PORTFOLIO_RISK_SNAPSHOT",),
+            required_fields=("portfolio_id", "as_of", "gross_exposure"),
+        )
+        registry = UCSRequirementMappingRegistry(mappings=(first, second))
+
+        coverage = registry.coverage(
+            canonical_claim=self._claim(),
+            requirement_profile=profile,
+        )
+        resolved = registry.resolve(
+            canonical_claim=self._claim(),
+            requirement_profile=profile,
+        )
+        proof_alternatives = registry.proof_alternative_registry.alternatives_for(
+            "RISK",
+            "risk_snapshot",
+            group_id=first.proof_alternative_group_id,
+        )
+
+        self.assertTrue(coverage.ready)
+        self.assertEqual(coverage.requirement_count, 1)
+        self.assertEqual(coverage.resolved_count, 1)
+        self.assertEqual(coverage.proof_alternative_count, 2)
+        self.assertEqual(len(resolved), 2)
+        self.assertEqual({item.proof_alternative_group_id for item in resolved}, {first.proof_alternative_group_id})
+        self.assertEqual({item.proof_alternative_id for item in resolved}, {first.mapping_id, second.mapping_id})
+        self.assertEqual(
+            {item.source_profile_id for item in resolved},
+            {"institution-a-profile", "institution-b-profile"},
+        )
+        self.assertEqual(len(proof_alternatives), 2)
+        self.assertEqual(
+            {item.source_evidence_profile_version for item in proof_alternatives},
+            {1, 2},
+        )
+
+    def test_resolve_selected_returns_all_server_selected_alternatives_for_one_requirement(self):
+        profile = CanonicalProfile()
+        requirement = profile.requirements[0]
+        first = self._mapping(
+            requirement,
+            mapping_id="selected-institution-a",
+            source_profile_id="institution-a-profile",
+            source_evidence_profile_version=1,
+            source_schema_version="schema-a-v1",
+            source_adapter_ref="adapter-a:v1",
+        )
+        second = self._mapping(
+            requirement,
+            mapping_id="selected-institution-b",
+            source_profile_id="institution-b-profile",
+            source_evidence_profile_version=1,
+            source_schema_version="schema-b-v1",
+            source_adapter_ref="adapter-b:v1",
+            record_types=("INSTITUTION_RISK_REPORT",),
+            required_fields=("portfolio_ref", "as_of", "risk_value"),
+        )
+        registry = UCSRequirementMappingRegistry(mappings=(first, second))
+
+        selected = registry.resolve_selected(
+            canonical_claim=self._claim(),
+            requirement_profile=profile,
+            mapping_ids=(second.mapping_id, first.mapping_id),
+        )
+
+        self.assertEqual(len(selected), 2)
+        self.assertEqual(
+            {item.proof_alternative_id for item in selected},
+            {first.mapping_id, second.mapping_id},
+        )
+
+    def test_unqualified_legacy_mapping_remains_single_entry_only(self):
+        profile = CanonicalProfile()
+        requirement = profile.requirements[0]
+        legacy = self._mapping(requirement, mapping_id="legacy-single")
+        registry = UCSRequirementMappingRegistry(mappings=(legacy,))
+
+        resolved = registry.resolve(
+            canonical_claim=self._claim(),
+            requirement_profile=profile,
+        )
+
+        self.assertEqual(len(resolved), 1)
+        self.assertIsNone(resolved[0].proof_alternative_group_id)
+        self.assertEqual(registry.proof_alternative_registry.alternative_count, 0)
+
     def test_selected_mapping_requires_exact_profile_signature_and_server_selected_id(self):
         profile = CanonicalProfile()
         mapping = self._mapping(profile.requirements[0], mapping_id="selected-risk-snapshot")
