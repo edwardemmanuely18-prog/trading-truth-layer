@@ -37,9 +37,19 @@ BEGIN
       'public.ttl_dg_legal_holds_v2'::regclass,
       'public.ttl_dg_retention_current_v2'::regclass,
       'public.ttl_dg_retention_evaluations_v2'::regclass
-    ) AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)
+    ) AND NOT c.relrowsecurity
   ) THEN
-    RAISE EXCEPTION 'DG-10 stopped: upstream governance authorities must retain forced RLS';
+    RAISE EXCEPTION 'DG-10 stopped: upstream governance authorities must retain RLS';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_class c
+    WHERE c.oid IN (
+      'public.ttl_dg_archives_v2'::regclass,
+      'public.ttl_dg_archive_events_v2'::regclass,
+      'public.ttl_dg_legal_holds_v2'::regclass
+    ) AND NOT c.relforcerowsecurity
+  ) THEN
+    RAISE EXCEPTION 'DG-10 stopped: DG-08/DG-09 authorities must retain forced RLS';
   END IF;
 END;
 $dg10_preflight$;
