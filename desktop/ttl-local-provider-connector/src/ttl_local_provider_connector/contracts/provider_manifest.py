@@ -33,7 +33,7 @@ SUPPORTED_PLATFORM_IDS = frozenset({
 _PERMISSION_PATTERN = re.compile(r"^[a-z][a-z0-9_.:-]{0,63}$")
 _PROVIDER_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _PLUGIN_PATTERN = re.compile(r"^[a-z][a-z0-9_.-]{0,95}$")
-_VERSION_PATTERN = re.compile(r"^[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?$")
+_VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$")
 _SHA256_PATTERN = re.compile(r"^[a-f0-9]{64}$")
 _SIGNATURE_PATTERN = re.compile(r"^[A-Za-z0-9_-]{80,128}$")
 
