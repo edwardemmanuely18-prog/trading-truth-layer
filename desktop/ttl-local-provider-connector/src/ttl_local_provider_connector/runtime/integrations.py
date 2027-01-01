@@ -72,7 +72,7 @@ def _validate_worker_result_projection(value: Any) -> None:
                 raise RuntimeIntegrationError("agent_worker_result_summary_invalid")
             continue
         if key == "environment":
-            if child not in {"demo", "live"}:
+            if not isinstance(child, str) or child not in {"demo", "live"}:
                 raise RuntimeIntegrationError("agent_worker_result_summary_invalid")
             continue
         if key == "collection_counts":
@@ -86,7 +86,13 @@ def _validate_worker_result_projection(value: Any) -> None:
             if (
                 not isinstance(child, (tuple, list))
                 or len(child) > 32
-                or any(not isinstance(item, str) or not item.isidentifier() for item in child)
+                or any(
+                    not isinstance(item, str)
+                    or not item
+                    or len(item) > 128
+                    or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.:-" for ch in item)
+                    for item in child
+                )
             ):
                 raise RuntimeIntegrationError("agent_worker_result_summary_invalid")
             continue
