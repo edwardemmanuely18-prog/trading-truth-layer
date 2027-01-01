@@ -549,3 +549,172 @@ def test_one_proof_group_cannot_ambiguously_bind_multiple_active_canonical_requi
     assert result["effective_missing_count"] == 1
     assert any("matches multiple active canonical obligations" in item for item in result["rejected_candidates"])
 
+
+def test_verify_missing_labels_only_include_active_canonical_required_requirements():
+    requirements = (
+        SimpleNamespace(
+            evidence_type="account",
+            level="REQUIRED",
+            role="PRIMARY",
+            conditional_required=False,
+            lifecycle_enforcement="REQUIRED",
+            origin="REGISTRY_DERIVED",
+        ),
+        SimpleNamespace(
+            evidence_type="authentication",
+            level="REQUIRED",
+            role="PRIMARY",
+            conditional_required=False,
+            lifecycle_enforcement="REQUIRED",
+            origin="REGISTRY_DERIVED",
+        ),
+        SimpleNamespace(
+            evidence_type="account_identity",
+            level="SUPPORTING",
+            role="SUPPORTING",
+            conditional_required=False,
+            lifecycle_enforcement="NON_BLOCKING",
+            origin="ACQUISITION",
+        ),
+        SimpleNamespace(
+            evidence_type="activity",
+            level="OPTIONAL",
+            role="CORROBORATING",
+            conditional_required=False,
+            lifecycle_enforcement="NON_BLOCKING",
+            origin="ACQUISITION",
+        ),
+        SimpleNamespace(
+            evidence_type="broker",
+            level="SUPPORTING",
+            role="SUPPORTING",
+            conditional_required=False,
+            lifecycle_enforcement="NON_BLOCKING",
+            origin="ACQUISITION",
+        ),
+        SimpleNamespace(
+            evidence_type="custody_holding",
+            level="SUPPORTING",
+            role="CORROBORATING",
+            conditional_required=False,
+            lifecycle_enforcement="NON_BLOCKING",
+            origin="ACQUISITION",
+        ),
+        SimpleNamespace(
+            evidence_type="legal_entity",
+            level="SUPPORTING",
+            role="SUPPORTING",
+            conditional_required=False,
+            lifecycle_enforcement="NON_BLOCKING",
+            origin="ACQUISITION",
+        ),
+        SimpleNamespace(
+            evidence_type="ownership_record",
+            level="SUPPORTING",
+            role="SUPPORTING",
+            conditional_required=False,
+            lifecycle_enforcement="NON_BLOCKING",
+            origin="ACQUISITION",
+        ),
+        SimpleNamespace(
+            evidence_type="source_metric",
+            level="SUPPORTING",
+            role="SUPPORTING",
+            conditional_required=False,
+            lifecycle_enforcement="NON_BLOCKING",
+            origin="ACQUISITION",
+        ),
+    )
+    profile = SimpleNamespace(requirements=requirements)
+    decisions = evaluate_requirement_profile(profile, activations={})
+    unavailable = {
+        evidence_type: {
+            "availability_state": "UNAVAILABLE",
+            "required_missing": False,
+        }
+        for evidence_type in (
+            "ACCOUNT_IDENTITY",
+            "ACTIVITY",
+            "BROKER",
+            "CUSTODY_HOLDING",
+            "LEGAL_ENTITY",
+            "OWNERSHIP_RECORD",
+            "SOURCE_METRIC",
+        )
+    }
+    unavailable.update(
+        {
+            "ACCOUNT": {
+                "availability_state": "OBSERVED",
+                "required_missing": False,
+            },
+            "AUTHENTICATION": {
+                "availability_state": "UNAVAILABLE",
+                "required_missing": True,
+            },
+        }
+    )
+    evidence = SimpleNamespace(
+        proof_alternative_decisions={},
+        requirement_status=unavailable,
+    )
+
+    result = ClaimLifecycleGate._resolve_required_proof_alternatives(
+        evidence=evidence,
+        requirement_profile=profile,
+        requirement_decisions=decisions,
+        claim_type=ClaimType.IDENTITY,
+        missing_required=(
+            "AUTHENTICATION",
+            "ACCOUNT_IDENTITY",
+            "ACTIVITY",
+            "BROKER",
+            "CUSTODY_HOLDING",
+            "LEGAL_ENTITY",
+            "OWNERSHIP_RECORD",
+            "SOURCE_METRIC",
+        ),
+        missing_count=8,
+    )
+
+    assert result["reported_missing"] == ("AUTHENTICATION",)
+    assert result["remaining_missing"] == ("AUTHENTICATION",)
+    assert result["effective_missing_count"] == 1
+    assert result["unidentified_missing_count"] == 0
+
+
+def test_verify_does_not_promote_an_auto_acquisition_requirement_from_unavailable_status():
+    requirement = SimpleNamespace(
+        evidence_type="authentication",
+        level="REQUIRED",
+        role="PRIMARY",
+        conditional_required=False,
+        lifecycle_enforcement="AUTO",
+        origin="ACQUISITION",
+    )
+    profile = SimpleNamespace(requirements=(requirement,))
+    decisions = evaluate_requirement_profile(profile, activations={})
+    evidence = SimpleNamespace(
+        proof_alternative_decisions={},
+        requirement_status={
+            "AUTHENTICATION": {
+                "availability_state": "UNAVAILABLE",
+                "required_missing": True,
+            }
+        },
+    )
+
+    result = ClaimLifecycleGate._resolve_required_proof_alternatives(
+        evidence=evidence,
+        requirement_profile=profile,
+        requirement_decisions=decisions,
+        claim_type=ClaimType.IDENTITY,
+        missing_required=("AUTHENTICATION",),
+        missing_count=1,
+    )
+
+    assert result["reported_missing"] == ()
+    assert result["remaining_missing"] == ()
+    assert result["effective_missing_count"] == 0
+    assert result["unidentified_missing_count"] == 0
+

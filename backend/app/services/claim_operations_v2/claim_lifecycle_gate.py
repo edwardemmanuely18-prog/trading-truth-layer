@@ -742,11 +742,33 @@ class ClaimLifecycleGate:
         decisions = tuple(requirement_decisions or ())
         policy_rows = tuple(zip(requirements, decisions))
 
+        # Lifecycle blockers come only from canonical, active REQUIRED
+        # claim requirements. Evidence Eligibility also reports supporting and
+        # optional semantic classes (often UNAVAILABLE); those states are useful
+        # diagnostics, but must never be promoted into lifecycle missing labels.
+        active_required_targets = {
+            canonical_evidence_type(getattr(requirement, "evidence_type", ""))
+            for requirement, decision in policy_rows
+            if (
+                cls._normalized_token(getattr(requirement, "level", "")) == "REQUIRED"
+                and getattr(decision, "required", None) is True
+                and (
+                    (
+                        bool(getattr(requirement, "conditional_required", False))
+                        and getattr(decision, "state", "") == "CONDITION_ACTIVATED"
+                    )
+                    or (
+                        not bool(getattr(requirement, "conditional_required", False))
+                        and getattr(decision, "state", "") == "REQUIRED"
+                    )
+                )
+            )
+        }
         missing_keys = {
             canonical_evidence_type(value)
             for value in missing_required
             if str(value or "").strip()
-        }
+        } & active_required_targets
         missing_states = {
             "MISSING", "UNAVAILABLE", "NOT_OBSERVED", "EXPECTED_BUT_NOT_ACQUIRED",
             "EXPECTED_NOT_REPRESENTED", "UNSATISFIED", "NOT_SATISFIED",
@@ -755,14 +777,17 @@ class ClaimLifecycleGate:
         status_missing = {
             target
             for target, status in status_by_type.items()
-            if status.get("required_missing") is True
-            or any(
-                cls._normalized_token(status.get(name)) in missing_states
-                for name in (
-                    "availability_state", "requirement_state",
-                    "requirement_result", "state", "status",
+            if target in active_required_targets
+            and (
+                status.get("required_missing") is True
+                or any(
+                    cls._normalized_token(status.get(name)) in missing_states
+                    for name in (
+                        "availability_state", "requirement_state",
+                        "requirement_result", "state", "status",
+                    )
+                    if status.get(name) is not None
                 )
-                if status.get(name) is not None
             )
         }
         reported_missing = (missing_keys | status_missing) - {
@@ -964,7 +989,26 @@ class ClaimLifecycleGate:
                 resolved_group_targets[group_id] = target
             resolved_count += len(group_rows)
 
-        base_missing_count = max(int(missing_count or 0), len(reported_missing))
+        # Evidence Eligibility's raw missing_count can include supporting or
+        # optional semantic classes. Preserve its count only for active canonical
+        # REQUIRED obligations that have no per-type status row; otherwise the
+        # requirement-status projection is authoritative. This avoids both
+        # false blockers and an inflated minimum-coverage denominator.
+        excluded = {
+            canonical_evidence_type(value) for value in (excluded_targets or set())
+        }
+        unreported_required_targets = (
+            active_required_targets
+            - set(status_by_type)
+            - missing_keys
+            - excluded
+        )
+        raw_missing_count = max(0, int(missing_count or 0))
+        unidentified_from_raw = min(
+            max(0, raw_missing_count - len(reported_missing)),
+            len(unreported_required_targets),
+        )
+        base_missing_count = len(reported_missing) + unidentified_from_raw
         resolved_count = min(resolved_count, base_missing_count)
         remaining = tuple(sorted(reported_missing - resolved_targets))
         effective_missing = max(0, base_missing_count - resolved_count)
