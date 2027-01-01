@@ -244,8 +244,8 @@ class UCSRequirementMapping:
         canonical_metrics = _tuple_tokens(self.source_metric_keys, lower=True)
         object.__setattr__(self, "source_metric_keys", canonical_metrics)
         object.__setattr__(self, "accepted_source_metric_keys", accepted)
-        if not set(accepted).issubset(set(canonical_metrics)):
-            raise UCSRequirementMappingError("accepted source_metric_keys must be a subset of canonical source_metric_keys")
+        if canonical_metrics and not set(accepted).issubset(set(canonical_metrics)):
+            raise UCSRequirementMappingError("accepted source_metric_keys must be a subset of canonical source_metric_keys when a canonical metric allow-list is declared")
         if Pillar.TRUST_INTELLIGENCE in self.pillar_refs:
             raise UCSRequirementMappingError("IEC mappings cannot acquire raw evidence for TRUST_INTELLIGENCE")
         # Proof kind is independent of the canonical semantic label. A
@@ -621,11 +621,31 @@ class UCSRequirementMappingRegistry:
             return not accepted_keys
         if not accepted_keys:
             return False
+        if canonical_keys and not accepted_keys.issubset(set(canonical_keys)):
+            return False
 
-        # Use the same exact claim/target policy catalogue as Claim Operations.
-        # This preserves target-specific permissions, profile narrowing and
-        # explicit DISABLED/STRICT_EXPLICIT modes. A metric is never accepted
-        # just because the provider happens to expose it.
+        mode = _token(getattr(requirement, "source_metric_alternatives_mode", ""))
+        disabled_modes = {
+            "DISABLED", "DENY", "NONE", "NO_ALTERNATIVES",
+            "METRIC_ALTERNATIVES_DISABLED",
+        }
+        inherited_modes = {
+            "", "CATALOG_DEFAULTS", "INHERIT_CATALOG", "CATALOG_POLICY",
+            "GOVERNED_MAPPING", "MAPPING_BOUND",
+        }
+        strict_modes = {"REQUIRE_EXPLICIT_ALLOWLIST", "STRICT_EXPLICIT"}
+        if mode in disabled_modes or mode not in inherited_modes | strict_modes:
+            return False
+        if mode in strict_modes and (
+            not canonical_keys or not accepted_keys.issubset(set(canonical_keys))
+        ):
+            return False
+
+        # A reviewed, exact source-profile mapping is itself an explicit
+        # target-bound approval. Prefer the global claim metric catalogue when
+        # it defines this exact target; otherwise permit only this exact approved
+        # mapping, never an unqualified provider declaration. Profile opt-outs
+        # and strict explicit allow-lists remain authoritative above.
         try:
             from app.services.claim_operations_v2.requirement_metric_alternative_policy import (
                 resolve_requirement_metric_keys,
@@ -639,15 +659,15 @@ class UCSRequirementMappingRegistry:
             )
         except (ImportError, TypeError, ValueError):
             return False
-        permitted = set(approved_keys)
-        if not rule or not permitted or not accepted_keys.issubset(permitted):
-            return False
-        # Keep the canonical UCS key set bound to the exact profile signature.
-        # The accepted metric keys are a separately approved subset, not a
-        # replacement for the canonical semantic obligation.
-        if entry.source_metric_keys != canonical_keys:
-            return False
-        return True
+        if rule:
+            return bool(approved_keys) and accepted_keys.issubset(set(approved_keys))
+        return bool(
+            entry.approval_status == "APPROVED"
+            and entry.approval_reference
+            and entry.source_profile_id
+            and entry.source_schema_version
+            and entry.source_adapter_ref
+        )
 
     def resolve(
         self,
