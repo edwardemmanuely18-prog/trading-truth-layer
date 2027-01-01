@@ -110,7 +110,7 @@ class ProcessMemoryRequestTelemetryMiddleware:
         app: Any,
         *,
         min_delta_mib: float = 4.0,
-        high_rss_mib: float = 380.0,
+        high_rss_mib: float = 480.0,
     ) -> None:
         self.app = app
         self.min_delta_mib = float(min_delta_mib)
@@ -147,21 +147,34 @@ class ProcessMemoryRequestTelemetryMiddleware:
             if memory_before is not None and memory_after is not None:
                 rss_before = memory_before.get("rss_mib")
                 rss_after = memory_after.get("rss_mib")
+                peak_before = memory_before.get("peak_rss_mib")
+                peak_after = memory_after.get("peak_rss_mib")
                 if rss_before is not None and rss_after is not None:
                     rss_delta = round(rss_after - rss_before, 2)
-                    if rss_delta >= self.min_delta_mib or rss_after >= self.high_rss_mib:
+                    peak_delta = (
+                        round(peak_after - peak_before, 2)
+                        if peak_before is not None and peak_after is not None
+                        else None
+                    )
+                    peak_growth = peak_delta is not None and peak_delta >= self.min_delta_mib
+                    if (
+                        rss_delta >= self.min_delta_mib
+                        or peak_growth
+                        or rss_after >= self.high_rss_mib
+                    ):
                         route = scope.get("route")
                         route_template = getattr(route, "path", None) or "unmatched"
                         route_template = str(route_template)[:160]
                         method = str(scope.get("method") or "UNKNOWN").upper()[:12]
                         duration_ms = round((time.perf_counter() - started_at) * 1000.0, 2)
-                        peak_rss = memory_after.get("peak_rss_mib", "unavailable")
+                        peak_rss = peak_after if peak_after is not None else "unavailable"
                         print(
                             "[PROCESS_MEMORY][REQUEST] "
                             f"method={method} route={route_template} status={status_code or 'unknown'} "
                             f"error_type={error_type or 'none'} "
                             f"rss_before_mib={rss_before} rss_after_mib={rss_after} "
-                            f"rss_delta_mib={rss_delta} peak_rss_mib={peak_rss} "
+                            f"rss_delta_mib={rss_delta} peak_rss_before_mib={peak_before or 'unavailable'} "
+                            f"peak_rss_after_mib={peak_rss} peak_rss_delta_mib={peak_delta if peak_delta is not None else 'unavailable'} "
                             f"duration_ms={duration_ms}",
                             flush=True,
                         )
