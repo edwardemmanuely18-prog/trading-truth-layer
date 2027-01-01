@@ -322,9 +322,22 @@ class UCSRequirementMapping:
         )
 
     @property
+    def semantic_requirement_signature(self) -> tuple[Any, ...]:
+        """Identity of the mandatory fact, excluding source-specific routing choices."""
+        return (
+            _token(self.claim_type),
+            _semantic(self.semantic_evidence_type),
+            _token(self.requirement_level),
+            _token(self.requirement_role),
+            bool(self.conditional_required),
+        )
+
+    @property
     def proof_alternative_group_id(self) -> str:
         """Stable semantic group identity shared by source-qualified proof alternatives."""
-        digest = hashlib.sha256(repr(self.signature).encode("utf-8")).hexdigest()[:24]
+        digest = hashlib.sha256(
+            repr(self.semantic_requirement_signature).encode("utf-8")
+        ).hexdigest()[:24]
         return f"ucs-proof:{self.claim_type.lower()}:{digest}"
 
     @property
