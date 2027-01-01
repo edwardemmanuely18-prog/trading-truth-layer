@@ -2379,6 +2379,55 @@ class ClaimEvidenceEligibilityResolver:
         levels = tuple(sorted({self._level(req) for req in matches}))
         roles = tuple(sorted({self._role(req) for req in matches}))
 
+        # Preserve only the source-qualified selectors and explicit proof-control
+        # determinations needed by the shared proof registry. The original native
+        # payload remains in Evidence Registry and is not copied into UCS state.
+        institutional_fields = self._first_value(
+            obj, "institutional_source_fields", "source_native_fields", default={}
+        )
+        if not isinstance(institutional_fields, Mapping):
+            institutional_fields = {}
+        evidence_hash = self._first_value(obj, "evidence_hash", "canonical_evidence_hash")
+        evidence_hash_text = str(evidence_hash or "").strip()
+        integrity_hash_valid = (
+            len(evidence_hash_text) == 64
+            and all(char in "0123456789abcdefABCDEF" for char in evidence_hash_text)
+        )
+        freshness_state = self._normalize_token(self._first_value(
+            obj, "freshness_status", "source_freshness_status", "evidence_freshness_status"
+        ))
+        authority_state = self._normalize_token(self._first_value(
+            obj, "source_authority_status", "authority_status"
+        ))
+        authority_basis = self._first_value(obj, "source_authority_basis_id", "authority_basis_id")
+        independence_state = self._normalize_token(self._first_value(
+            obj, "proof_independence_status", "source_independence_status", "independence_status"
+        ))
+        independence_valid_value = self._first_value(
+            obj, "proof_independence_valid", "source_independence_valid", "independence_valid"
+        )
+        independent_source_count_value = self._first_value(
+            obj, "proof_independent_source_count", "source_independent_count"
+        )
+        try:
+            independent_source_count_value = (
+                int(independent_source_count_value)
+                if not isinstance(independent_source_count_value, bool)
+                and independent_source_count_value is not None
+                else None
+            )
+        except (TypeError, ValueError):
+            independent_source_count_value = None
+        raw_coverage_ratio = self._first_value(
+            obj, "proof_coverage_ratio", "institutional_source_coverage_ratio"
+        )
+        try:
+            raw_coverage_ratio = float(raw_coverage_ratio) if raw_coverage_ratio is not None else None
+            if raw_coverage_ratio is not None and not 0.0 <= raw_coverage_ratio <= 1.0:
+                raw_coverage_ratio = None
+        except (TypeError, ValueError):
+            raw_coverage_ratio = None
+
         return EvidenceEligibilityRecord(
             evidence_id=evidence_id,
             eligible=eligible,
@@ -2396,10 +2445,42 @@ class ClaimEvidenceEligibilityResolver:
                 "primary_semantic_type": (self._semantic_types(obj) or ("",))[0],
                 "custom_surface": custom_surface,
                 "source_adapter_family": self._normalize_token(self._first_value(obj, "source_adapter_family", "dispatch_family")) or None,
+                "source_adapter_ref": self._first_value(obj, "source_adapter_ref", "adapter_ref"),
+                "source_profile_id": self._first_value(obj, "source_profile_id", "institutional_source_profile_id"),
+                "source_evidence_profile_version": self._first_value(
+                    obj, "source_evidence_profile_version", "institutional_source_profile_version"
+                ),
+                "source_schema_version": self._first_value(
+                    obj, "source_schema_version", "institutional_source_schema_version"
+                ),
+                "proof_alternative_group_id": self._first_value(obj, "proof_alternative_group_id"),
+                "proof_alternative_id": self._first_value(obj, "proof_alternative_id"),
                 "institutional_source_record_type": self._first_value(obj, "institutional_source_record_type", "source_record_type", "record_type"),
                 "source_metric_key": self._first_value(
                     obj, "source_metric_key", "metric_key", "source_metric_id", "metric_id", "native_key"
                 ),
+                "source_native_fields": tuple(sorted(str(key) for key in institutional_fields.keys())),
+                "proof_scope_valid": bool(eligible and scope_reason is None),
+                "proof_time_coverage_valid": bool(eligible and scope_reason is None),
+                "proof_freshness_valid": freshness_state in {"FRESH", "CURRENT", "VALID", "IN_PERIOD", "NOT_STALE"},
+                "proof_provenance_valid": bool(
+                    self._normalize_token(origin) == "ACQUISITION"
+                    and source_engine
+                    and self._first_value(obj, "source_profile_id", "institutional_source_profile_id")
+                    and self._first_value(obj, "source_schema_version", "institutional_source_schema_version")
+                    and self._first_value(obj, "source_adapter_ref", "adapter_ref")
+                    and integrity_hash_valid
+                ),
+                "proof_authority_valid": bool(
+                    authority_state in {"ESTABLISHED", "VERIFIED", "AUTHORIZED", "QUALIFIED", "CANONICAL_SUPPLIED"}
+                    and str(authority_basis or "").strip()
+                ),
+                "proof_independence_valid": (
+                    independence_valid_value is True or independence_state in {"VALIDATED", "VERIFIED", "CONFIRMED"}
+                ),
+                "proof_independent_source_count": independent_source_count_value,
+                "proof_coverage_ratio": raw_coverage_ratio,
+                "proof_integrity_valid": integrity_hash_valid,
                 "source_native_contract_version": CONTRACT_VERSION if source_native_descriptor is not None else None,
                 "source_native_descriptor": source_native_descriptor,
                 "source_native_metric_descriptor": source_native_descriptor if normalized_evidence_type == "SOURCE_METRIC" else None,
