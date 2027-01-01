@@ -9,6 +9,8 @@ projection surface. Their membership is not proof of provider verification,
 operational maturity or inclusion in the new canonical target provider set.
 """
 
+from .provider_identity import provider_identities_for_engine
+
 DESKTOP_PROVIDER_NAMES: tuple[str, ...] = (
     "MetaTrader 4",
     "MetaTrader 5",
