@@ -7,6 +7,7 @@ import type {
 import {
     assertProviderEngineMatches,
     getProviderEngineFromIdentity,
+    resolveProviderIdentity,
 } from "../../../lib/providerIdentity";
 
 import {
@@ -87,14 +88,7 @@ export function getProviderFormDefinition(
             title: `${provider} Configuration Unavailable`,
             description: message,
             fields: [],
-            emptyState: (
-                <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-sm leading-6 text-amber-800">
-                    This selection is not an available provider connection for
-                    the chosen engine. Check the provider name and engine
-                    ownership. Gateway transport profiles are configured by
-                    the provider adapter, not as standalone providers.
-                </div>
-            ),
+            emptyState: message + " Gateway transport profiles are configured by the provider adapter, not as standalone providers.",
         };
     }
 
@@ -110,6 +104,14 @@ export function getProviderFormDefinition(
                 title: `${provider} Financial Configuration`,
                 description:
                     "No provider-specific Financial Engine form is registered yet.",
+                fields: [],
+            };
+        default:
+            return {
+                provider,
+                engine: "desktop_engine",
+                title: `${provider} Configuration Unavailable`,
+                description: "The selected provider engine could not be resolved.",
                 fields: [],
             };
     }
