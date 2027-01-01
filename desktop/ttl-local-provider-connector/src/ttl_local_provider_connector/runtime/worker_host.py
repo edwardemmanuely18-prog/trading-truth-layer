@@ -98,7 +98,7 @@ class WorkerLaunchSpec:
         windows_entrypoint = PureWindowsPath(self.entrypoint)
         if (
             not self.entrypoint
-            or "\\\\" in self.entrypoint
+            or "\\" in self.entrypoint
             or ":" in self.entrypoint
             or relative_entrypoint.is_absolute()
             or windows_entrypoint.is_absolute()
