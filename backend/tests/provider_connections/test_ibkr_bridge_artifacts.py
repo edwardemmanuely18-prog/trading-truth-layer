@@ -280,7 +280,22 @@ def _source_repository(tmp_path: Path) -> Path:
     adapter_dir.mkdir(parents=True)
     (bridge_dir / "Start-TTL-IBKR-Bridge.ps1").write_text("param([switch]$CheckOnly)\n", encoding="utf-8")
     (bridge_dir / "ttl_ibkr_bridge.py").write_text("print('TTL IBKR Bridge 1.1.0')\n", encoding="utf-8")
-    (bridge_dir / "requirements.txt").write_text("httpx==0.28.1\n", encoding="utf-8")
+    (bridge_dir / "requirements.txt").write_text(
+        "httpx==0.28.1\nkeyring>=25,<27\ncryptography>=42,<50\n",
+        encoding="utf-8",
+    )
+    shared_root = (
+        tmp_path / "desktop" / "ttl-local-provider-connector"
+        / "src" / "ttl_local_provider_connector"
+    )
+    for relative, source in (
+        ("__init__.py", '"""Fixture LPC package."""\n'),
+        ("runtime/__init__.py", '"""Fixture LPC runtime."""\n'),
+        ("runtime/local_ipc.py", 'IPC_FIXTURE_VERSION = 1\n'),
+    ):
+        target = shared_root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(source, encoding="utf-8")
     for package in (
         bridge_dir / "app" / "__init__.py",
         bridge_dir / "app" / "services" / "__init__.py",
@@ -310,6 +325,9 @@ def test_source_package_contains_reviewable_runtime_and_no_executable(tmp_path):
             "TTL IBKR Bridge/requirements.txt",
             "TTL IBKR Bridge/app/__init__.py",
             "TTL IBKR Bridge/app/services/evidence_acquisition/gateway_engine/adapters/ibkr_gateway_adapter.py",
+            "TTL IBKR Bridge/vendor/ttl_local_provider_connector/__init__.py",
+            "TTL IBKR Bridge/vendor/ttl_local_provider_connector/runtime/__init__.py",
+            "TTL IBKR Bridge/vendor/ttl_local_provider_connector/runtime/local_ipc.py",
             "TTL IBKR Bridge/config.json",
             "TTL IBKR Bridge/README.txt",
             "TTL IBKR Bridge/SOURCE-MANIFEST.sha256",
@@ -321,6 +339,8 @@ def test_source_package_contains_reviewable_runtime_and_no_executable(tmp_path):
         config = json.loads(archive.read("TTL IBKR Bridge/config.json"))
         assert config["connection_id"] == _config()["connection_id"]
         assert config["pairing_token"] == _config()["pairing_token"]
+        assert config["local_ipc_enabled"] is False
+        assert "cryptography>=42,<50" in archive.read("TTL IBKR Bridge/requirements.txt").decode("utf-8")
         manifest = archive.read("TTL IBKR Bridge/SOURCE-MANIFEST.sha256").decode("utf-8")
         for line in manifest.splitlines():
             digest, relative_path = line.split("  ", 1)
