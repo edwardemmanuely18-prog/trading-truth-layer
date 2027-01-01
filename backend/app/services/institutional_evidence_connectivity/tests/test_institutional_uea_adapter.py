@@ -35,6 +35,45 @@ def test_raw_institutional_observation_identity_does_not_change_when_connection_
     assert first.custom_fields["institutional_source_record_id"] == "risk-snapshot-123"
 
 
+def test_raw_evidence_lineage_and_identity_bind_exact_source_evidence_profile_revision():
+    adapter = InstitutionalRawEvidenceAdapter()
+    kwargs = dict(
+        records=({
+            "record_type": "PORTFOLIO_VALUATION",
+            "source_record_id": "valuation-record-001",
+            "observed_at": NOW - timedelta(hours=1),
+            "effective_at": NOW - timedelta(hours=1),
+            "scope": {"portfolio_id": "PORT-1", "currency": "USD"},
+            "fields": {"valuation": 1500000.0},
+            "raw_payload": {"valuation_id": "valuation-record-001", "valuation": 1500000.0},
+        },),
+        workspace_id=7,
+        institutional_profile_id="institution-7",
+        source_node_id="iec-source-node-7",
+        psc_id="psc-risk-7",
+        connection_id="iec-inst-api:connection-a",
+        source_system_id="FUND_ACCOUNTING",
+        source_schema_version="valuation-schema-v3",
+        acquired_at=NOW,
+        source_profile_id="psc-profile-valuation-v3",
+    )
+    revision_three = adapter.adapt_records(
+        source_evidence_profile_version=3,
+        **kwargs,
+    )[0]
+    revision_four = adapter.adapt_records(
+        source_evidence_profile_version=4,
+        **kwargs,
+    )[0]
+
+    assert revision_three.evidence_hash != revision_four.evidence_hash
+    for evidence, expected_version in ((revision_three, 3), (revision_four, 4)):
+        assert evidence.custom_fields["source_profile_id"] == "psc-profile-valuation-v3"
+        assert evidence.custom_fields["source_evidence_profile_version"] == expected_version
+        assert evidence.custom_fields["institutional_source_schema_version"] == "valuation-schema-v3"
+        assert evidence.custom_fields["provider_source_context_id"] == "psc-risk-7"
+
+
 def test_registry_registration_metadata_preserves_trusted_source_environment():
     from app.services.universal_evidence_adapter.synchronization.evidence_registry import EvidenceRegistry
 
