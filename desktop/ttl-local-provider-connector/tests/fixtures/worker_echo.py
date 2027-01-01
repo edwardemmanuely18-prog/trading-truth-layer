@@ -16,6 +16,9 @@ if mode == "sleep":
 elif mode == "stderr":
     sys.stderr.write("diagnostic contains TOKEN=never-forward-this-value\n")
     sys.stderr.flush()
+elif mode == "stderr-large":
+    sys.stderr.write("x" * (70 * 1024))
+    sys.stderr.flush()
 elif mode == "no-response":
     raise SystemExit(0)
 elif mode == "malformed":
