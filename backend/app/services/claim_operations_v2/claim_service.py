@@ -4180,8 +4180,9 @@ class SQLAlchemyUCSApplicationPersistence:
             bundle["analytics"]["source_metric_inventory"],
             jsonb_empty_object,
         )
+        projected_inventory_source = trust_projection["source_metric_inventory"]
         projected_inventory = func.coalesce(
-            trust_projection["source_metric_inventory"],
+            projected_inventory_source,
             jsonb_empty_object,
         )
         projected_items = bounded_array(projected_inventory["items"], 20)
@@ -4192,7 +4193,7 @@ class SQLAlchemyUCSApplicationPersistence:
             {
                 "items": projected_items,
                 # Preserve the authoritative full-inventory total already supplied
-                # by the governed TI projection (480 in the current claim).
+                # by the governed Trust Intelligence projection.
                 "items_returned": func.to_jsonb(projected_items_returned),
                 "items_truncated": func.to_jsonb(
                     or_(
@@ -4212,7 +4213,7 @@ class SQLAlchemyUCSApplicationPersistence:
         )
         compact_inventory = case(
             (
-                func.jsonb_typeof(projected_inventory) == "object",
+                func.jsonb_typeof(projected_inventory_source) == "object",
                 projected_inventory_preview,
             ),
             else_=raw_inventory_preview,
