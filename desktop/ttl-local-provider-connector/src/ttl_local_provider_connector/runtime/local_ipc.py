@@ -234,7 +234,13 @@ def read_verified_endpoint(
     if path.is_symlink():
         raise LocalIPCError("ipc_endpoint_file_symlink_rejected")
     try:
+        if os.name != "nt":
+            mode = path.stat().st_mode & 0o777
+            if mode & 0o077:
+                raise LocalIPCError("ipc_endpoint_permissions_invalid")
         raw = path.read_bytes()
+    except LocalIPCError:
+        raise
     except OSError as exc:
         raise LocalIPCError("ipc_endpoint_unavailable") from exc
     if not raw or len(raw) > IPC_MAX_HANDSHAKE_BYTES:
@@ -255,7 +261,8 @@ def read_verified_endpoint(
     ):
         raise LocalIPCError("ipc_endpoint_authentication_failed")
     if (
-        record.get("protocol_version") != IPC_PROTOCOL_VERSION
+        isinstance(record.get("protocol_version"), bool)
+        or record.get("protocol_version") != IPC_PROTOCOL_VERSION
         or record.get("host") != "127.0.0.1"
         or isinstance(record.get("port"), bool)
         or not isinstance(record.get("port"), int)
@@ -266,7 +273,8 @@ def read_verified_endpoint(
         record["endpoint_id"] = str(uuid.UUID(str(record["endpoint_id"])))
         record["instance_id"] = str(uuid.UUID(str(record["instance_id"])))
         started = datetime.fromisoformat(str(record["started_at"]).replace("Z", "+00:00"))
-        if started.utcoffset() is None or (datetime.now(timezone.utc) - started).total_seconds() > 24 * 60 * 60:
+        age_seconds = (datetime.now(timezone.utc) - started).total_seconds()
+        if started.utcoffset() is None or not -60 <= age_seconds <= 24 * 60 * 60:
             raise ValueError("endpoint age")
         pid = record["pid"]
         if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
@@ -537,11 +545,21 @@ class LocalIPCServer:
                     daemon=True,
                 )
                 self._thread.start()
+                _write_endpoint_file(self.endpoint_file, record)
                 return dict(record)
             except Exception:
                 if self._server is not None:
+                    try:
+                        self._server.shutdown()
+                    except Exception:
+                        pass
                     self._server.server_close()
                     self._server = None
+                self._thread = None
+                try:
+                    self.endpoint_file.unlink(missing_ok=True)
+                except OSError:
+                    pass
                 self._release_instance_lock()
                 raise
 
