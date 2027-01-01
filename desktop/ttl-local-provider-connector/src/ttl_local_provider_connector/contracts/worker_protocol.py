@@ -97,19 +97,19 @@ class WorkerRequest:
             raise WorkerProtocolError("Worker operation is not in the read-only allowlist.")
         if self.environment not in ALLOWED_ENVIRONMENTS:
             raise WorkerProtocolError("Worker environment must be demo or live.")
-        if not _REFERENCE.fullmatch(str(self.connection_ref or "")):
+        if not isinstance(self.connection_ref, str) or not _REFERENCE.fullmatch(self.connection_ref):
             raise WorkerProtocolError("Worker connection_ref is invalid.")
         if self.account_ref is not None and (not isinstance(self.account_ref, str) or not _REFERENCE.fullmatch(self.account_ref)):
             raise WorkerProtocolError("Worker account_ref is invalid.")
         if len(self.credential_refs) > MAX_CREDENTIAL_REFS:
             raise WorkerProtocolError("Worker credential reference count exceeds its limit.")
         for reference in self.credential_refs:
-            if not _REFERENCE.fullmatch(str(reference or "")):
+            if not isinstance(reference, str) or not _REFERENCE.fullmatch(reference):
                 raise WorkerProtocolError("Worker credential reference is invalid.")
         if len(self.evidence_categories) > MAX_EVIDENCE_CATEGORIES:
             raise WorkerProtocolError("Worker evidence category count exceeds its limit.")
         for category in self.evidence_categories:
-            if not _REFERENCE.fullmatch(str(category or "")):
+            if not isinstance(category, str) or not _REFERENCE.fullmatch(category):
                 raise WorkerProtocolError("Worker evidence category is invalid.")
         parameters = dict(self.parameters or {})
         _reject_secret_fields(parameters)
@@ -177,9 +177,9 @@ class WorkerResponse:
         if len(self.evidence_refs) > MAX_EVIDENCE_CATEGORIES:
             raise WorkerProtocolError("Worker response evidence reference count exceeds its limit.")
         for reference in self.evidence_refs:
-            if not _REFERENCE.fullmatch(str(reference or "")):
+            if not isinstance(reference, str) or not _REFERENCE.fullmatch(reference):
                 raise WorkerProtocolError("Worker response evidence reference is invalid.")
-        if self.error_code is not None and not _REFERENCE.fullmatch(self.error_code):
+        if self.error_code is not None and (not isinstance(self.error_code, str) or not _REFERENCE.fullmatch(self.error_code)):
             raise WorkerProtocolError("Worker response error_code is invalid.")
         result = dict(self.result or {})
         _reject_secret_fields(result, location="result")
