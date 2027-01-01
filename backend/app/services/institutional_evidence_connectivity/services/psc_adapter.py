@@ -243,7 +243,10 @@ def capability_profiles_from_psc(
                 "projection_source": "provider_source_context",
                 "adapter_ref": adapter_ref,
                 "source_capability_key": base_id,
-                "source_profile_id": source_node.institutional_profile_id,
+                "source_profile_id": (
+                    historical.get("source_profile_id")
+                    or historical.get("provider_evidence_profile_id")
+                ),
                 "source_schema_version": (
                     historical.get("source_schema_version")
                     or historical.get("schema_version")
@@ -289,7 +292,10 @@ def capability_profiles_from_psc(
                 "projection_source": "provider_source_context",
                 "adapter_ref": adapter_ref,
                 "source_capability_key": base_id,
-                "source_profile_id": source_node.institutional_profile_id,
+                "source_profile_id": (
+                    historical.get("source_profile_id")
+                    or historical.get("provider_evidence_profile_id")
+                ),
                 "source_schema_version": (
                     historical.get("source_schema_version")
                     or historical.get("schema_version")
