@@ -377,23 +377,46 @@ class EvidenceAcquisitionService:
         # adapter certification and workspace connection state. This is a
         # bounded local contract evaluation: no provider is initialized,
         # contacted, or probed by this read-only projection.
+        def readiness_join_key(
+            *,
+            engine: str,
+            provider_id: Any = None,
+            identity_kind: Any = None,
+            transport_id: Any = None,
+            name: Any = None,
+        ) -> tuple[str, str]:
+            if str(provider_id or "").strip():
+                identity_key = f"provider:{str(provider_id).strip()}"
+            elif identity_kind == "transport" and str(transport_id or "").strip():
+                identity_key = f"transport:{str(transport_id).strip()}"
+            else:
+                canonical = canonical_provider_key(name, engine)
+                identity_key = (
+                    canonical if canonical.startswith(("provider:", "transport:"))
+                    else f"legacy:{canonical}"
+                )
+            return engine, identity_key
+
         normalized_connection_by_key = {
-            (
-                row["engine"],
-                (
-                    f"provider:{row['provider_id']}"
-                    if row.get("provider_id")
-                    else f"transport:{row['transport_id']}"
-                    if row.get("identity_kind") == "transport" and row.get("transport_id")
-                    else canonical_provider_key(row.get("provider"), row["engine"])
-                ),
+            readiness_join_key(
+                engine=row["engine"],
+                provider_id=row.get("provider_id"),
+                identity_kind=row.get("identity_kind"),
+                transport_id=row.get("transport_id"),
+                name=row.get("provider"),
             ): row
             for row in normalized_connections
         }
         for definition in provider_registry.values():
             engine = str(definition.get("engine") or "")
             name = str(definition.get("name") or "")
-            key = (engine, canonical_provider_key(name, engine))
+            key = readiness_join_key(
+                engine=engine,
+                provider_id=definition.get("provider_id"),
+                identity_kind=definition.get("identity_kind"),
+                transport_id=definition.get("transport_id"),
+                name=name,
+            )
             connection = normalized_connection_by_key.get(key, {})
             connection_state = (
                 "failed" if int(connection.get("failed_connections") or 0) > 0
@@ -418,30 +441,25 @@ class EvidenceAcquisitionService:
                 definition["adapter_readiness"]["can_acquire_evidence"]
             )
 
+        readiness_by_key = {
+            readiness_join_key(
+                engine=str(item.get("engine") or ""),
+                provider_id=item.get("provider_id"),
+                identity_kind=item.get("identity_kind"),
+                transport_id=item.get("transport_id"),
+                name=item.get("name"),
+            ): item.get("adapter_readiness")
+            for item in provider_registry.values()
+        }
         for connection in normalized_connections:
-            key = (
-                connection["engine"],
-                (
-                    f"provider:{connection['provider_id']}"
-                    if connection.get("provider_id")
-                    else f"transport:{connection['transport_id']}"
-                    if connection.get("identity_kind") == "transport" and connection.get("transport_id")
-                    else canonical_provider_key(connection.get("provider"), connection["engine"])
-                ),
+            key = readiness_join_key(
+                engine=connection["engine"],
+                provider_id=connection.get("provider_id"),
+                identity_kind=connection.get("identity_kind"),
+                transport_id=connection.get("transport_id"),
+                name=connection.get("provider"),
             )
-            definition = next(
-                (
-                    item for item in provider_registry.values()
-                    if item["engine"] == key[0]
-                    and canonical_provider_key(item["name"], item["engine"]) == (
-                        key[1].split(":", 1)[1] if key[1].startswith(("provider:", "transport:")) else key[1]
-                    )
-                ),
-                None,
-            )
-            connection["adapter_readiness"] = (
-                definition.get("adapter_readiness") if definition else None
-            )
+            connection["adapter_readiness"] = readiness_by_key.get(key)
 
         # The canonical Evidence Registry is a workspace-wide domain summary,
         # separate from the per-engine connection projection. It stays complete
