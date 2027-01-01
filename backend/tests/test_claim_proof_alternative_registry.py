@@ -60,6 +60,7 @@ def _alternative(
 def _quality(**overrides):
     values = {
         "independent_source_count": 1,
+        "independence_valid": True,
         "coverage_ratio": 1.0,
         "scope_valid": True,
         "time_coverage_valid": True,
