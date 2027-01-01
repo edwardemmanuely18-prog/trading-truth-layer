@@ -507,7 +507,7 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
             <p className="mt-1 text-[11px] font-semibold text-slate-800">{label(String(control.state ?? "NOT_REPORTED"))}</p>
           </div>)}
         </div>
-        <p className="mt-3 text-[10px] leading-4 text-slate-500">Retention policy effect: {label(data?.controls.policy_creation_effect)}. Source disposition executor: {label(data?.controls.source_disposition_executor)}. Automatic disposition remains disabled.</p>
+        <p className="mt-3 text-[10px] leading-4 text-slate-500">Retention policy effect: {label(data?.controls.policy_creation_effect ?? "NOT_REPORTED")}. Source disposition executor: {label(data?.controls.source_disposition_executor ?? "NOT_REPORTED")}. Automatic disposition remains disabled.</p>
       </section>
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -771,7 +771,7 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
         ) : null}
       </section>
       <LegalHoldRegister workspaceId={workspaceId} />
-      <DataGovernanceArchiveDispositionPanel workspaceId={workspaceId} permissions={data.permissions} />
+      {data ? <DataGovernanceArchiveDispositionPanel workspaceId={workspaceId} permissions={data.permissions} /> : null}
     </div>
   );
 }
