@@ -265,11 +265,11 @@ def stream_notifications(
                 if now - last_heartbeat >= _SSE_HEARTBEAT_SECONDS:
                     yield ": heartbeat\n\n"
                     last_heartbeat = now
-                await asyncio.sleep(current_poll_interval)
                 current_poll_interval = _next_sse_poll_interval(
                     current_poll_interval,
                     had_events=had_events,
                 )
+                await asyncio.sleep(current_poll_interval)
         except asyncio.CancelledError:
             raise
         except Exception:
