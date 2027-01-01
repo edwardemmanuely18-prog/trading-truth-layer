@@ -78,9 +78,12 @@ class ProofAlternative:
     accepted_metric_keys: tuple[str, ...] = ()
     minimum_coverage_ratio: float = 1.0
     minimum_independent_sources: int = 1
+    scope_policy_ref: str | None = None
+    time_coverage_policy_ref: str | None = None
     freshness_policy_ref: str | None = None
     authority_policy_ref: str | None = None
     independence_policy_ref: str | None = None
+    integrity_policy_ref: str | None = None
     metadata: Mapping[str, Any] | None = None
 
     def __post_init__(self) -> None:
@@ -164,9 +167,12 @@ class ProofAlternative:
             "accepted_metric_keys": self.accepted_metric_keys,
             "minimum_coverage_ratio": float(self.minimum_coverage_ratio),
             "minimum_independent_sources": self.minimum_independent_sources,
+            "scope_policy_ref": self.scope_policy_ref,
+            "time_coverage_policy_ref": self.time_coverage_policy_ref,
             "freshness_policy_ref": self.freshness_policy_ref,
             "authority_policy_ref": self.authority_policy_ref,
             "independence_policy_ref": self.independence_policy_ref,
+            "integrity_policy_ref": self.integrity_policy_ref,
             "metadata": dict(self.metadata or {}),
         }
         try:
