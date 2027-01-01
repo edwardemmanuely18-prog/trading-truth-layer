@@ -3780,6 +3780,31 @@ def get_ucs_claim_materialization_status(
     _: Any = Depends(_READ_CLAIM_OPERATIONS_ACCESS),
     db: Session = Depends(get_db),
 ):
+    # Reserved read-only alias: discover the newest durable request after a page
+    # refresh without adding another route or creating/reserving new work.
+    if operation_id == "latest":
+        if version_number is None:
+            raise HTTPException(status_code=422, detail="version_number is required when recovering the latest materialization.")
+        latest_request = (
+            db.query(UCSClaimSnapshotRequest)
+            .filter(
+                UCSClaimSnapshotRequest.workspace_id == workspace_id,
+                UCSClaimSnapshotRequest.claim_id == claim_id,
+                UCSClaimSnapshotRequest.version_number == version_number,
+                UCSClaimSnapshotRequest.operation_code == "MATERIALIZE",
+            )
+            .order_by(
+                UCSClaimSnapshotRequest.updated_at.desc(),
+                UCSClaimSnapshotRequest.requested_at.desc(),
+                UCSClaimSnapshotRequest.id.desc(),
+            )
+            .limit(1)
+            .one_or_none()
+        )
+        if latest_request is None:
+            raise HTTPException(status_code=404, detail="No materialization request exists for this claim version.")
+        operation_id = str(latest_request.operation_id)
+
     progress = _get_materialization_progress(operation_id)
     if progress is None:
         durable = db.query(UCSClaimSnapshotRequest).filter(
@@ -3895,148 +3920,6 @@ def get_ucs_claim_materialization_status(
             "stage_count": 13,
         })
 
-    return _materialization_progress_response(progress)
-
-
-@router.get(
-    "/workspaces/{workspace_id}/claims/{claim_id}/ucs/materialize/latest-status",
-    response_model=UCSClaimMaterializationResponse,
-)
-def get_latest_ucs_claim_materialization_status(
-    workspace_id: int,
-    claim_id: int,
-    version_number: int = Query(..., ge=1),
-    _: Any = Depends(_READ_CLAIM_OPERATIONS_ACCESS),
-    db: Session = Depends(get_db),
-):
-    """Recover the latest durable materialization state after a browser refresh.
-
-    Read-only: this endpoint never queues work, renews a lease, or changes
-    request/revision state. The durable request row wins over process-local
-    progress after a restart or completed commit.
-    """
-    durable = (
-        db.query(UCSClaimSnapshotRequest)
-        .filter(
-            UCSClaimSnapshotRequest.workspace_id == workspace_id,
-            UCSClaimSnapshotRequest.claim_id == claim_id,
-            UCSClaimSnapshotRequest.version_number == version_number,
-            UCSClaimSnapshotRequest.operation_code == "MATERIALIZE",
-        )
-        .order_by(
-            UCSClaimSnapshotRequest.requested_at.desc(),
-            UCSClaimSnapshotRequest.id.desc(),
-        )
-        .limit(1)
-        .one_or_none()
-    )
-    if durable is None:
-        raise HTTPException(status_code=404, detail="No materialization request exists for this claim version.")
-
-    operation_id = str(durable.operation_id)
-    process_progress = _get_materialization_progress(operation_id) or {}
-    queued_event = (
-        db.query(UCSClaimSnapshotRequestEvent)
-        .filter(
-            UCSClaimSnapshotRequestEvent.request_id == str(durable.id),
-            UCSClaimSnapshotRequestEvent.event_type == "REQUEST_QUEUED",
-        )
-        .order_by(UCSClaimSnapshotRequestEvent.sequence_number.asc())
-        .limit(1)
-        .one_or_none()
-    )
-    queued_payload = (
-        queued_event.event_payload_json
-        if queued_event is not None and isinstance(queued_event.event_payload_json, Mapping)
-        else {}
-    )
-    semantic_request = (
-        queued_payload.get("semantic_request")
-        if isinstance(queued_payload.get("semantic_request"), Mapping)
-        else {}
-    )
-    claim_type = (
-        str(
-            process_progress.get("claim_type")
-            or semantic_request.get("claim_type")
-            or "UNKNOWN"
-        ).strip().upper()
-    )
-    latest_progress_event = (
-        db.query(UCSClaimSnapshotRequestEvent)
-        .filter(
-            UCSClaimSnapshotRequestEvent.request_id == str(durable.id),
-            UCSClaimSnapshotRequestEvent.event_type == "REQUEST_PROGRESS",
-        )
-        .order_by(UCSClaimSnapshotRequestEvent.sequence_number.desc())
-        .limit(1)
-        .one_or_none()
-    )
-    latest_progress = (
-        latest_progress_event.event_payload_json
-        if latest_progress_event is not None and isinstance(latest_progress_event.event_payload_json, Mapping)
-        else {}
-    )
-    durable_status = str(durable.status or "").strip().upper()
-    request_fields = _durable_request_response_fields(db, durable)
-    progress = {
-        **dict(latest_progress),
-        **dict(process_progress),
-        "workspace_id": workspace_id,
-        "claim_id": claim_id,
-        "version_number": version_number,
-        "claim_type": claim_type,
-        "operation_id": operation_id,
-        "status": durable_status,
-        "metadata": {
-            **(
-                dict(process_progress.get("metadata") or {})
-                if isinstance(process_progress.get("metadata"), Mapping)
-                else {}
-            ),
-            **request_fields,
-            "progress_transport": "DURABLE_REQUEST_LEDGER",
-            "attempt_count": int(durable.attempt_count or 0),
-        },
-    }
-    if durable_status == "COMPLETED":
-        progress.update({
-            "status": "COMPLETED",
-            "progress_percent": 100,
-            "phase": "completed",
-            "stage": "Materialization complete",
-            "stage_index": 13,
-            "stage_count": 13,
-            "message": "Materialization completed and the immutable snapshot revision is committed.",
-            "error": None,
-        })
-    elif durable_status == "FAILED":
-        progress.update({
-            "status": "FAILED",
-            "stage": "Materialization failed",
-            "message": durable.failure_code or progress.get("message") or "Materialization failed.",
-            "error": durable.failure_code or progress.get("error"),
-            "stage_count": 13,
-        })
-    elif durable_status == "QUEUED":
-        progress.update({
-            "status": "QUEUED",
-            "progress_percent": max(0, int(progress.get("progress_percent", 0) or 0)),
-            "phase": progress.get("phase") or "queued",
-            "stage": progress.get("stage") or "Queued",
-            "stage_index": max(0, int(progress.get("stage_index", 0) or 0)),
-            "stage_count": 13,
-        })
-    else:
-        progress.update({
-            "status": "RUNNING",
-            "progress_percent": max(1, min(99, int(progress.get("progress_percent", 1) or 1))),
-            "phase": progress.get("phase") or "durable_request",
-            "stage": progress.get("stage") or "Materialization in progress",
-            "stage_index": max(1, min(12, int(progress.get("stage_index", 1) or 1))),
-            "stage_count": 13,
-            "message": progress.get("message") or "Recovered the existing materialization from its durable request ledger.",
-        })
     return _materialization_progress_response(progress)
 
 
