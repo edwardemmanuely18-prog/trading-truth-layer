@@ -348,14 +348,14 @@ def test_settings_overview_exposes_server_owned_maturity_for_all_settings_domain
         "workspace_identity": "operational",
         "institutional_profile": "operational",
         "regional_reporting": "operational",
-        "public_trust_preferences": "partial",
+        "public_trust_preferences": "operational",
         "notifications": "operational",
         "data_governance": "operational",
         "workspace_lifecycle": "operational",
     }
     assert "workspace_lifecycle" in result["configuration"]
     assert result["configuration"]["data_governance"] == "retention_legal_hold_archival_and_controlled_disposition_fail_closed_no_source_adapter_enabled"
-    assert result["implementation_status"]["public_trust_preferences"] == "partial"
+    assert result["implementation_status"]["public_trust_preferences"] == "operational"
 
 
 from app.schemas.workspace_settings_v2 import WorkspaceRegionalSettingsUpdate
@@ -696,4 +696,87 @@ def test_recent_and_paginated_settings_audit_share_the_same_workspace_scoped_eve
     audit_route = route_source[route_start:route_end]
     assert "ADMIN_AUDIT_READ" in audit_route
     assert "get_workspace_settings_audit_page" in audit_route
+
+def test_public_trust_settings_links_keep_page_and_api_entitlements_independent():
+    """The Settings shortcuts must not bypass destination page or API authorization."""
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[2]
+    settings_page = (
+        repo_root / "frontend" / "src" / "app" / "workspace" / "[workspaceId]" / "settings" / "page.tsx"
+    ).read_text(encoding="utf-8")
+    settings_panel = (
+        repo_root / "frontend" / "src" / "components" / "settings-v2" / "PublicTrustSettingsPanel.tsx"
+    ).read_text(encoding="utf-8")
+    page_gate = (
+        repo_root / "frontend" / "src" / "components" / "entitlement" / "EntitlementPageGate.tsx"
+    ).read_text(encoding="utf-8")
+    mappings = (
+        repo_root / "backend" / "app" / "services" / "entitlements_v2" / "resource_mappings.py"
+    ).read_text(encoding="utf-8")
+    ptl_routes = (
+        repo_root / "backend" / "app" / "api" / "routes" / "public_trust_layer_v2.py"
+    ).read_text(encoding="utf-8")
+    governance_routes = (
+        repo_root / "backend" / "app" / "api" / "routes" / "ptl_governance_v2.py"
+    ).read_text(encoding="utf-8")
+
+    assert "EntitlementPageGate" in settings_page
+    assert '"feature.administration.page.settings.access"' in settings_page
+    assert "useWorkspacePageAccessV2(workspaceId, entitlementKey)" in page_gate
+
+    destinations = (
+        (
+            "fund-institution-strategy-profile",
+            "feature.public_trust.page.fund_institution_strategy_profile.access",
+            "public_trust_layer:fund_institution_strategy_profile",
+            "_PTL_PROFILE_PAGE",
+            'require_route_policy("ptl.subjects.list")',
+            ptl_routes,
+        ),
+        (
+            "public-claims-verification-records",
+            "feature.public_trust.page.public_claims_verification_records.access",
+            "public_trust_layer:public_claims_verification_records",
+            "_PTL_CLAIMS_PAGE",
+            'require_route_policy("ptl.public_claims.list")',
+            ptl_routes,
+        ),
+        (
+            "institutional-reports-certificates-evidence-packages",
+            "feature.public_trust.page.institutional_reports_certificates_evidence_packages.access",
+            "public_trust_layer:institutional_reports_certificates_evidence_packages",
+            "_PTL_REPORTS_PAGE",
+            'require_route_policy("ptl.artifacts.list")',
+            ptl_routes,
+        ),
+        (
+            "publication-sharing-disclosure-governance",
+            "feature.public_trust.page.publication_sharing_disclosure_governance.access",
+            "public_trust_layer:publication_sharing_disclosure_governance",
+            "_PTL_GOVERNANCE_PAGE",
+            'require_route_policy("ptl.governance.publications.list")',
+            governance_routes,
+        ),
+    )
+
+    for slug, entitlement_key, resource_key, backend_gate, route_policy, route_source in destinations:
+        assert f'"/public-trust-layer/{slug}"' in settings_panel
+        page_path = (
+            repo_root / "frontend" / "src" / "app" / "workspace" / "[workspaceId]"
+            / "public-trust-layer" / slug / "page.tsx"
+        )
+        page_source = page_path.read_text(encoding="utf-8")
+        assert "EntitlementPageGate" in page_source
+        assert entitlement_key in page_source
+        assert entitlement_key in mappings
+        assert resource_key in mappings
+        assert backend_gate in route_source
+        assert route_policy in route_source
+        assert f"Depends({backend_gate})" in route_source
+
+    # The Settings panel's two inline shortcuts reuse the same already-gated
+    # profile and governance pages; they do not create an alternate route.
+    assert '"/public-trust-layer/fund-institution-strategy-profile"' in settings_panel
+    assert '"/public-trust-layer/publication-sharing-disclosure-governance"' in settings_panel
 
