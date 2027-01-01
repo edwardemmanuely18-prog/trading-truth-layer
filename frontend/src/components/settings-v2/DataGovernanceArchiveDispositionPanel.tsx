@@ -148,6 +148,7 @@ export default function DataGovernanceArchiveDispositionPanel({
         getDataGovernanceArchive(workspaceId, archiveId),
         getDataGovernanceDispositionEligibility(workspaceId, archiveId),
       ]);
+      if (activeWorkspaceId.current !== workspaceId) return;
       if (detail.workspace_id !== workspaceId || review.workspace_id !== workspaceId) {
         throw new Error("Archive detail returned a different workspace.");
       }
@@ -156,9 +157,11 @@ export default function DataGovernanceArchiveDispositionPanel({
       setRequestReason("");
       setLegalBasisReference("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to load archive review.");
+      if (activeWorkspaceId.current === workspaceId) {
+        setError(err instanceof Error ? err.message : "Unable to load archive review.");
+      }
     } finally {
-      setBusy(false);
+      if (activeWorkspaceId.current === workspaceId) setBusy(false);
     }
   }
 
@@ -167,13 +170,16 @@ export default function DataGovernanceArchiveDispositionPanel({
     setError(null);
     try {
       const detail = await getDataGovernanceDisposition(workspaceId, dispositionId);
+      if (activeWorkspaceId.current !== workspaceId) return;
       if (detail.workspace_id !== workspaceId) throw new Error("Disposition detail returned a different workspace.");
       setDispositionDetail(detail);
       setDecisionReason("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to load disposition review history.");
+      if (activeWorkspaceId.current === workspaceId) {
+        setError(err instanceof Error ? err.message : "Unable to load disposition review history.");
+      }
     } finally {
-      setBusy(false);
+      if (activeWorkspaceId.current === workspaceId) setBusy(false);
     }
   }
 
