@@ -14,6 +14,11 @@ const api = read("frontend/src/lib/workspace-data-governance-v2-api.ts");
 const service = read("backend/app/services/data_governance_v2/service.py");
 const route = read("backend/app/api/routes/workspace_settings_v2.py");
 const settingsPage = read("frontend/src/components/settings-v2/WorkspaceSettingsV2Page.tsx");
+const legalHoldRegister = read("frontend/src/components/settings-v2/LegalHoldRegister.tsx");
+
+// Legal-hold UI uses a user-facing section name; DG phase identifiers remain internal.
+assert.match(legalHoldRegister, /Legal Hold Register/);
+assert.doesNotMatch(legalHoldRegister, /Legal Hold Register · DG-08/);
 
 // Existing Settings ownership and workspace context remain canonical.
 assert.match(settingsPage, /import DataGovernancePanel from "\.\/DataGovernancePanel"/);
