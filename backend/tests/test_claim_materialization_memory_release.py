@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 
 from app.services.claim_operations_v2.evidence_eligibility import (
-    ClaimEvidenceEligibilityRecord,
+    EvidenceEligibilityRecord,
     ClaimEvidenceEligibilityResolver,
 )
 from app.services.claim_operations_v2.claim_materialization import (
@@ -251,7 +251,7 @@ class ClaimMaterializationMemoryReleaseTests(unittest.TestCase):
 
             def _evaluate_object(self, *, obj, collection_key, matches, **kwargs):
                 matched = tuple(self._requirement_key(item) for item in matches)
-                return ClaimEvidenceEligibilityRecord(
+                return EvidenceEligibilityRecord(
                     evidence_id=str(obj["evidence_id"]),
                     eligible=bool(matches),
                     matched_requirements=matched,
