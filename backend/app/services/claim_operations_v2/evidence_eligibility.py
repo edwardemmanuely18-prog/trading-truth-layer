@@ -673,6 +673,7 @@ class ClaimEvidenceEligibilityResolver:
         source_native_decisions: list[dict[str, Any]] = []
         temporal_exclusion_counts: dict[str, int] = {}
         temporal_exclusion_samples: list[dict[str, Any]] = []
+        record_match_counts: dict[str, int] = {}
         temporal_reason_codes = {
             "AFTER_AS_OF_DATE",
             "REGISTERED_AFTER_AS_OF_DATE",
@@ -891,6 +892,16 @@ class ClaimEvidenceEligibilityResolver:
                             projection_alias_diagnostics["wrappers_without_eligible_native_match"] += 1
 
                 evaluated_evidence_representation_count += 1
+                record_match_keys = {
+                    canonical_evidence_type(record.evidence_type),
+                    *semantic_types_for_evidence_type(record.evidence_type or ""),
+                    *(str(key).upper() for key in record.matched_requirements),
+                }
+                for match_key in record_match_keys:
+                    if match_key:
+                        record_match_counts[match_key] = (
+                            record_match_counts.get(match_key, 0) + 1
+                        )
                 if not is_projection_wrapper:
                     population_registered_count += 1
                     if record.matched_requirements:
@@ -936,11 +947,20 @@ class ClaimEvidenceEligibilityResolver:
                 # counters above and are not consumed downstream; retaining
                 # their per-record metadata only duplicates the raw Registry
                 # graph in the memory-constrained background path.
+                record_metadata = record.metadata if isinstance(record.metadata, Mapping) else {}
+                is_in_scope_source_metric_support = (
+                    canonical_evidence_type(record.evidence_type) == "SOURCE_METRIC"
+                    and record_metadata.get("source_metric_scope_eligible") is True
+                )
                 if (
                     retain_record_details
                     or record.matched_requirements
                     or claim_type is ClaimType.DUE_DILIGENCE
+                    or is_in_scope_source_metric_support
                 ):
+                    # In-scope source metrics can be separately governed TVS
+                    # support even when they do not map to an ordinary
+                    # requirement, so keep those records on the worker path.
                     records.append(record)
 
                 if (
@@ -1279,6 +1299,7 @@ class ClaimEvidenceEligibilityResolver:
             "source_native_mapping_decisions": tuple(source_native_decisions),
             "record_detail_retention": "FULL" if retain_record_details else "MAPPED_ONLY",
             "retained_record_count": len(records),
+            "record_match_counts": dict(sorted(record_match_counts.items())),
             "scope": self._scope_metadata(scope),
             "registry_snapshot_id": (
                 envelope.get("metadata", {}).get("registry_snapshot_id")
