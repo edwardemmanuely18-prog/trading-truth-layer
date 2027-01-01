@@ -41,7 +41,14 @@
         "connection_state",
         "acquire_evidence",
         "canonical_normalization"
-      ]
+      ],
+      "capability_owners": {
+        "connect": "provider_adapter",
+        "disconnect": "provider_adapter",
+        "connection_state": "provider_adapter",
+        "acquire_evidence": "provider_adapter",
+        "canonical_normalization": "engine_normalizer"
+      }
     },
     "gateway": {
       "required_capabilities": [
@@ -52,7 +59,16 @@
         "connection_state",
         "acquire_evidence",
         "canonical_normalization"
-      ]
+      ],
+      "capability_owners": {
+        "initialize": "gateway_adapter_base",
+        "connect": "gateway_adapter_base",
+        "disconnect": "gateway_adapter_base",
+        "close": "gateway_adapter_base",
+        "connection_state": "gateway_adapter_base",
+        "acquire_evidence": "provider_adapter",
+        "canonical_normalization": "engine_normalizer"
+      }
     },
     "financial": {
       "required_capabilities": [
@@ -62,7 +78,15 @@
         "health_check",
         "acquire_evidence",
         "canonical_normalization"
-      ]
+      ],
+      "capability_owners": {
+        "connect": "financial_connector_via_adapter",
+        "authenticate": "financial_connector_via_adapter",
+        "disconnect": "financial_connector_via_adapter",
+        "health_check": "financial_connector_via_adapter",
+        "acquire_evidence": "provider_adapter",
+        "canonical_normalization": "engine_normalizer"
+      }
     }
   },
   "providers": [
@@ -1168,5 +1192,11 @@
       },
       "provider_connection_eligible": false
     }
+  ],
+  "capability_owner_kinds": [
+    "provider_adapter",
+    "gateway_adapter_base",
+    "financial_connector_via_adapter",
+    "engine_normalizer"
   ]
 }
