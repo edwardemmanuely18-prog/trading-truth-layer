@@ -202,6 +202,57 @@ class CapabilityRoutingTests(unittest.TestCase):
         self.assertEqual(plan.unrouteable_requirement_ids, ("trading-records",))
         self.assertTrue(any("CAPABILITY_HAS_NO_EXISTING_ENGINE_OR_ADAPTER_BINDING" in reason for item in plan.rejections for reason in item.reason_codes))
 
+    def test_source_qualified_proof_requires_exact_institutional_adapter_binding(self):
+        from institutional_evidence_connectivity.contracts.common import AcquisitionDispatchFamily
+
+        source = make_source()
+        requirement = make_requirement(
+            proof_alternative_group_id="group-a",
+            proof_alternative_id="alternative-a",
+            source_profile_id="profile-a",
+            source_evidence_profile_version=2,
+            source_schema_version="schema-v2",
+            source_adapter_ref="approved-adapter:v2",
+        )
+        planner = RoutePlanner(
+            AuthorizationFacade(clock=lambda: NOW),
+            CapabilityResolver(clock=lambda: NOW),
+            id_factory=lambda: "qualified-route",
+        )
+        wrong = make_capability(
+            source,
+            acquisition_engines=(),
+            dispatch_family=AcquisitionDispatchFamily.INSTITUTIONAL_SOURCE_ADAPTER,
+            metadata={"adapter_ref": "different-adapter:v1"},
+        )
+        denied = planner.plan(
+            request=make_request(requirement),
+            sources=(source,),
+            capabilities=(wrong,),
+            grants=(make_grant(source),),
+        )
+        self.assertEqual(denied.routes, ())
+        self.assertIn(
+            "PROOF_ALTERNATIVE_ADAPTER_BINDING_MISMATCH",
+            {reason for rejection in denied.rejections for reason in rejection.reason_codes},
+        )
+
+        approved = make_capability(
+            source,
+            acquisition_engines=(),
+            dispatch_family=AcquisitionDispatchFamily.INSTITUTIONAL_SOURCE_ADAPTER,
+            metadata={"adapter_ref": "approved-adapter:v2"},
+        )
+        accepted = planner.plan(
+            request=make_request(requirement),
+            sources=(source,),
+            capabilities=(approved,),
+            grants=(make_grant(source),),
+        )
+        self.assertEqual(len(accepted.routes), 1)
+        self.assertEqual(accepted.routes[0].adapter_ref, "approved-adapter:v2")
+        self.assertEqual(accepted.routes[0].metadata["proof_alternative_id"], "alternative-a")
+
     def test_minimum_source_count_is_not_silently_weakened(self):
         source = make_source()
         req = make_requirement(minimum_independent_sources=2)
