@@ -33,6 +33,9 @@ on:
       - "backend/app/schemas/workspace_settings_v2.py"
       - "backend/app/api/routes/workspace_settings_v2.py"
       - "backend/app/services/public_trust_layer_v2/services/publication_governance_service.py"
+      - "backend/app/services/public_report_verification_v2/report_publication_approval.py"
+      - "backend/app/services/public_trust_layer_v2/services/recipient_file_access_service.py"
+      - "backend/app/services/artifact_integrity_v2/public_verification.py"
       - "backend/app/api/routes/ptl_report_publication_v2.py"
       - "backend/app/api/routes/ptl_governance_v2.py"
       - "backend/tests/test_workspace_public_trust_preferences.py"
@@ -115,6 +118,9 @@ jobs:
             app/services/data_governance_v2 \
             app/services/workspace_settings_v2 \
             app/services/public_trust_layer_v2/services/publication_governance_service.py \
+            app/services/public_report_verification_v2/report_publication_approval.py \
+            app/services/public_trust_layer_v2/services/recipient_file_access_service.py \
+            app/services/artifact_integrity_v2/public_verification.py \
             app/api/routes/ptl_report_publication_v2.py \
             app/api/routes/ptl_governance_v2.py \
             app/services/provider_reporting_engine/artifact_integrity_bridge.py \
