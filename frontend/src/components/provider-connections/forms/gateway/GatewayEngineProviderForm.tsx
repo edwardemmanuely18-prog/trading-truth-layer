@@ -5,30 +5,21 @@ import type {
 
 import ProviderConnectionForm from "../ProviderConnectionForm";
 
-import fixFormDefinition from "./providers/FIXForm";
 import interactiveBrokersFormDefinition from "./providers/InteractiveBrokersForm";
 import binanceFormDefinition from "./providers/BinanceForm";
 import tradeStationFormDefinition from "./providers/TradeStationForm";
 import bybitFormDefinition from "./providers/BybitForm";
 import krakenFormDefinition from "./providers/KrakenForm";
-import twsFormDefinition from "./providers/TWSForm";
-import restFormDefinition from "./providers/RESTForm";
-import webSocketFormDefinition from "./providers/WebSocketForm";
-import grpcFormDefinition from "./providers/GRPCForm";
-import openApiFormDefinition from "./providers/OpenAPIForm";
 
+// Only real broker/provider connection forms belong in this registry.
+// FIX, REST, WebSocket, gRPC and OpenAPI remain Gateway transport profiles;
+// TWS is an IBKR host mode, not a separate provider identity.
 const DEFINITIONS: ProviderFormDefinition[] = [
-    fixFormDefinition,
     interactiveBrokersFormDefinition,
     binanceFormDefinition,
     tradeStationFormDefinition,
     bybitFormDefinition,
     krakenFormDefinition,
-    twsFormDefinition,
-    restFormDefinition,
-    webSocketFormDefinition,
-    grpcFormDefinition,
-    openApiFormDefinition,
 ];
 
 const ALIASES: Record<string, string> = {
