@@ -89,7 +89,7 @@ for (const generatedPath of capabilityGeneratedPaths) {
   } else {
     mkdirSync(path.dirname(generatedPath), { recursive: true });
     writeFileSync(generatedPath, capabilityCanonical);
-    process.stdout.write(`Generated ${path.relative(repositoryRoot, generatedPath)}\\n`);
+    process.stdout.write(`Generated ${path.relative(repositoryRoot, generatedPath)}\n`);
   }
 }
 
