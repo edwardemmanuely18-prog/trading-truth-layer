@@ -4148,11 +4148,32 @@ class SQLAlchemyUCSApplicationPersistence:
         # Reuse the already-governed TI inventory projection. It contains the
         # disclosure-filtered field set, source ownership and original totals;
         # trim only its display items for the claim-page response.
-        projected_inventory = trust_projection["source_metric_inventory"]
-        projected_inventory_preview = add_array_preview(
+        projected_inventory = func.coalesce(
+            trust_projection["source_metric_inventory"],
+            jsonb_empty_object,
+        )
+        projected_items = projected_inventory["items"]
+        projected_items_preview = bounded_array(projected_items, 50)
+        projected_items_total = array_count(projected_items)
+        projected_items_returned = array_count(projected_items_preview)
+        projected_items_truncated = or_(
+            func.coalesce(projected_inventory["items_truncated"].as_boolean(), literal(False)),
+            projected_items_total > projected_items_returned,
+        )
+        projected_inventory_preview = set_json(
             projected_inventory,
-            "items",
-            50,
+            ("items",),
+            projected_items_preview,
+        )
+        projected_inventory_preview = set_json(
+            projected_inventory_preview,
+            ("items_returned",),
+            func.to_jsonb(projected_items_returned),
+        )
+        projected_inventory_preview = set_json(
+            projected_inventory_preview,
+            ("items_truncated",),
+            func.to_jsonb(projected_items_truncated),
         )
         raw_inventory_preview = add_array_preview(
             bundle["analytics"]["source_metric_inventory"],
