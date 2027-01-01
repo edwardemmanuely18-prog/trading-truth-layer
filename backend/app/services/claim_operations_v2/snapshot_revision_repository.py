@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 from dataclasses import dataclass
@@ -84,29 +85,54 @@ _SNAPSHOT_REVISION_INSERT_SQL = text(
 )
 
 
+def _assert_finite_json_numbers(value: Any) -> None:
+    """Reject non-finite values that orjson would otherwise silently turn into null."""
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("Snapshot revision JSONB values must contain finite numbers.")
+        return
+    if isinstance(value, Mapping):
+        for child in value.values():
+            _assert_finite_json_numbers(child)
+        return
+    if isinstance(value, (list, tuple)):
+        for child in value:
+            _assert_finite_json_numbers(child)
+
+
 def _orjson_jsonb_dumps(value: Any) -> bytes:
-    """Serialize one revision JSON document using a compact, single-pass encoder.
+    """Serialize one revision JSON document without an intermediate JSON string.
 
-    Psycopg accepts a per-value JSONB dumper, so this optimization is scoped to
-    the immutable revision write and does not change the application's global
-    SQLAlchemy JSON serializer. Decode only the completed UTF-8 buffer because
-    the pinned psycopg 3.3 adapter expects a string-returning dumps callable.
-    PostgreSQL stores JSONB values, so whitespace and object-key ordering are
-    not part of the persisted document contract.
+    Psycopg accepts bytes from a per-value JSONB dumper. This optimization is
+    scoped to immutable revision writes and does not change SQLAlchemy's global
+    JSON serializer. Non-finite floats are rejected (rather than being silently
+    rewritten as null), and Python integers outside orjson's range fall back to
+    stdlib JSON encoding so existing JSON-number support is preserved.
     """
+    _assert_finite_json_numbers(value)
     try:
-        return orjson.dumps(
-            value,
-            option=orjson.OPT_NON_STR_KEYS,
-        )
-    except orjson.JSONEncodeError as exc:
-        raise TypeError("Snapshot revision JSONB value is not JSON serializable.") from exc
+        return orjson.dumps(value, option=orjson.OPT_NON_STR_KEYS)
+    except orjson.JSONEncodeError:
+        # Python's stdlib encoder supports arbitrary-size integers. Keep this
+        # uncommon compatibility path correct; ordinary snapshots stay on the
+        # low-allocation orjson fast path.
+        try:
+            return json.dumps(
+                value,
+                ensure_ascii=False,
+                allow_nan=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise TypeError("Snapshot revision JSONB value is not JSON serializable.") from exc
 
 
-def _jsonb_insert_parameter(value: Any) -> Jsonb | None:
-    """Wrap a single document with the revision-specific Psycopg serializer."""
-    if value is None:
-        return None
+def _jsonb_insert_parameter(value: Any) -> Jsonb:
+    """Wrap a document with the revision serializer, including JSON literal null.
+
+    SQLAlchemy's JSON type defaults to none_as_null=False, so Python None is
+    persisted as JSON null rather than SQL NULL. Always use Jsonb to preserve it.
+    """
     return Jsonb(value, dumps=_orjson_jsonb_dumps)
 
 
