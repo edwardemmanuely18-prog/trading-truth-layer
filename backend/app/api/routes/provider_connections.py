@@ -266,6 +266,56 @@ def _connection_engine_key(connection: dict[str, Any]) -> str | None:
     return normalize_engine_key(connection.get("engine"))
 
 
+def _validate_new_provider_identity(provider: str, *, engine_key: str) -> None:
+    """Reject unknown, cross-engine and transport-only identities for new connections.
+
+    Transport profiles remain usable by internal Gateway adapter composition,
+    but they are not broker/provider identities and cannot own a workspace
+    ProviderConnection. Historical rows are read using their persisted engine
+    context and are intentionally not rewritten here.
+    """
+    try:
+        identity = resolve_provider_identity(provider, engine_hint=engine_key)
+    except AmbiguousProviderIdentityError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "provider_identity_ambiguous", "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "provider_identity_invalid", "message": str(exc)},
+        ) from exc
+
+    if identity is None:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "provider_identity_unknown",
+                "message": "The selected provider is not present in the TTL canonical identity contract.",
+            },
+        )
+    if isinstance(identity, TransportIdentity):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "provider_identity_is_transport",
+                "message": (
+                    f"{identity.display_name} is a Gateway transport profile, not a provider. "
+                    "Select the provider that owns the connection instead."
+                ),
+            },
+        )
+    if identity.engine_id != engine_key:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "provider_engine_mismatch",
+                "message": "The selected provider does not belong to the requested acquisition engine.",
+            },
+        )
+
+
 def _filtered_connections(service: ProviderConnectionsService, db: Session, workspace_id: int) -> list[dict[str, Any]]:
     rows = service.workspace_connections_readonly(workspace_id, db=db)
     if not entitlements_v2_enabled():
