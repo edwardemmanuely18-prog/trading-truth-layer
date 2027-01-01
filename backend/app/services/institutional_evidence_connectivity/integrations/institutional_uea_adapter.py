@@ -66,6 +66,7 @@ class InstitutionalRawEvidenceAdapter:
         source_system_id: str,
         source_schema_version: str,
         acquired_at: datetime,
+        source_profile_id: str | None = None,
         source_environment: str = "UNKNOWN",
         source_environment_label: str | None = None,
         source_native_family: str | None = None,
@@ -112,6 +113,8 @@ class InstitutionalRawEvidenceAdapter:
             scope_doc = dict(scope)
             fields_doc = dict(fields)
             raw_doc = dict(raw_payload)
+            if source_profile_id is not None and not str(source_profile_id).strip():
+                raise ContractValidationError("source_profile_id must be non-empty when supplied")
             assert_no_secret_material(scope_doc, field_name="institutional_source_record.scope")
             assert_no_secret_material(fields_doc, field_name="institutional_source_record.fields")
             assert_no_secret_material(raw_doc, field_name="institutional_source_record.raw_payload")
@@ -152,6 +155,11 @@ class InstitutionalRawEvidenceAdapter:
                 "provider_source_context_id": psc_id,
                 "institutional_source_connection_id": connection_id,
                 "institutional_source_system_id": source_system_id,
+                **(
+                    {"source_profile_id": str(source_profile_id).strip()}
+                    if source_profile_id is not None and str(source_profile_id).strip()
+                    else {}
+                ),
                 "institutional_source_record_id": native_id,
                 "institutional_source_record_type": record_type,
                 "institutional_source_schema_version": source_schema_version,
