@@ -1788,9 +1788,11 @@ export function withdrawPTLOwnershipStructure(
   );
 }
 
-export function listPTLPublicationDrafts(workspaceId: number, subjectId: string): Promise<{ items: PTLPublicationDraft[] }> {
-  const query = new URLSearchParams({ subject_id: subjectId });
-  return apiFetch(`${workspaceRoot(workspaceId)}/publication-drafts?${query.toString()}`, {
+export function listPTLPublicationDrafts(workspaceId: number, subjectId?: string): Promise<{ items: PTLPublicationDraft[] }> {
+  const query = new URLSearchParams();
+  if (subjectId) query.set("subject_id", subjectId);
+  const suffix = query.size ? "?" + query.toString() : "";
+  return apiFetch(workspaceRoot(workspaceId) + "/publication-drafts" + suffix, {
     method: "GET",
     cache: "no-store",
   });

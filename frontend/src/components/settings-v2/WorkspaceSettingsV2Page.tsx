@@ -27,6 +27,7 @@ import { useAuth } from "../AuthProvider";
 import { useWorkspaceTime } from "../WorkspaceTimeProvider";
 import { formatWorkspaceDateTime } from "../../lib/workspace-time";
 import DataGovernancePanel from "./DataGovernancePanel";
+import PublicTrustSettingsPanel from "./PublicTrustSettingsPanel";
 import WorkspaceLifecyclePanel from "./WorkspaceLifecyclePanel";
 import {
   getWorkspaceSettingsV2Overview,
@@ -1194,6 +1195,10 @@ export default function WorkspaceSettingsV2Page() {
 
               {activeSection === "governance" && overview ? (
                 <DataGovernancePanel workspaceId={overview.workspace.workspace_id} />
+              ) : null}
+
+              {activeSection === "public-trust" && workspaceId ? (
+                <PublicTrustSettingsPanel key={workspaceId} workspaceId={workspaceId} />
               ) : null}
 
               {activeSection === "profile" && overview ? (

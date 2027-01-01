@@ -43,6 +43,10 @@ on:
       - "frontend/src/lib/workspace-access-messaging.ts"
       - "frontend/src/components/settings-v2/DataGovernancePanel.tsx"
       - "frontend/src/components/settings-v2/DataGovernanceArchiveDispositionPanel.tsx"
+      - "frontend/src/components/settings-v2/WorkspaceSettingsV2Page.tsx"
+      - "frontend/src/components/settings-v2/PublicTrustSettingsPanel.tsx"
+      - "frontend/src/lib/public-trust-layer-api.ts"
+      - "frontend/tests/publicTrustSettingsPanel.regression.mjs"
       - "frontend/src/components/settings-v2/LegalHoldRegister.tsx"
       - "frontend/src/lib/workspace-data-governance-v2-api.ts"
       - "frontend/tests/dataGovernanceSettingsV2.regression.mjs"
@@ -149,6 +153,7 @@ jobs:
         run: |
           node tests/dataGovernanceSettingsV2.regression.mjs
           node tests/dataGovernanceArchiveDisposition.regression.mjs
+          node tests/publicTrustSettingsPanel.regression.mjs
       - name: Test archived access profiles are hidden from the active catalogue
         run: node tests/rolesArchivedProfiles.regression.mjs
       - name: Test member invitation prerequisites and error messaging
