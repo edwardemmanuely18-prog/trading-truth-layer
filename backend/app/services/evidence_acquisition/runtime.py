@@ -27,6 +27,11 @@ from .provider_registry import (
     ProviderRecord,
     ProviderRegistry,
 )
+from .provider_identity import (
+    TransportIdentity,
+    normalize_engine_id,
+    resolve_provider_identity,
+)
 from .lifecycle import Lifecycle
 from .startup import StartupSequence
 from .shutdown import ShutdownSequence
