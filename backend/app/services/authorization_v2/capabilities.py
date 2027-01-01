@@ -15,6 +15,9 @@ WORKSPACE_SETTINGS_MANAGE: Final[str] = "workspace.settings.manage"
 DATA_GOVERNANCE_READ: Final[str] = "data_governance.read"
 DATA_GOVERNANCE_CLASSIFICATION_MANAGE: Final[str] = "data_governance.classification.manage"
 DATA_GOVERNANCE_RETENTION_MANAGE: Final[str] = "data_governance.retention.manage"
+DATA_GOVERNANCE_DISPOSITION_REQUEST: Final[str] = "data_governance.disposition.request"
+DATA_GOVERNANCE_DISPOSITION_DECIDE: Final[str] = "data_governance.disposition.decide"
+DATA_GOVERNANCE_DISPOSITION_EXECUTE: Final[str] = "data_governance.disposition.execute"
 
 MEMBERSHIP_READ: Final[str] = "membership.read"
 MEMBERSHIP_MANAGE: Final[str] = "membership.manage"
@@ -138,6 +141,9 @@ ALL_CAPABILITIES: Final[frozenset[str]] = frozenset(
         DATA_GOVERNANCE_READ,
         DATA_GOVERNANCE_CLASSIFICATION_MANAGE,
         DATA_GOVERNANCE_RETENTION_MANAGE,
+        DATA_GOVERNANCE_DISPOSITION_REQUEST,
+        DATA_GOVERNANCE_DISPOSITION_DECIDE,
+        DATA_GOVERNANCE_DISPOSITION_EXECUTE,
         MEMBERSHIP_READ,
         MEMBERSHIP_MANAGE,
         MEMBERSHIP_ADMINISTER,
