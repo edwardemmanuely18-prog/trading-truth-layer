@@ -1297,7 +1297,11 @@ class ClaimEvidenceEligibilityResolver:
             "source_native_contract_version": CONTRACT_VERSION,
             "source_native_mapping_catalog": self.source_native_mapping_catalog.describe(),
             "source_native_mapping_decisions": tuple(source_native_decisions),
-            "record_detail_retention": "FULL" if retain_record_details else "MAPPED_ONLY",
+            "record_detail_retention": (
+                "FULL"
+                if retain_record_details
+                else "MAPPED_AND_OPTIONAL_SUPPORT"
+            ),
             "retained_record_count": len(records),
             "record_match_counts": dict(sorted(record_match_counts.items())),
             "scope": self._scope_metadata(scope),
