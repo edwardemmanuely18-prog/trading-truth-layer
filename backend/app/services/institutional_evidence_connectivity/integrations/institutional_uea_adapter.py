@@ -187,6 +187,11 @@ class InstitutionalRawEvidenceAdapter:
                 "institutional_source_raw_payload": raw_doc,
                 "source_native_payload_hash": source_raw_hash,
                 "raw_payload_hash": source_raw_hash,
+                # This flag is written only after TTL canonicalizes and hashes the
+                # exact source payload above. It records intake integrity, not
+                # source authority or independence.
+                "proof_integrity_valid": True,
+                "proof_integrity_basis": "TTL_CANONICAL_SOURCE_PAYLOAD_SHA256_V1",
                 "source_native_observed_at": _iso(observed_at),
                 "source_native_effective_at": _iso(effective_at),
                 "institutional_source_environment": canonical_environment,
