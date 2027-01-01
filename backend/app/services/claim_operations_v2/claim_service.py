@@ -6383,6 +6383,7 @@ class SQLAlchemyUCSApplicationPersistence:
                 generated_at=_parse_datetime(bundle.generated_at),
                 actor_user_id=actor_user_id,
                 lease_owner=lease_owner,
+                include_bundle_json=False,
             )
             emit_memory_boundary("AFTER_IMMUTABLE_REVISION_APPEND")
             record_successful_claim_materialization(
