@@ -71,6 +71,11 @@ class InstitutionalRawEvidenceAdapter:
         source_native_family: str | None = None,
         semantic_mapping_status: str | None = None,
         capability_snapshot_sha256: str | None = None,
+        source_profile_id: str | None = None,
+        source_evidence_profile_version: int | None = None,
+        source_adapter_ref: str | None = None,
+        proof_alternative_group_id: str | None = None,
+        proof_alternative_id: str | None = None,
     ) -> tuple[RawEvidence, ...]:
         if workspace_id <= 0:
             raise ContractValidationError("institutional evidence requires a positive workspace_id")
@@ -78,6 +83,26 @@ class InstitutionalRawEvidenceAdapter:
             raise ContractValidationError("institutional evidence requires complete source/profile/connection lineage")
         if acquired_at.tzinfo is None or acquired_at.utcoffset() is None:
             raise ContractValidationError("acquired_at must be timezone-aware")
+        proof_fields = (
+            source_profile_id,
+            source_evidence_profile_version,
+            source_adapter_ref,
+            proof_alternative_group_id,
+            proof_alternative_id,
+        )
+        if any(value is not None for value in proof_fields):
+            if (
+                not isinstance(source_profile_id, str) or not source_profile_id.strip()
+                or isinstance(source_evidence_profile_version, bool)
+                or not isinstance(source_evidence_profile_version, int)
+                or source_evidence_profile_version < 1
+                or not isinstance(source_adapter_ref, str) or not source_adapter_ref.strip()
+                or not isinstance(proof_alternative_group_id, str) or not proof_alternative_group_id.strip()
+                or not isinstance(proof_alternative_id, str) or not proof_alternative_id.strip()
+            ):
+                raise ContractValidationError(
+                    "source-qualified raw evidence requires a complete approved profile, adapter and alternative identity"
+                )
         acquired_at = acquired_at.astimezone(timezone.utc)
         canonical_environment, preserved_environment_label = normalize_source_environment(
             source_environment,
@@ -170,6 +195,14 @@ class InstitutionalRawEvidenceAdapter:
                 "origin": "ACQUISITION",
                 "source_system_label": source_system_id,
             }
+            if proof_alternative_id is not None:
+                lineage.update({
+                    "source_profile_id": source_profile_id.strip(),
+                    "source_evidence_profile_version": source_evidence_profile_version,
+                    "source_adapter_ref": source_adapter_ref.strip(),
+                    "proof_alternative_group_id": proof_alternative_group_id.strip(),
+                    "proof_alternative_id": proof_alternative_id.strip(),
+                })
             if source_native_family:
                 lineage["source_native_family"] = str(source_native_family).strip().upper()
             if semantic_mapping_status:
