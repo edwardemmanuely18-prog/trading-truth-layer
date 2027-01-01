@@ -120,6 +120,9 @@ class EvidenceAcquisitionService:
 
     @staticmethod
     def _overview_engine_key(value: Any) -> str:
+        canonical = normalize_engine_id(value)
+        if canonical:
+            return canonical
         raw = str(value or "unclassified").strip().lower()
         return {
             "desktop": "desktop_trading",
