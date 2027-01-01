@@ -12,6 +12,8 @@ import hashlib
 import json
 from typing import Any, Iterable, Mapping
 
+from app.services.institutional_evidence_connectivity.contracts.common import assert_no_secret_material
+
 
 DEFAULT_PROOF_ALTERNATIVE_REGISTRY_VERSION = "TTL-PROOF-ALTERNATIVES-V1"
 PROOF_KIND_RAW_RECORD = "RAW_RECORD"
@@ -42,6 +44,17 @@ def _tokens(values: Iterable[Any], *, lower: bool = False) -> tuple[str, ...]:
     cleaned.discard("")
     normalized = (item.lower() if lower else _token(item) for item in cleaned)
     return tuple(sorted(set(normalized)))
+
+
+def _field_tokens(values: Iterable[Any]) -> tuple[str, ...]:
+    if isinstance(values, str):
+        values = (values,)
+    cleaned = {
+        str(getattr(value, "value", value) or "").strip()
+        for value in (values or ())
+    }
+    cleaned.discard("")
+    return tuple(sorted(cleaned))
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,7 +108,7 @@ class ProofAlternative:
             if value is not None and not str(value).strip():
                 raise ProofAlternativeRegistryError(f"{name} must be non-empty when supplied")
         object.__setattr__(self, "native_record_types", _tokens(self.native_record_types))
-        object.__setattr__(self, "required_fields", _tokens(self.required_fields, lower=True))
+        object.__setattr__(self, "required_fields", _field_tokens(self.required_fields))
         object.__setattr__(self, "accepted_metric_keys", _tokens(self.accepted_metric_keys, lower=True))
         has_raw = bool(self.native_record_types and self.required_fields)
         has_metrics = bool(self.accepted_metric_keys)
@@ -118,6 +131,10 @@ class ProofAlternative:
             raise ProofAlternativeRegistryError("record types and required fields must remain distinct")
         if self.metadata is not None and not isinstance(self.metadata, Mapping):
             raise ProofAlternativeRegistryError("metadata must be a mapping")
+        try:
+            assert_no_secret_material(dict(self.metadata or {}), field_name="proof_alternative.metadata")
+        except Exception as exc:
+            raise ProofAlternativeRegistryError(str(exc)) from exc
 
     @property
     def source_qualification(self) -> tuple[str | None, str | None, str | None, str]:
@@ -199,12 +216,22 @@ class ProofAlternativeRegistry:
                 raise ProofAlternativeRegistryError(
                     "one semantic claim requirement cannot be split across multiple proof-alternative groups"
                 )
+            # A source may legitimately expose two different native proof
+            # shapes under the same schema/adapter. Reject duplicate qualified
+            # proof contracts, not merely repeated source identity.
+            proof_shape = (
+                item.source_qualification,
+                item.proof_kind,
+                item.native_record_types,
+                item.required_fields,
+                item.accepted_metric_keys,
+            )
             seen_qualifications = qualifications.setdefault(key, set())
-            if item.source_qualification in seen_qualifications:
+            if proof_shape in seen_qualifications:
                 raise ProofAlternativeRegistryError(
-                    "duplicate source qualification for the same semantic proof requirement"
+                    "duplicate source-qualified proof contract for the semantic requirement"
                 )
-            seen_qualifications.add(item.source_qualification)
+            seen_qualifications.add(proof_shape)
             by_id[item.alternative_id] = item
             group_entries.append(item)
         self._by_semantic_requirement = {
