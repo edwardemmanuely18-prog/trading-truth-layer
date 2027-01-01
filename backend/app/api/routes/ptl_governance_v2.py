@@ -23,6 +23,7 @@ from app.services.artifact_integrity_v2.public_verification import (
     revoke_public_artifact_verification,
 )
 from app.core.db import get_db
+from app.services.workspace_settings_v2.public_trust_preferences import workspace_public_trust_preference_enabled
 from app.api.artifact_integrity_dependencies import get_artifact_integrity_db
 from app.services.artifact_integrity_v2.request_bootstrap import get_ptl_artifact_integrity_runtime
 from app.models.workspace_member_access_assignment import WorkspaceMemberAccessAssignment
@@ -663,6 +664,13 @@ def post_ptl_artifact_public_verification(
     integrity_db: Session = Depends(get_artifact_integrity_db),
 ):
     try:
+        if not workspace_public_trust_preference_enabled(
+            db, workspace_id=workspace_id, preference="public_artifact_verification_enabled"
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={"code":"ptl_public_trust_preference_disabled","message":"Workspace Public Trust preferences do not permit public artifact verification."},
+            )
         return issue_public_artifact_verification(
             db,
             integrity_session=integrity_db,
@@ -833,6 +841,13 @@ def post_ptl_private_report_distribution_grant(
         _require_private_report_distribution_publisher(
             db, workspace_id=workspace_id, access=access
         )
+        if not workspace_public_trust_preference_enabled(
+            db, workspace_id=workspace_id, preference="recipient_file_distribution_enabled"
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={"code":"ptl_public_trust_preference_disabled","message":"Workspace Public Trust preferences do not permit recipient file distribution."},
+            )
         return issue_private_report_distribution_grant(
             db,
             integrity_session=integrity_db,

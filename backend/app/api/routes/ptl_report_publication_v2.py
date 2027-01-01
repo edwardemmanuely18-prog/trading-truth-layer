@@ -13,6 +13,7 @@ from app.api.authorization_v2_deps import V2WorkspaceAuthorization, require_v2_o
 from app.api.route_policy_dependencies import require_route_policy
 from app.api.artifact_integrity_dependencies import get_artifact_integrity_db
 from app.core.db import get_db
+from app.services.workspace_settings_v2.public_trust_preferences import workspace_public_trust_preference_enabled
 from app.models.workspace_member_access_assignment import WorkspaceMemberAccessAssignment
 from app.services.entitlements_v2.resource_mappings import PTL_ENTITLEMENT_RESOURCE_MAPPINGS
 from app.services.public_trust_layer_v2.commercial_entitlements import (
@@ -246,6 +247,10 @@ def publish_ptl_report_publication_review(
         )
         if not public_report_verification_enabled():
             raise PTLReportReviewConflict("V2 public report verification is disabled; publication is not available")
+        if not workspace_public_trust_preference_enabled(
+            db, workspace_id=workspace_id, preference="public_report_publication_enabled"
+        ):
+            raise PTLReportReviewConflict("Workspace Public Trust preferences do not permit public report publication.")
         review = get_report_publication_review_v2(
             db, workspace_id=workspace_id, review_id=review_id, actor_user_id=access.user_id,
         )
