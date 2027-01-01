@@ -269,3 +269,89 @@ def test_memory_admission_does_not_reclaim_when_below_existing_threshold(monkeyp
         assert calls == []
     finally:
         lease.release()
+
+
+def test_snapshot_cache_skips_oversized_legacy_bundle_without_inventory_and_preserves_it():
+    cache = InMemoryCanonicalSnapshotCache(
+        max_entries=2,
+        max_total_bytes=4096,
+        max_entry_bytes=1024,
+    )
+    bundle = SimpleNamespace(legacy_payload={"text": "x" * 4096})
+
+    admission = cache.put(
+        workspace_id=1,
+        claim_id=23,
+        version_number=1,
+        bundle=bundle,
+    )
+
+    assert admission is SnapshotAvailability.MISS
+    assert cache.get(workspace_id=1, claim_id=23, version_number=1) == (
+        SnapshotAvailability.MISS,
+        None,
+    )
+    assert cache.size() == 0
+    assert cache.stats()["bytes"] == 0
+    assert cache.stats()["oversized_skips"] == 1
+    # The active request's complete bundle is untouched by cache admission.
+    assert bundle.legacy_payload["text"] == "x" * 4096
+
+
+def test_snapshot_cache_enforces_total_byte_budget_with_lru_eviction():
+    cache = InMemoryCanonicalSnapshotCache(
+        max_entries=4,
+        max_total_bytes=4096,
+        max_entry_bytes=3000,
+        max_source_metric_inventory_items=64,
+    )
+    first = SimpleNamespace(legacy_payload="a" * 2048)
+    second = SimpleNamespace(legacy_payload="b" * 2048)
+
+    first_admission = cache.put(
+        workspace_id=1,
+        claim_id=10,
+        version_number=1,
+        bundle=first,
+    )
+    second_admission = cache.put(
+        workspace_id=1,
+        claim_id=20,
+        version_number=1,
+        bundle=second,
+    )
+
+    assert first_admission is SnapshotAvailability.HIT
+    assert second_admission is SnapshotAvailability.HIT
+    assert cache.size() == 1
+    assert cache.get(workspace_id=1, claim_id=10, version_number=1) == (
+        SnapshotAvailability.MISS,
+        None,
+    )
+    assert cache.get(workspace_id=1, claim_id=20, version_number=1)[1] is second
+    assert cache.stats()["bytes"] <= cache.stats()["max_total_bytes"]
+    assert cache.stats()["evictions"] == 1
+
+
+def test_snapshot_cache_byte_accounting_tracks_invalidation_workspace_clear_and_full_clear():
+    cache = InMemoryCanonicalSnapshotCache(
+        max_entries=3,
+        max_total_bytes=8192,
+        max_entry_bytes=4096,
+    )
+    for claim_id in (10, 20, 30):
+        cache.put(
+            workspace_id=1 if claim_id != 30 else 2,
+            claim_id=claim_id,
+            version_number=1,
+            bundle=SimpleNamespace(payload="x" * 256),
+        )
+
+    assert cache.stats()["bytes"] > 0
+    assert cache.invalidate(workspace_id=1, claim_id=10, version_number=1) is True
+    assert cache.stats()["bytes"] > 0
+    assert cache.clear_workspace(1) == 1
+    assert cache.stats()["entries"] == 1
+    assert cache.clear() == 1
+    assert cache.stats()["bytes"] == 0
+
