@@ -144,30 +144,24 @@ class ProcessMemoryRequestTelemetryMiddleware:
             raise
         finally:
             memory_after = process_memory_snapshot()
-            if memory_before is None or memory_after is None:
-                return
-
-            rss_before = memory_before.get("rss_mib")
-            rss_after = memory_after.get("rss_mib")
-            if rss_before is None or rss_after is None:
-                return
-
-            rss_delta = round(rss_after - rss_before, 2)
-            if rss_delta < self.min_delta_mib and rss_after < self.high_rss_mib:
-                return
-
-            route = scope.get("route")
-            route_template = getattr(route, "path", None) or "unmatched"
-            route_template = str(route_template)[:160]
-            method = str(scope.get("method") or "UNKNOWN").upper()[:12]
-            duration_ms = round((time.perf_counter() - started_at) * 1000.0, 2)
-            peak_rss = memory_after.get("peak_rss_mib", "unavailable")
-            print(
-                "[PROCESS_MEMORY][REQUEST] "
-                f"method={method} route={route_template} status={status_code or 'unknown'} "
-                f"error_type={error_type or 'none'} "
-                f"rss_before_mib={rss_before} rss_after_mib={rss_after} "
-                f"rss_delta_mib={rss_delta} peak_rss_mib={peak_rss} "
-                f"duration_ms={duration_ms}",
-                flush=True,
-            )
+            if memory_before is not None and memory_after is not None:
+                rss_before = memory_before.get("rss_mib")
+                rss_after = memory_after.get("rss_mib")
+                if rss_before is not None and rss_after is not None:
+                    rss_delta = round(rss_after - rss_before, 2)
+                    if rss_delta >= self.min_delta_mib or rss_after >= self.high_rss_mib:
+                        route = scope.get("route")
+                        route_template = getattr(route, "path", None) or "unmatched"
+                        route_template = str(route_template)[:160]
+                        method = str(scope.get("method") or "UNKNOWN").upper()[:12]
+                        duration_ms = round((time.perf_counter() - started_at) * 1000.0, 2)
+                        peak_rss = memory_after.get("peak_rss_mib", "unavailable")
+                        print(
+                            "[PROCESS_MEMORY][REQUEST] "
+                            f"method={method} route={route_template} status={status_code or 'unknown'} "
+                            f"error_type={error_type or 'none'} "
+                            f"rss_before_mib={rss_before} rss_after_mib={rss_after} "
+                            f"rss_delta_mib={rss_delta} peak_rss_mib={peak_rss} "
+                            f"duration_ms={duration_ms}",
+                            flush=True,
+                        )
