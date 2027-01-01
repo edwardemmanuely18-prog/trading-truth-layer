@@ -85,8 +85,39 @@ service target and the credential-store abstraction fails closed there.
   database migrations, entitlement changes, provider activation or production
   deployment.
 
-The current worker process host is an executable primitive and test target.
-It is not wired to a provider registry or production command path.
+## Opt-in runtime integration bindings (LPC-03C)
+
+The package includes an injectable adapter for the Windows Agent's existing
+`provider_connector_executors` map. It does not replace Agent enrollment,
+DPAPI identity, connector heartbeat, command claim/completion, retries or
+provider consent. The caller must construct a canonical `WorkerRequest` from
+the already-claimed command and selected connection/account context, using the
+Agent's existing account-reference and consent checks. The request UUID must
+equal the claimed command UUID. The helper refuses duplicate provider handlers.
+Nothing is registered automatically in the packaged Agent.
+
+Worker results are reduced to approved aggregate fields and evidence
+references. Raw provider account identifiers, native records, local paths,
+order/execution identifiers and secrets are rejected. Worker success is not
+TTL verification: the adapter always returns `verified=false` until a trusted
+downstream ingestion/verification receipt establishes that state.
+
+The IBKR binding is an in-process adapter over an existing `TTLIBKRBridge`
+object, not an IPC client for a separately running Bridge executable. Its
+public Bridge port serializes operations against the existing poll loop and
+returns connection status, account counts and collection counts only. It does
+not return broker account IDs or provider-native snapshots. The Bridge remains
+the owner of the imported connection profile, OS-backed credential, TWS/
+Gateway session and canonical Gateway adapter.
+
+The bindings are opt-in libraries, not production wiring. They do not poll,
+pair, claim commands, create a Provider Connection, auto-launch a bridge, open
+a local listener or enable a provider. Production Agent and Bridge startup
+paths remain unchanged until a separately reviewed host-composition change
+provides trusted launch registration, platform isolation and lifecycle ownership.
+
+The current worker process host and runtime adapters are executable primitives
+and test targets; no provider is automatically registered or activated.
 
 ## Development
 

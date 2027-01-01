@@ -7,6 +7,8 @@ on:
       - feat/lpc-03-shared-connector-core-20270101
       - feat/lpc-03b-supervised-worker-host-20270101
       - feat/lpc-03b-supervised-worker-host-20270101-main
+      - feat/lpc-03c-agent-ibkr-runtime-bindings-20270101-main
+      - feat/lpc-03c-agent-ibkr-runtime-bindings-20270101-main2
     paths:
       - "desktop/ttl-local-provider-connector/**"
       - ".github/workflows/lpc-core-regression.yml"

@@ -1,0 +1,468 @@
+"""Opt-in bindings to the existing Windows Agent and IBKR Bridge runtimes.
+
+These adapters do not own enrollment, command claiming, credentials, provider
+identity or Provider Connection records. They adapt already-authorized local
+runtime operations and require a caller-supplied canonical TTL identity
+resolver.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import concurrent.futures
+import threading
+import uuid
+from collections.abc import Callable, Mapping, MutableMapping
+from typing import Any, Protocol
+
+from ttl_local_provider_connector.contracts.worker_protocol import (
+    WorkerRequest,
+    WorkerResponse,
+)
+from ttl_local_provider_connector.runtime.worker_host import (
+    WorkerExecutionError,
+)
+
+
+class RuntimeIntegrationError(RuntimeError):
+    """A local runtime binding is invalid or unavailable."""
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(f"Local provider runtime integration failed ({code}).")
+
+
+CanonicalEngineResolver = Callable[[str], str | None]
+AgentRequestFactory = Callable[[Mapping[str, Any], Any], WorkerRequest]
+AgentExecutorMap = MutableMapping[str, Callable[[dict[str, Any], Any], dict[str, Any]]]
+
+_SAFE_WORKER_RESULT_COUNTS = frozenset({
+    "record_count",
+    "evidence_count",
+    "account_count",
+    "warnings_count",
+    "skipped_count",
+    "rejected_count",
+})
+_SAFE_WORKER_COLLECTIONS = frozenset({
+    "accounts", "balances", "equities", "margins", "positions",
+    "orders", "executions", "trades", "quotes", "market_data",
+})
+
+
+def _validate_worker_result_projection(value: Any) -> None:
+    """Permit only aggregate result metadata, never provider-native records."""
+    if not isinstance(value, Mapping):
+        raise RuntimeIntegrationError("agent_worker_result_summary_invalid")
+    for raw_key, child in value.items():
+        key = str(raw_key)
+        if key in _SAFE_WORKER_RESULT_COUNTS:
+            if isinstance(child, bool) or not isinstance(child, int) or not 0 <= child <= 10_000_000:
+                raise RuntimeIntegrationError("agent_worker_result_summary_invalid")
+            continue
+        if key == "connected":
+            if not isinstance(child, bool):
+                raise RuntimeIntegrationError("agent_worker_result_summary_invalid")
+            continue
+        if key == "status":
+            if not isinstance(child, str) or child not in {
+                "ready", "connected", "disconnected", "degraded",
+                "unsupported", "authorization_required", "failed",
+            }:
+                raise RuntimeIntegrationError("agent_worker_result_summary_invalid")
+            continue
+        if key == "environment":
+            if not isinstance(child, str) or child not in {"demo", "live"}:
+                raise RuntimeIntegrationError("agent_worker_result_summary_invalid")
+            continue
+        if key == "collection_counts":
+            if not isinstance(child, Mapping) or set(child) - _SAFE_WORKER_COLLECTIONS:
+                raise RuntimeIntegrationError("agent_worker_result_summary_invalid")
+            for name, count in child.items():
+                if isinstance(count, bool) or not isinstance(count, int) or not 0 <= count <= 10_000_000:
+                    raise RuntimeIntegrationError("agent_worker_result_summary_invalid")
+            continue
+        if key == "evidence_categories":
+            if (
+                not isinstance(child, (tuple, list))
+                or len(child) > 32
+                or any(
+                    not isinstance(item, str)
+                    or not item
+                    or len(item) > 128
+                    or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.:-" for ch in item)
+                    for item in child
+                )
+            ):
+                raise RuntimeIntegrationError("agent_worker_result_summary_invalid")
+            continue
+        raise RuntimeIntegrationError("agent_worker_result_contains_unapproved_field")
+
+
+def _require_canonical_engine(
+    provider_id: str,
+    expected_engine: str,
+    resolver: CanonicalEngineResolver,
+) -> None:
+    if not isinstance(provider_id, str) or not provider_id.strip():
+        raise RuntimeIntegrationError("provider_id_invalid")
+    if not callable(resolver):
+        raise RuntimeIntegrationError("canonical_identity_resolver_required")
+    engine = resolver(provider_id.strip())
+    if engine is None:
+        raise RuntimeIntegrationError("provider_not_in_canonical_catalogue")
+    if engine != expected_engine:
+        raise RuntimeIntegrationError("canonical_engine_owner_mismatch")
+
+
+class AsyncWorkerHost(Protocol):
+    async def execute(self, request: WorkerRequest) -> WorkerResponse: ...
+    async def close(self) -> None: ...
+
+
+class WorkerHostThreadRunner:
+    """Expose one async WorkerProcessHost to synchronous Agent executors.
+
+    AgentTransportClient invokes provider executors in a worker thread. This
+    runner owns a dedicated asyncio loop thread and safely marshals requests to
+    it with run_coroutine_threadsafe; it does not create an additional command
+    channel or poll the server.
+    """
+
+    def __init__(
+        self,
+        host: AsyncWorkerHost,
+        *,
+        request_timeout_seconds: float = 125.0,
+        close_timeout_seconds: float = 10.0,
+    ) -> None:
+        if not isinstance(request_timeout_seconds, (int, float)) or isinstance(request_timeout_seconds, bool):
+            raise ValueError("Worker runner request timeout is invalid.")
+        if not 1.0 <= float(request_timeout_seconds) <= 130.0:
+            raise ValueError("Worker runner request timeout must be between 1 and 130 seconds.")
+        if (
+            isinstance(close_timeout_seconds, bool)
+            or not isinstance(close_timeout_seconds, (int, float))
+            or not 1.0 <= float(close_timeout_seconds) <= 30.0
+        ):
+            raise ValueError("Worker runner close timeout must be between 1 and 30 seconds.")
+        self._host = host
+        self._request_timeout = float(request_timeout_seconds)
+        self._close_timeout = float(close_timeout_seconds)
+        self._state_lock = threading.Lock()
+        self._ready = threading.Event()
+        self._thread = threading.Thread(
+            target=self._run_loop,
+            name="ttl-lpc-worker-host",
+            daemon=True,
+        )
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._startup_error: BaseException | None = None
+        self._closed = False
+        self._close_done = threading.Event()
+        self._close_error: RuntimeIntegrationError | None = None
+        self._thread.start()
+        if not self._ready.wait(timeout=5.0):
+            raise RuntimeIntegrationError("worker_host_loop_start_timeout")
+        if self._startup_error is not None:
+            raise RuntimeIntegrationError("worker_host_loop_start_failed") from self._startup_error
+
+    def _run_loop(self) -> None:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        self._loop = loop
+        self._ready.set()
+        try:
+            loop.run_forever()
+        except BaseException as exc:
+            self._startup_error = exc
+        finally:
+            pending = asyncio.all_tasks(loop)
+            for task in pending:
+                task.cancel()
+            if pending:
+                loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+            loop.close()
+
+    def execute(self, request: WorkerRequest) -> WorkerResponse:
+        if not isinstance(request, WorkerRequest):
+            raise RuntimeIntegrationError("worker_request_invalid")
+        if threading.current_thread() is self._thread:
+            raise RuntimeIntegrationError("worker_host_runner_reentrant_call")
+        with self._state_lock:
+            if self._closed or self._loop is None or self._loop.is_closed():
+                raise RuntimeIntegrationError("worker_host_runner_closed")
+            loop = self._loop
+            # Schedule while holding the same lock used by close(). This makes
+            # submission order deterministic: accepted requests are queued
+            # before host.close(), and later submissions are rejected.
+            future = asyncio.run_coroutine_threadsafe(self._host.execute(request), loop)
+        try:
+            return future.result(timeout=self._request_timeout)
+        except concurrent.futures.TimeoutError as exc:
+            future.cancel()
+            raise WorkerExecutionError("agent_worker_executor_timeout") from exc
+        except WorkerExecutionError:
+            raise
+        except Exception as exc:
+            raise RuntimeIntegrationError("worker_host_runner_failed") from exc
+
+    def close(self) -> None:
+        current_thread = threading.current_thread()
+        if current_thread is self._thread:
+            raise RuntimeIntegrationError("worker_host_runner_close_reentrant")
+
+        with self._state_lock:
+            owner = not self._closed
+            if owner:
+                self._closed = True
+            loop = self._loop
+
+        if not owner:
+            if not self._close_done.wait(timeout=self._close_timeout):
+                raise RuntimeIntegrationError("worker_host_runner_close_in_progress")
+            if self._close_error is not None:
+                raise RuntimeIntegrationError(self._close_error.code) from self._close_error
+            return
+
+        close_error: RuntimeIntegrationError | None = None
+        try:
+            if loop is not None and not loop.is_closed():
+                future = asyncio.run_coroutine_threadsafe(self._host.close(), loop)
+                try:
+                    future.result(timeout=self._close_timeout)
+                except concurrent.futures.TimeoutError as exc:
+                    future.cancel()
+                    close_error = RuntimeIntegrationError("worker_host_runner_close_timeout")
+                    close_error.__cause__ = exc
+                except BaseException as exc:
+                    close_error = RuntimeIntegrationError("worker_host_runner_close_failed")
+                    close_error.__cause__ = exc
+                finally:
+                    if not loop.is_closed():
+                        loop.call_soon_threadsafe(loop.stop)
+
+            self._thread.join(timeout=self._close_timeout)
+            if self._thread.is_alive() and close_error is None:
+                close_error = RuntimeIntegrationError("worker_host_runner_thread_not_stopped")
+        except BaseException as exc:
+            if close_error is None:
+                close_error = RuntimeIntegrationError("worker_host_runner_close_failed")
+                close_error.__cause__ = exc
+        finally:
+            self._close_error = close_error
+            self._close_done.set()
+
+        if close_error is not None:
+            raise close_error
+
+    def __enter__(self) -> "WorkerHostThreadRunner":
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
+        self.close()
+
+
+class AgentProviderConnectorExecutor:
+    """Synchronous executor adapter for AgentTransportClient's existing map.
+
+    The Agent continues to own enrollment, DPAPI identity, heartbeat, command
+    claim/completion and retry policy. A caller-provided request_factory must
+    translate the already-claimed command and current Agent state into a
+    validated WorkerRequest, including any provider-specific consent and
+    account-selection checks.
+    """
+
+    def __init__(
+        self,
+        *,
+        provider_id: str,
+        canonical_engine_resolver: CanonicalEngineResolver,
+        worker_runner: WorkerHostThreadRunner,
+        request_factory: AgentRequestFactory,
+    ) -> None:
+        _require_canonical_engine(provider_id, "desktop_trading", canonical_engine_resolver)
+        if not isinstance(worker_runner, WorkerHostThreadRunner):
+            raise RuntimeIntegrationError("worker_host_thread_runner_required")
+        if not callable(request_factory):
+            raise RuntimeIntegrationError("agent_request_factory_required")
+        self.provider_id = provider_id.strip()
+        self.worker_runner = worker_runner
+        self.request_factory = request_factory
+
+    def __call__(self, command: dict[str, Any], state_store: Any) -> dict[str, Any]:
+        if not isinstance(command, Mapping):
+            return {"success": False, "verified": False, "error_code": "agent_command_invalid"}
+        if not isinstance(command.get("command_id"), str) or not command["command_id"]:
+            return {"success": False, "verified": False, "error_code": "agent_command_id_invalid"}
+        try:
+            command_id = str(uuid.UUID(command["command_id"]))
+        except (ValueError, TypeError, AttributeError):
+            return {"success": False, "verified": False, "error_code": "agent_command_id_invalid"}
+        try:
+            request = self.request_factory(command, state_store)
+            if not isinstance(request, WorkerRequest):
+                raise RuntimeIntegrationError("agent_request_factory_returned_invalid_request")
+            if request.provider_id != self.provider_id:
+                raise RuntimeIntegrationError("agent_request_provider_mismatch")
+            if request.request_id != command_id:
+                raise RuntimeIntegrationError("agent_request_command_correlation_mismatch")
+            response = self.worker_runner.execute(request)
+            if not isinstance(response, WorkerResponse):
+                raise RuntimeIntegrationError("agent_worker_response_invalid")
+            if (
+                response.request_id != request.request_id
+                or response.provider_id != self.provider_id
+                or response.operation != request.operation
+            ):
+                raise RuntimeIntegrationError("agent_worker_response_correlation_mismatch")
+        except (RuntimeIntegrationError, WorkerExecutionError) as exc:
+            code = str(getattr(exc, "code", "agent_worker_execution_failed"))[:96]
+            return {"success": False, "verified": False, "error_code": code}
+        except Exception:
+            # Do not forward exception text: provider SDK errors may contain
+            # local paths, account identifiers or other customer information.
+            return {
+                "success": False,
+                "verified": False,
+                "error_code": "agent_worker_request_translation_failed",
+            }
+
+        try:
+            _validate_worker_result_projection(dict(response.result or {}))
+        except RuntimeIntegrationError as exc:
+            return {"success": False, "verified": False, "error_code": exc.code}
+
+        result = {
+            "success": response.outcome == "succeeded",
+            # A worker's response is not an independent TTL verification
+            # decision. Only a later trusted ingestion/verification receipt can
+            # establish that state.
+            "verified": False,
+            "operation": response.operation,
+            # Worker-supplied references are not TTL-issued evidence handles.
+            # Preserve only the count until trusted ingestion assigns canonical
+            # evidence references.
+            "evidence_ref_count": len(response.evidence_refs),
+            "result": dict(response.result or {}),
+        }
+        if response.outcome != "succeeded":
+            result["error_code"] = response.error_code or response.outcome
+        return result
+
+
+def register_agent_provider_executor(
+    executors: AgentExecutorMap,
+    executor: AgentProviderConnectorExecutor,
+) -> None:
+    """Add an opt-in executor without replacing an existing provider handler."""
+    if not isinstance(executors, MutableMapping):
+        raise RuntimeIntegrationError("agent_executor_map_invalid")
+    if not isinstance(executor, AgentProviderConnectorExecutor):
+        raise RuntimeIntegrationError("agent_provider_executor_invalid")
+    key = executor.provider_id.strip().lower()
+    if key in executors:
+        raise RuntimeIntegrationError("agent_provider_executor_already_registered")
+    executors[key] = executor
+
+
+class IBKRBridgePort(Protocol):
+    def execute_local_operation(
+        self,
+        operation: str,
+        payload: Mapping[str, Any] | None = None,
+    ) -> Mapping[str, Any]: ...
+
+
+class IBKRBridgeRuntimeAdapter:
+    """In-process adapter over an existing TTLIBKRBridge instance.
+
+    It delegates to the Bridge object's serialized local operation port. It is
+    not an IPC client and cannot control a separately running Bridge executable.
+    The Bridge continues to own its OS-backed connection credential, local
+    TWS/Gateway session and canonical IBKR adapter; this adapter never reads or
+    copies the credential.
+    """
+
+    _OPERATIONS = {
+        "health_check": "health",
+        "connect": "connect",
+        "discover": "discover_accounts",
+        "acquire_summary": "acquire",
+        "disconnect": "disconnect",
+    }
+
+    def __init__(
+        self,
+        bridge: IBKRBridgePort,
+        *,
+        canonical_engine_resolver: CanonicalEngineResolver,
+        provider_id: str = "ibkr",
+    ) -> None:
+        _require_canonical_engine(provider_id, "gateway", canonical_engine_resolver)
+        if not callable(getattr(bridge, "execute_local_operation", None)):
+            raise RuntimeIntegrationError("ibkr_bridge_public_operation_port_required")
+        self.bridge = bridge
+        self.provider_id = provider_id.strip()
+
+    async def execute(
+        self,
+        operation: str,
+        *,
+        payload: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        if operation not in self._OPERATIONS:
+            raise RuntimeIntegrationError("ibkr_bridge_operation_not_supported")
+        if payload is not None and (not isinstance(payload, Mapping) or payload):
+            # Connection profile, account scope and credential are owned by the
+            # existing Bridge process. Never forward caller-selected local IDs.
+            raise RuntimeIntegrationError("ibkr_bridge_payload_not_supported")
+        try:
+            result = await asyncio.to_thread(
+                self.bridge.execute_local_operation,
+                self._OPERATIONS[operation],
+                None,
+            )
+        except RuntimeIntegrationError:
+            raise
+        except Exception as exc:
+            raise RuntimeIntegrationError("ibkr_bridge_operation_failed") from exc
+        if not isinstance(result, Mapping):
+            raise RuntimeIntegrationError("ibkr_bridge_result_invalid")
+
+        safe = dict(result)
+        if operation == "health_check":
+            connected = safe.get("connected")
+            account_count = safe.get("account_count")
+            if not isinstance(connected, bool) or (
+                isinstance(account_count, bool)
+                or not isinstance(account_count, int)
+                or account_count < 0
+            ):
+                raise RuntimeIntegrationError("ibkr_bridge_health_result_invalid")
+            return {"connected": connected, "account_count": account_count}
+        if operation == "connect":
+            if not isinstance(safe.get("connected"), bool):
+                raise RuntimeIntegrationError("ibkr_bridge_connect_result_invalid")
+            return {"connected": safe["connected"]}
+        if operation == "discover":
+            count = safe.get("account_count")
+            if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+                raise RuntimeIntegrationError("ibkr_bridge_discovery_result_invalid")
+            return {"account_count": count}
+        if operation == "acquire_summary":
+            counts = safe.get("collection_counts")
+            if not isinstance(counts, Mapping):
+                raise RuntimeIntegrationError("ibkr_bridge_acquisition_summary_invalid")
+            allowed = {"accounts", "balances", "equities", "margins", "positions", "orders", "executions", "trades", "quotes", "market_data"}
+            normalized: dict[str, int] = {}
+            for key, value in counts.items():
+                if key not in allowed or isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                    raise RuntimeIntegrationError("ibkr_bridge_acquisition_summary_invalid")
+                normalized[str(key)] = value
+            return {"collection_counts": normalized}
+        if operation == "disconnect":
+            if safe.get("connected") is not False:
+                raise RuntimeIntegrationError("ibkr_bridge_disconnect_result_invalid")
+            return {"connected": False}
+        raise RuntimeIntegrationError("ibkr_bridge_operation_not_supported")
