@@ -358,6 +358,36 @@ def _load_source_package_files(repository_root: Path) -> dict[str, bytes]:
         if len(content) > _SOURCE_PACKAGE_MAX_FILE_BYTES:
             raise IBKRBridgeArtifactError(f"The source package source file exceeds the permitted size: {relative}")
         source_files[relative] = content
+
+    # The desktop Bridge imports the shared IPC runtime rather than carrying a
+    # fork of its cryptographic protocol. Vendor the reviewed Python package
+    # into the source ZIP and authenticate every file in SOURCE-MANIFEST.sha256.
+    shared_root = (
+        Path(repository_root) / "desktop" / "ttl-local-provider-connector"
+        / "src" / "ttl_local_provider_connector"
+    )
+    if shared_root.is_symlink() or not shared_root.is_dir():
+        raise IBKRBridgeArtifactError("The shared Local Provider Connector package is missing.")
+    shared_files = sorted(
+        path for path in shared_root.rglob("*.py")
+        if "__pycache__" not in path.parts
+    )
+    if not shared_files or not (shared_root / "runtime" / "local_ipc.py").is_file():
+        raise IBKRBridgeArtifactError("The shared Local Provider Connector IPC runtime is missing.")
+    for path in shared_files:
+        if path.is_symlink() or not path.is_file():
+            raise IBKRBridgeArtifactError("The shared Local Provider Connector package contains an unsupported file entry.")
+        try:
+            relative = path.relative_to(shared_root).as_posix()
+        except ValueError as exc:
+            raise IBKRBridgeArtifactError("The shared Local Provider Connector package contains an unsafe path.") from exc
+        if relative.startswith("/") or ".." in Path(relative).parts:
+            raise IBKRBridgeArtifactError("The shared Local Provider Connector package contains an unsafe path.")
+        content = path.read_bytes()
+        if not content or len(content) > _SOURCE_PACKAGE_MAX_FILE_BYTES:
+            raise IBKRBridgeArtifactError(f"The shared Local Provider Connector file is empty or too large: {relative}")
+        source_files[f"vendor/ttl_local_provider_connector/{relative}"] = content
+
     if sum(len(content) for content in source_files.values()) > _SOURCE_PACKAGE_MAX_TOTAL_BYTES:
         raise IBKRBridgeArtifactError("The source package exceeds its permitted total size.")
     return source_files
