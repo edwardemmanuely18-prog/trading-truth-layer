@@ -190,23 +190,46 @@ class GatewayProviderRegistry:
             RegistryEntry,
         ] = {}
 
+    def _resolve_key(self, provider_name: str) -> str | None:
+        """Resolve exact registered keys and aliases to their existing entry."""
+        key = str(provider_name or "").strip().lower()
+        if key in self._providers:
+            return key
+
+        identity = resolve_provider_identity(
+            provider_name,
+            engine_hint="gateway",
+        )
+        if identity is None:
+            return None
+
+        for registered_key, entry in self._providers.items():
+            descriptor = entry.descriptor
+            if descriptor.identity_kind != identity.kind:
+                continue
+            if identity.kind == "transport":
+                if descriptor.transport_id == identity.transport_id:
+                    return registered_key
+            elif descriptor.provider_id == identity.provider_id:
+                return registered_key
+        return None
+
     def register(
         self,
         descriptor: ProviderDescriptor,
         provider: object,
     ) -> None:
-        """
-        Register a Gateway provider.
-        """
-
+        """Register one provider identity, rejecting duplicate aliases."""
         name = str(descriptor.provider_name).strip().lower()
-
         if name in self._providers:
-
             raise ProviderRegistrationError(
                 f"Provider '{name}' is already registered."
             )
-
+        existing_key = self._resolve_key(descriptor.provider_name)
+        if existing_key is not None:
+            raise ProviderRegistrationError(
+                f"Provider identity '{descriptor.provider_name}' is already registered as '{existing_key}'."
+            )
         self._providers[name] = RegistryEntry(
             descriptor=descriptor,
             provider=provider,
@@ -216,14 +239,10 @@ class GatewayProviderRegistry:
         self,
         provider_name: str,
     ) -> None:
-        """
-        Remove a provider from the registry.
-        """
-
-        self._providers.pop(
-            str(provider_name).strip().lower(),
-            None,
-        )
+        """Remove a provider by its stored key or canonical alias."""
+        key = self._resolve_key(provider_name)
+        if key is not None:
+            self._providers.pop(key, None)
 
     def clear(self) -> None:
         """
