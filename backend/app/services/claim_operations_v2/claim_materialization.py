@@ -5716,7 +5716,10 @@ class ClaimMaterializationService:
                 int(value) for value in independent_counts
                 if not isinstance(value, bool) and str(value).isdigit()
             ]
-            independent_count = min(valid_independent_counts) if valid_independent_counts else len(source_ids)
+            # Ordinary distinct source IDs are not an independence determination.
+            # Evidence Reasoning must explicitly validate independence before a
+            # multi-source proof can satisfy a minimum-independent-source policy.
+            independent_count = min(valid_independent_counts) if valid_independent_counts else 0
             independence_valid = bool(descriptors) and all(
                 item.get("proof_independence_valid") is True for item in descriptors
             )
