@@ -15,13 +15,6 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import letter
-from reportlab.lib.utils import simpleSplit
-from reportlab.pdfgen import canvas
-from reportlab.graphics.shapes import Drawing
-from reportlab.graphics import renderPDF
-from reportlab.graphics.barcode import qr
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
@@ -47,7 +40,6 @@ from app.services.entitlements import (
     enforce_workspace_feature,
 )
 from app.services.evidence_pack_service import build_evidence_zip
-from app.services.report_service import build_claim_pdf
 from app.services.claim_governance_service import (
     can_access_verify_route,
     can_embed_claim,
@@ -103,9 +95,6 @@ from app.services.verification.verification_service import (
     get_claim_verification_certificate,
     get_claim_verification_metrics,
     get_workspace_verification_context,
-)
-from app.services.pdf.claim_report.claim_report_pdf_service import (
-    build_claim_report_pdf,
 )
 from app.services.performance.performance_service import (
     get_workspace_performance_metrics,
@@ -1850,7 +1839,10 @@ def require_public_claim_access(schema: ClaimSchema):
 # PDF HELPERS
 # =========================
 
-PDF_PAGE_WIDTH, PDF_PAGE_HEIGHT = letter
+# US Letter dimensions in points. Keeping these constants independent of
+# ReportLab allows ordinary claim routes to load without the PDF runtime.
+PDF_PAGE_WIDTH = 612
+PDF_PAGE_HEIGHT = 792
 PDF_MARGIN_LEFT = 42
 PDF_MARGIN_RIGHT = 42
 PDF_MARGIN_TOP = 40
@@ -1858,6 +1850,21 @@ PDF_MARGIN_BOTTOM = 42
 PDF_CONTENT_WIDTH = PDF_PAGE_WIDTH - PDF_MARGIN_LEFT - PDF_MARGIN_RIGHT
 PDF_HEADER_RULE_Y = PDF_PAGE_HEIGHT - 76
 PDF_FOOTER_Y = 22
+
+
+def _load_claim_pdf_runtime() -> None:
+    """Load ReportLab only when one of this router's PDF endpoints is invoked."""
+    global colors, canvas, simpleSplit
+    if "colors" in globals() and "canvas" in globals() and "simpleSplit" in globals():
+        return
+
+    from reportlab.lib import colors as reportlab_colors
+    from reportlab.lib.utils import simpleSplit as reportlab_simple_split
+    from reportlab.pdfgen import canvas as reportlab_canvas
+
+    colors = reportlab_colors
+    canvas = reportlab_canvas
+    simpleSplit = reportlab_simple_split
 
 
 def format_pdf_datetime(value) -> str:
@@ -1883,7 +1890,7 @@ def format_pdf_datetime(value) -> str:
 
 
 def draw_pdf_wrapped_text(
-    pdf: canvas.Canvas,
+    pdf: "canvas.Canvas",
     text: str,
     x: float,
     y: float,
@@ -1929,7 +1936,7 @@ def short_hash(value: str | None, head: int = 16, tail: int = 12) -> str:
     return f"{text[:head]}...{text[-tail:]}"
 
 
-def pdf_draw_header(pdf: canvas.Canvas, document_title: str):
+def pdf_draw_header(pdf: "canvas.Canvas", document_title: str):
     pdf.setFillColor(colors.HexColor("#0F172A"))
     pdf.setFont("Helvetica-Bold", 10)
     pdf.drawString(PDF_MARGIN_LEFT, PDF_PAGE_HEIGHT - 26, "Trading Truth Layer")
@@ -1938,7 +1945,7 @@ def pdf_draw_header(pdf: canvas.Canvas, document_title: str):
     pdf.drawRightString(PDF_PAGE_WIDTH - PDF_MARGIN_RIGHT, PDF_PAGE_HEIGHT - 26, document_title)
 
 
-def pdf_draw_footer(pdf: canvas.Canvas, page_number: int, claim_hash: str):
+def pdf_draw_footer(pdf: "canvas.Canvas", page_number: int, claim_hash: str):
     pdf.setStrokeColor(colors.HexColor("#E2E8F0"))
     pdf.line(PDF_MARGIN_LEFT, PDF_FOOTER_Y + 10, PDF_PAGE_WIDTH - PDF_MARGIN_RIGHT, PDF_FOOTER_Y + 10)
 
@@ -1948,7 +1955,7 @@ def pdf_draw_footer(pdf: canvas.Canvas, page_number: int, claim_hash: str):
     pdf.drawRightString(PDF_PAGE_WIDTH - PDF_MARGIN_RIGHT, PDF_FOOTER_Y, f"Page {page_number}")
 
 
-def pdf_start_page(pdf: canvas.Canvas, page_number: int, document_title: str, claim_hash: str):
+def pdf_start_page(pdf: "canvas.Canvas", page_number: int, document_title: str, claim_hash: str):
     pdf_draw_header(pdf, document_title)
     pdf_draw_footer(pdf, page_number, claim_hash)
     pdf.setFillColor(colors.black)
@@ -1956,13 +1963,13 @@ def pdf_start_page(pdf: canvas.Canvas, page_number: int, document_title: str, cl
     return PDF_PAGE_HEIGHT - 92
 
 
-def pdf_new_page(pdf: canvas.Canvas, page_number: int, document_title: str, claim_hash: str):
+def pdf_new_page(pdf: "canvas.Canvas", page_number: int, document_title: str, claim_hash: str):
     pdf.showPage()
     return pdf_start_page(pdf, page_number, document_title, claim_hash)
 
 
 def pdf_require_space(
-    pdf: canvas.Canvas,
+    pdf: "canvas.Canvas",
     y: float,
     required_space: float,
     page_number: int,
@@ -1977,7 +1984,7 @@ def pdf_require_space(
     return y, page_number
 
 
-def pdf_section_title(pdf: canvas.Canvas, title: str, x: float, y: float):
+def pdf_section_title(pdf: "canvas.Canvas", title: str, x: float, y: float):
     pdf.setFillColor(colors.HexColor("#0F172A"))
     pdf.setFont("Helvetica-Bold", 16)
     pdf.drawString(x, y, title)
@@ -1997,7 +2004,7 @@ def pdf_section_title(pdf: canvas.Canvas, title: str, x: float, y: float):
 
 
 def pdf_round_box(
-    pdf: canvas.Canvas,
+    pdf: "canvas.Canvas",
     x: float,
     y_top: float,
     width: float,
@@ -2013,7 +2020,7 @@ def pdf_round_box(
     pdf.setStrokeColor(colors.black)
 
 
-def draw_metric_card(pdf: canvas.Canvas, x: float, top_y: float, w: float, h: float, label: str, value: str, hint: str | None = None):
+def draw_metric_card(pdf: "canvas.Canvas", x: float, top_y: float, w: float, h: float, label: str, value: str, hint: str | None = None):
     pdf_round_box(
         pdf,
         x,
@@ -2041,17 +2048,22 @@ def draw_metric_card(pdf: canvas.Canvas, x: float, top_y: float, w: float, h: fl
 
 
 def draw_label_value_box(
-    pdf: canvas.Canvas,
+    pdf: "canvas.Canvas",
     x: float,
     top_y: float,
     w: float,
     h: float,
     label: str,
     value: str,
-    fill_color=colors.HexColor("#F8FAFC"),
-    stroke_color=colors.HexColor("#E2E8F0"),
+    fill_color=None,
+    stroke_color=None,
     value_font_size: int = 10,
 ):
+    _load_claim_pdf_runtime()
+    if fill_color is None:
+        fill_color = colors.HexColor("#F8FAFC")
+    if stroke_color is None:
+        stroke_color = colors.HexColor("#E2E8F0")
     pdf_round_box(pdf, x, top_y, w, h, fill_color, stroke_color, radius=12)
     pdf.setFillColor(colors.HexColor("#64748B"))
     pdf.setFont("Helvetica", 10)
@@ -2072,7 +2084,7 @@ def draw_label_value_box(
     pdf.setFillColor(colors.black)
 
 
-def draw_kv_pair(pdf: canvas.Canvas, x: float, y: float, label: str, value: str):
+def draw_kv_pair(pdf: "canvas.Canvas", x: float, y: float, label: str, value: str):
     pdf.setFillColor(colors.HexColor("#64748B"))
     pdf.setFont("Helvetica", 9)
     pdf.drawString(x, y, label)
@@ -2092,7 +2104,7 @@ def draw_kv_pair(pdf: canvas.Canvas, x: float, y: float, label: str, value: str)
     pdf.setFillColor(colors.black)
 
 
-def draw_hash_block(pdf: canvas.Canvas, x: float, y_top: float, width: float, label: str, value: str):
+def draw_hash_block(pdf: "canvas.Canvas", x: float, y_top: float, width: float, label: str, value: str):
     pdf.setFillColor(colors.HexColor("#64748B"))
     pdf.setFont("Helvetica", 10)
     pdf.drawString(x, y_top, label)
@@ -2117,7 +2129,7 @@ def draw_hash_block(pdf: canvas.Canvas, x: float, y_top: float, width: float, la
 
 
 def draw_equity_curve_preview(
-    pdf: canvas.Canvas,
+    pdf: "canvas.Canvas",
     x: float,
     top_y: float,
     width: float,
@@ -2316,7 +2328,7 @@ def draw_equity_curve_preview(
 
 
 def draw_table_header(
-    pdf: canvas.Canvas,
+    pdf: "canvas.Canvas",
     x: float,
     y: float,
     headers: list[tuple[float, str]],
@@ -2338,7 +2350,7 @@ def draw_table_header(
     return y - 22
 
 
-def draw_light_note_box(pdf: canvas.Canvas, x: float, y_top: float, width: float, text: str, height: float = 44):
+def draw_light_note_box(pdf: "canvas.Canvas", x: float, y_top: float, width: float, text: str, height: float = 44):
     pdf_round_box(
         pdf,
         x,
@@ -2365,7 +2377,7 @@ def draw_light_note_box(pdf: canvas.Canvas, x: float, y_top: float, width: float
 
 
 def draw_dynamic_note_box(
-    pdf: canvas.Canvas,
+    pdf: "canvas.Canvas",
     x: float,
     y_top: float,
     width: float,
@@ -3521,6 +3533,7 @@ def download_internal_claim_report(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+
     schema = db.query(ClaimSchema).filter(ClaimSchema.id == claim_schema_id).first()
     if not schema:
         raise HTTPException(status_code=404, detail="Claim schema not found")
@@ -3551,6 +3564,8 @@ def download_internal_claim_report(
         f"/public/verify/{claim_hash}"
     )
 
+    from app.services.pdf.claim_report.claim_report_pdf_service import build_claim_report_pdf
+
     pdf_buffer, filename = build_claim_report_pdf(
         db=db,
         schema=schema,
@@ -3566,6 +3581,7 @@ def download_internal_claim_report(
 
 @router.get("/public/claim-schemas/{claim_schema_id}/claim-report/download")
 def download_public_claim_report(claim_schema_id: int, db: Session = Depends(get_db)):
+
     schema = db.query(ClaimSchema).filter(ClaimSchema.id == claim_schema_id).first()
     if not schema:
         raise HTTPException(status_code=404, detail="Claim schema not found")
@@ -3575,6 +3591,8 @@ def download_public_claim_report(claim_schema_id: int, db: Session = Depends(get
     verification_url = (
         f"/public/verify/{compute_claim_hash(schema)}"
     )
+
+    from app.services.pdf.claim_report.claim_report_pdf_service import build_claim_report_pdf
 
     pdf_buffer, filename = build_claim_report_pdf(
         db=db,
@@ -3994,6 +4012,9 @@ def download_claim_pdf(
         "trade_count": len(trades),
         "net_pnl": sum([t.net_pnl or 0 for t in trades]),
     }
+
+    _load_claim_pdf_runtime()
+    from app.services.report_service import build_claim_pdf
 
     buffer = build_claim_pdf(schema, metrics)
 

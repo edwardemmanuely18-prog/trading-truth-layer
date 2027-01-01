@@ -50,45 +50,110 @@ from fastapi.responses import (
     StreamingResponse,
 )
 
-from app.services.pdf.due_diligence_pdf_service import (
-    build_due_diligence_pdf,
-)
+from typing import Any
 
-from app.services.pdf.verification_pdf_service import (
-    build_verification_pdf,
-)
 
-from app.services.pdf.audit_pdf_service import (
-    build_audit_pdf,
-)
+def _call_pdf_generator(
+    module_path: str,
+    function_name: str,
+    *args: Any,
+    **kwargs: Any,
+) -> Any:
+    """Load a PDF generator only when a PDF download/view is requested."""
+    from importlib import import_module
 
-from app.services.pdf.allocator_pdf_service import (
-    build_allocator_pdf,
-)
+    generator = getattr(import_module(module_path), function_name)
+    return generator(*args, **kwargs)
 
-from app.services.pdf.investigation_pdf_service import (
-    build_investigation_pdf,
-)
 
-from app.services.pdf.executive_pdf_service import (
-    build_executive_pdf,
-)
+def build_due_diligence_pdf(*args: Any, **kwargs: Any) -> Any:
+    return _call_pdf_generator(
+        "app.services.pdf.due_diligence_pdf_service",
+        "build_due_diligence_pdf",
+        *args,
+        **kwargs,
+    )
 
-from app.services.pdf.guidebooks.volume_1.volume_1_pdf_service import (
-    generate_volume_1_pdf,
-)
 
-from app.services.pdf.guidebooks.volume_2.volume_2_pdf_service import (
-    generate_volume_2_pdf,
-)
+def build_verification_pdf(*args: Any, **kwargs: Any) -> Any:
+    return _call_pdf_generator(
+        "app.services.pdf.verification_pdf_service",
+        "build_verification_pdf",
+        *args,
+        **kwargs,
+    )
 
-from app.services.pdf.guidebooks.volume_3.volume_3_pdf_service import (
-    generate_volume_3_pdf,
-)
 
-from app.services.pdf.guidebooks.volume_4.volume_4_pdf_service import (
-    generate_volume_4_pdf,
-)
+def build_audit_pdf(*args: Any, **kwargs: Any) -> Any:
+    return _call_pdf_generator(
+        "app.services.pdf.audit_pdf_service",
+        "build_audit_pdf",
+        *args,
+        **kwargs,
+    )
+
+
+def build_allocator_pdf(*args: Any, **kwargs: Any) -> Any:
+    return _call_pdf_generator(
+        "app.services.pdf.allocator_pdf_service",
+        "build_allocator_pdf",
+        *args,
+        **kwargs,
+    )
+
+
+def build_investigation_pdf(*args: Any, **kwargs: Any) -> Any:
+    return _call_pdf_generator(
+        "app.services.pdf.investigation_pdf_service",
+        "build_investigation_pdf",
+        *args,
+        **kwargs,
+    )
+
+
+def build_executive_pdf(*args: Any, **kwargs: Any) -> Any:
+    return _call_pdf_generator(
+        "app.services.pdf.executive_pdf_service",
+        "build_executive_pdf",
+        *args,
+        **kwargs,
+    )
+
+
+def generate_volume_1_pdf(*args: Any, **kwargs: Any) -> Any:
+    return _call_pdf_generator(
+        "app.services.pdf.guidebooks.volume_1.volume_1_pdf_service",
+        "generate_volume_1_pdf",
+        *args,
+        **kwargs,
+    )
+
+
+def generate_volume_2_pdf(*args: Any, **kwargs: Any) -> Any:
+    return _call_pdf_generator(
+        "app.services.pdf.guidebooks.volume_2.volume_2_pdf_service",
+        "generate_volume_2_pdf",
+        *args,
+        **kwargs,
+    )
+
+
+def generate_volume_3_pdf(*args: Any, **kwargs: Any) -> Any:
+    return _call_pdf_generator(
+        "app.services.pdf.guidebooks.volume_3.volume_3_pdf_service",
+        "generate_volume_3_pdf",
+        *args,
+        **kwargs,
+    )
+
+
+def generate_volume_4_pdf(*args: Any, **kwargs: Any) -> Any:
+    return _call_pdf_generator(
+        "app.services.pdf.guidebooks.volume_4.volume_4_pdf_service",
+        "generate_volume_4_pdf",
+        *args,
+        **kwargs,
+    )
 
 
 router = APIRouter(

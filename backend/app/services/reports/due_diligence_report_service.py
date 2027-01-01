@@ -22,10 +22,6 @@ from app.services.integrity.integrity_dashboard_service import (
     build_integrity_dashboard,
 )
 
-from app.api.routes.claim_schemas import (
-    build_public_trust_profile_for_workspace,
-)
-
 
 def build_due_diligence_report_payload(
     workspace_id: int,
@@ -79,6 +75,10 @@ def build_due_diligence_report_payload(
         )
         .all()
     )
+
+    # The helper lives in a broad API route module that also owns PDF
+    # endpoints. Resolve it only when this JSON report payload is requested.
+    from app.api.routes.claim_schemas import build_public_trust_profile_for_workspace
 
     trust_profile = (
         build_public_trust_profile_for_workspace(
