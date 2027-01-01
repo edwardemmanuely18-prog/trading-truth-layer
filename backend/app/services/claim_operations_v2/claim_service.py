@@ -11999,7 +11999,7 @@ def _estimate_object_graph_size_bytes(
     value: Any,
     *,
     max_bytes: int,
-    max_objects: int = 100_000,
+    max_objects: int = 16_384,
 ) -> int:
     """Conservatively estimate a Python object graph, stopping at the byte budget.
 
