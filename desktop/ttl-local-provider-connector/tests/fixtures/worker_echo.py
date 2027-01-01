@@ -14,16 +14,16 @@ mode = parameters.get("mode")
 if mode == "sleep":
     time.sleep(float(parameters.get("seconds", 5)))
 elif mode == "stderr":
-    sys.stderr.write("diagnostic contains TOKEN=never-forward-this-value\\n")
+    sys.stderr.write("diagnostic contains TOKEN=never-forward-this-value\n")
     sys.stderr.flush()
 elif mode == "no-response":
     raise SystemExit(0)
 elif mode == "malformed":
-    sys.stdout.buffer.write(b"not-json\\n")
+    sys.stdout.buffer.write(b"not-json\n")
     sys.stdout.buffer.flush()
     raise SystemExit(0)
 elif mode == "oversized-response":
-    sys.stdout.buffer.write(b"x" * (300 * 1024) + b"\\n")
+    sys.stdout.buffer.write(b"x" * (300 * 1024) + b"\n")
     sys.stdout.buffer.flush()
     raise SystemExit(0)
 
@@ -45,7 +45,7 @@ response = {
     "error_code": None,
     "result": {"credential_refs_seen": request.get("credential_refs", [])},
 }
-encoded = json.dumps(response, separators=(",", ":")).encode("utf-8") + b"\\n"
+encoded = json.dumps(response, separators=(",", ":")).encode("utf-8") + b"\n"
 sys.stdout.buffer.write(encoded)
 sys.stdout.buffer.flush()
 
