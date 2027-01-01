@@ -204,10 +204,21 @@ class GatewayEngine(AcquisitionEngine):
         ).strip().lower()
 
         registered_key = self.registry.registered_key(normalized_name)
-        self.registry.unregister(normalized_name)
         if registered_key is not None:
-            self.providers.pop(registered_key, None)
-        self.providers.pop(normalized_name, None)
+            # The engine map is keyed by the adapter's provider_name, whereas
+            # the descriptor registry may use a display label. Resolve every
+            # map key before removing the canonical registry entry so alias
+            # unregister cannot leave an orphaned provider in synchronize_all.
+            provider_keys = [
+                key
+                for key in self.providers
+                if self.registry.registered_key(key) == registered_key
+            ]
+            self.registry.unregister(normalized_name)
+            for key in provider_keys:
+                self.providers.pop(key, None)
+        else:
+            self.providers.pop(normalized_name, None)
 
     # ------------------------------------------------------------------
     # Discovery
