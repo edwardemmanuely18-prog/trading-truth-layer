@@ -248,7 +248,7 @@ def build_settings_overview(
             "regional_reporting": "operational",
             "public_trust_preferences": "partial",
             "notifications": "operational",
-            "data_governance": "partial",
+            "data_governance": "operational",
             "workspace_lifecycle": "operational",
         },
         "configuration": {
@@ -259,7 +259,7 @@ def build_settings_overview(
             ),
             "public_trust_preferences": "ptl_read_only_subject_and_draft_overview_preferences_not_yet_configurable",
             "notifications": "configured" if notification_policy_configured else "defaults_active",
-            "data_governance": "registry_and_draft_retention_policies",
+            "data_governance": "retention_legal_hold_archival_and_controlled_disposition_fail_closed_no_source_adapter_enabled",
             "workspace_lifecycle": "controlled_operations_with_decommission_safety_gates",
         },
     }
