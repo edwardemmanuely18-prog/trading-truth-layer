@@ -441,6 +441,7 @@ def _parse_source_metric(
         source_input_refs=source_input_refs,
         source_schema_version=str(item.get("source_schema_version") or "") or None,
         source_system_id=system_key,
+        source_adapter_family="INSTITUTIONAL_SOURCE_ADAPTER",
         source_profile_id=proof_profile_id,
         source_evidence_profile_version=proof_profile_version,
         source_adapter_ref=proof_adapter_ref,
