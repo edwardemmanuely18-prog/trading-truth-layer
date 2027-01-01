@@ -259,7 +259,7 @@ class GatewayProviderRegistry:
         Determine whether a provider is registered.
         """
 
-        return str(provider_name).strip().lower() in self._providers
+        return self._resolve_key(provider_name) is not None
 
     def count(self) -> int:
         """
