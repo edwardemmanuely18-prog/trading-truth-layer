@@ -28,6 +28,7 @@ from typing import List
 from typing import Optional
 
 from .connectors import FinancialConnector
+from ..provider_identity import resolve_provider_identity
 
 
 # ============================================================================
