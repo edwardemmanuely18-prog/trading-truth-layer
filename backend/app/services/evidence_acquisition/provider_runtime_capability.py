@@ -149,6 +149,47 @@ def load_provider_runtime_capability_catalogue() -> dict[str, Any]:
         if any(value not in CAPABILITY_STATES for value in capabilities.values()):
             raise RuntimeError(f"Unknown capability state in provider {provider_id!r}.")
 
+        engine_contract = (payload.get("engines") or {}).get(engine_id) or {}
+        required_capabilities = engine_contract.get("required_capabilities") or []
+        capability_owners = engine_contract.get("capability_owners") or {}
+        if set(capability_owners) != set(required_capabilities):
+            raise RuntimeError(
+                f"Capability ownership does not match required capabilities for engine {engine_id!r}."
+            )
+        if any(owner not in payload.get("capability_owner_kinds", []) for owner in capability_owners.values()):
+            raise RuntimeError(f"Unknown capability owner kind for engine {engine_id!r}.")
+        implementations = entry.get("capability_implementation")
+        if not isinstance(implementations, dict):
+            raise RuntimeError(f"Capability implementation ownership is missing for {provider_id!r}.")
+        for capability in required_capabilities:
+            implementation = implementations.get(capability)
+            if not isinstance(implementation, dict):
+                raise RuntimeError(
+                    f"Capability implementation is missing for {provider_id!r}: {capability}"
+                )
+            if implementation.get("state") != capabilities.get(capability):
+                raise RuntimeError(
+                    f"Capability state mismatch for {provider_id!r}: {capability}"
+                )
+            if implementation.get("owner") != capability_owners.get(capability):
+                raise RuntimeError(
+                    f"Capability owner mismatch for {provider_id!r}: {capability}"
+                )
+            implementation_evidence = implementation.get("verification_evidence") or []
+            if not isinstance(implementation_evidence, list):
+                raise RuntimeError(
+                    f"Capability verification evidence must be a list: {provider_id!r}/{capability}"
+                )
+            for evidence_path in implementation_evidence:
+                if not (root / str(evidence_path)).is_file():
+                    raise RuntimeError(
+                        f"Capability evidence is missing for {provider_id!r}/{capability}: {evidence_path}"
+                    )
+            if capabilities.get(capability) == "implemented" and not implementation_evidence:
+                raise RuntimeError(
+                    f"Implemented capability requires evidence: {provider_id!r}/{capability}"
+                )
+
         verification = entry.get("verification") or {}
         verification_status = verification.get("status")
         if verification_status not in VERIFICATION_STATES:
