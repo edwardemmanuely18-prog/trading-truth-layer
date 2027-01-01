@@ -19,7 +19,7 @@ It only exposes registered V2 evidence to API consumers.
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timezone
+from datetime import datetime, timezone
 from math import ceil
 from time import perf_counter
 from typing import Any, Iterable, Iterator, Mapping
@@ -61,77 +61,6 @@ def _serialize_utc_timestamp(
             "Z",
         )
     )
-
-
-def _scope_period_value(scope: Any, name: str) -> Any:
-    if isinstance(scope, Mapping):
-        return scope.get(name)
-    return getattr(scope, name, None) if scope is not None else None
-
-
-def _parse_registered_at_bound(value: Any, *, upper: bool, field_name: str) -> datetime | None:
-    """Normalize a ClaimScope period boundary to an inclusive UTC instant.
-
-    Date-only boundaries cover the complete UTC calendar day. Explicit ISO-8601
-    offsets are respected. Naive datetime boundaries are interpreted as UTC,
-    matching the Evidence Registry's canonical ``registered_at`` contract.
-    Invalid non-empty values raise instead of silently widening the query.
-    """
-    if value is None:
-        return None
-
-    calendar_date: date | None = None
-    parsed: datetime | None = None
-
-    if isinstance(value, datetime):
-        parsed = value
-    elif isinstance(value, date):
-        calendar_date = value
-    else:
-        rendered = str(value).strip()
-        if not rendered:
-            return None
-        if len(rendered) == 10:
-            try:
-                calendar_date = date.fromisoformat(rendered)
-            except ValueError:
-                calendar_date = None
-        if calendar_date is None:
-            try:
-                parsed = datetime.fromisoformat(rendered.replace("Z", "+00:00"))
-            except ValueError as exc:
-                raise ValueError(
-                    f"Claim scope {field_name} must be a valid ISO-8601 date or timestamp."
-                ) from exc
-
-    if calendar_date is not None:
-        return datetime.combine(
-            calendar_date,
-            time.max if upper else time.min,
-            tzinfo=timezone.utc,
-        )
-
-    assert parsed is not None
-    if parsed.tzinfo is None or parsed.utcoffset() is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
-
-
-def _registered_at_scope_bounds(scope: Any) -> tuple[datetime | None, datetime | None]:
-    """Return inclusive UTC registration-time bounds from a canonical ClaimScope."""
-    start = _parse_registered_at_bound(
-        _scope_period_value(scope, "period_start"),
-        upper=False,
-        field_name="period_start",
-    )
-    end = _parse_registered_at_bound(
-        _scope_period_value(scope, "period_end"),
-        upper=True,
-        field_name="period_end",
-    )
-    if start is not None and end is not None and start > end:
-        raise ValueError("Claim scope period_start must not be later than period_end.")
-    return start, end
 
 
 def _mapping(value: Any) -> dict[str, Any]:
@@ -1353,12 +1282,12 @@ def get_v2_claim_registry_context(
     Return the canonical V2 Evidence Registry context for one claim.
 
     The registry remains read-only and does not perform claim eligibility,
-    TPS calculation, or TVS verification. It does, however, enforce the
-    *query boundary* for materialization by retrieving only the evidence
-    classes required by the requested claim. The canonical ClaimScope
-    registration period is also enforced by persistence before rows are
-    hydrated; remaining account/entity/source requirement matching stays
-    downstream in ``evidence_eligibility``.
+    TPS calculation, or TVS verification. It enforces the materialization
+    query boundary by retrieving only the evidence classes required by the
+    requested claim. ClaimScope periods describe the underlying evidence
+    observation window, not when a record was registered. Temporal matching
+    therefore remains downstream in ``evidence_eligibility``; registered_at
+    is retained as provenance and is never used as a substitute event time.
 
     ``required_evidence_types`` is the canonical argument. ``evidence_types``
     is accepted as a compatibility alias for older callers.
@@ -1392,7 +1321,13 @@ def get_v2_claim_registry_context(
             "required_evidence_type."
         )
 
-    registered_at_start, registered_at_end = _registered_at_scope_bounds(scope)
+    # Do not use ClaimScope.period_start/period_end as Registry registered_at
+    # filters. registered_at is ingestion/registration time; evidence observed
+    # inside the claim period may have been registered before or after it.
+    # The evidence eligibility resolver applies the authored temporal window to
+    # the actual evidence event timestamps after this type-bounded, streamed read.
+    registered_at_start = None
+    registered_at_end = None
 
     record_iterator = _iter_claim_workspace_records(
         workspace_id,
@@ -1577,11 +1512,14 @@ def get_v2_claim_registry_context(
             "claim_type": claim_type_value,
             "required_evidence_types": tuple(normalized_types),
             "declared_scope": scope_metadata,
-            "query_mode": (
-                "CLAIM_SCOPED_EVIDENCE_TYPES_AND_REGISTERED_AT_PERIOD"
-                if registered_at_start is not None or registered_at_end is not None
-                else "CLAIM_SCOPED_EVIDENCE_TYPES"
+            "query_mode": "CLAIM_SCOPED_EVIDENCE_TYPES",
+            "temporal_scope_enforcement": (
+                "DOWNSTREAM_EVIDENCE_EVENT_TIME"
+                if scope_metadata
+                and (scope_metadata.get("period_start") or scope_metadata.get("period_end"))
+                else "DOWNSTREAM_CLAIM_SCOPE_MATCHING"
             ),
+            "registered_at_used_as_event_time": False,
             "observed_scope_source": "MATERIALIZED_REGISTRY_RECORDS",
             "reconciliation_status": explicit_reconciliation_status,
         },

@@ -1192,6 +1192,40 @@ class ClaimMaterializationService:
         )
         version_number = self._require_version(claim)
 
+        # Registry retrieval and Eligibility must operate on the same effective
+        # requirement contract. The saved claim-specific profile can contain
+        # approved source classes that are broader than CLAIM_EVIDENCE_MATRIX.
+        requirement_profile = self._requirement_profile_for_claim(claim)
+        registry_requirements, registry_requirement_profile_id = (
+            self._registry_requirements_for_claim(
+                claim_type=resolved_claim_type,
+                scope=resolved_scope,
+                requirement_profile=requirement_profile,
+            )
+        )
+        semantic_required_types, registry_query_types = (
+            self._registry_query_evidence_types(
+                resolved_claim_type,
+                registry_requirements,
+            )
+        )
+        expected_requirement_types = set(semantic_required_types)
+        expected_registry_query_types = set(registry_query_types)
+        print(
+            "[UCS DEBUG][MATERIALIZE][REGISTRY_REQUIREMENT_PROFILE]",
+            {
+                "workspace_id": workspace_id,
+                "claim_id": claim_id,
+                "version_number": version_number,
+                "claim_type": resolved_claim_type.value,
+                "profile_id": registry_requirement_profile_id,
+                "requirement_count": len(registry_requirements),
+                "semantic_type_count": len(semantic_required_types),
+                "raw_registry_type_count": len(registry_query_types),
+            },
+            flush=True,
+        )
+
         print("[UCS DEBUG][MATERIALIZE][CONTEXT]", {"workspace_id": workspace_id, "claim_id": claim_id, "version_number": version_number, "claim_type": resolved_claim_type.value}, flush=True)
 
         phase_started = perf_counter()
@@ -1226,6 +1260,7 @@ class ClaimMaterializationService:
                     version_number=version_number,
                     claim_type=resolved_claim_type,
                     scope=resolved_scope,
+                    registry_requirements=registry_requirements,
                     preserve_order=False,
                 )
             finally:
@@ -1309,37 +1344,9 @@ class ClaimMaterializationService:
         # query is claim-scoped to source/Registry evidence only; CNS/TPS/DAS/
         # Evidence Reasoning/TVS outputs and CROSS_PILLAR claim state are supplied
         # through their owning downstream boundaries.
-        expected_requirement_types = {
-            str(
-                getattr(
-                    requirement.evidence_type,
-                    "value",
-                    requirement.evidence_type,
-                )
-            ).strip().upper()
-            for requirement in CLAIM_EVIDENCE_MATRIX.get(
-                resolved_claim_type,
-                (),
-            )
-            if requirement.evidence_type
-            and getattr(requirement, "origin", None) in {
-                # Only source/Registry evidence is queried from the Evidence
-                # Registry. CROSS_PILLAR claim state and SUBSYSTEM_DERIVED
-                # outputs are supplied by their owning downstream boundaries.
-                # They must never be converted into Registry query types.
-                EvidenceOrigin.ACQUISITION,
-                EvidenceOrigin.REGISTRY_DERIVED,
-            }
-        }
-        expected_registry_query_types = {
-            raw_type
-            for semantic_type in expected_requirement_types
-            for raw_type in (
-                raw_evidence_types_for_semantic_type(semantic_type)
-                or (semantic_type,)
-            )
-        }
-
+        # Reuse the effective requirement profile that already constrained the
+        # Registry query. The progress/diagnostic type universe must not diverge
+        # from the source evidence universe that was actually retrieved.
         returned_registry_types: set[str] = set()
         if isinstance(registry_context, Mapping):
             raw_evidence = registry_context.get(
@@ -1807,6 +1814,7 @@ class ClaimMaterializationService:
             scope=resolved_scope,
             registry_context=registry_context,
             progress_callback=progress_callback,
+            requirement_profile=requirement_profile,
             release_unmapped_evidence=release_unmapped_evidence,
             retain_detail_payloads=retain_evidence_details,
         )
@@ -5506,6 +5514,7 @@ class ClaimMaterializationService:
         scope: ClaimScope,
         registry_context: Any,
         progress_callback: Callable[[Mapping[str, Any]], None] | None = None,
+        requirement_profile: Any | None = None,
         release_unmapped_evidence: bool = False,
         retain_detail_payloads: bool = True,
     ) -> Any:
@@ -5543,15 +5552,19 @@ class ClaimMaterializationService:
             supports_retain_details = False
 
         if supports_profile:
-            # Prefer the requirement profile persisted on the existing claim.
-            # Only build the canonical fallback when an adapter accepts the
-            # profile but the persisted specification does not contain one.
-            specification = getattr(claim, "specification", None)
-            requirement_profile = getattr(specification, "evidence_requirements", None)
+            # Reuse the exact contract that was used for Registry retrieval.
+            # This prevents the query and eligibility stages from drifting.
             if requirement_profile is None:
-                builder = globals().get("ClaimContextBuilder")
-                if builder is not None:
-                    requirement_profile = builder.from_existing_claim(claim).evidence_requirements
+                specification = getattr(claim, "specification", None)
+                requirement_profile = getattr(
+                    specification,
+                    "evidence_requirements",
+                    None,
+                )
+                if requirement_profile is None:
+                    requirement_profile = ClaimContextBuilder.from_existing_claim(
+                        claim
+                    ).evidence_requirements
             kwargs["requirement_profile"] = requirement_profile
 
         temporal_scope: Mapping[str, Any] | None = None
@@ -6038,6 +6051,95 @@ class ClaimMaterializationService:
         return result
 
     @staticmethod
+    def _requirement_profile_for_claim(claim: Any) -> Any | None:
+        """Return the saved claim-specific requirement profile when available."""
+        specification = getattr(claim, "specification", None)
+        requirement_profile = getattr(specification, "evidence_requirements", None)
+        if requirement_profile is None:
+            requirement_profile = ClaimContextBuilder.from_existing_claim(
+                claim
+            ).evidence_requirements
+        return requirement_profile
+
+    def _registry_requirements_for_claim(
+        self,
+        *,
+        claim_type: ClaimType,
+        scope: ClaimScope,
+        requirement_profile: Any | None,
+    ) -> tuple[tuple[Any, ...], str]:
+        """Resolve the effective requirements used by claim-scoped eligibility."""
+        resolve_requirements = getattr(
+            self.eligibility_resolver,
+            "_requirements_for_claim_scope",
+            None,
+        )
+        if callable(resolve_requirements):
+            requirements, _mapping_rules, profile_id = resolve_requirements(
+                claim_type=claim_type,
+                scope=scope,
+                requirement_profile=requirement_profile,
+            )
+            return tuple(requirements), str(profile_id or "UNSPECIFIED")
+
+        # Compatibility for lightweight test/custom resolver adapters. Prefer
+        # the saved requirement profile and use the static matrix only when no
+        # persisted contract is available.
+        raw_requirements = (
+            requirement_profile.get("requirements", ())
+            if isinstance(requirement_profile, Mapping)
+            else getattr(requirement_profile, "requirements", ())
+        )
+        if isinstance(raw_requirements, (tuple, list)) and raw_requirements:
+            return tuple(raw_requirements), "SAVED_CLAIM_REQUIREMENT_PROFILE_COMPATIBILITY"
+        return tuple(CLAIM_EVIDENCE_MATRIX.get(claim_type, ())), "CANONICAL_MATRIX_FALLBACK"
+
+    @staticmethod
+    def _registry_query_evidence_types(
+        claim_type: ClaimType,
+        requirements: Sequence[Any] | None = None,
+    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """Build an evidence-type filter from the effective claim contract.
+
+        This filter selects source/Registry classes only. Record volume is not
+        capped here; the persistence adapter streams the matching set through
+        bounded keyset pages.
+        """
+        effective_requirements = (
+            tuple(requirements)
+            if requirements is not None
+            else tuple(CLAIM_EVIDENCE_MATRIX.get(claim_type, ()))
+        )
+        semantic_types: set[str] = set()
+        for requirement in effective_requirements:
+            evidence_type = (
+                requirement.get("evidence_type")
+                if isinstance(requirement, Mapping)
+                else getattr(requirement, "evidence_type", None)
+            )
+            origin = (
+                requirement.get("origin")
+                if isinstance(requirement, Mapping)
+                else getattr(requirement, "origin", None)
+            )
+            evidence_type = str(
+                getattr(evidence_type, "value", evidence_type) or ""
+            ).strip().upper()
+            origin = str(getattr(origin, "value", origin) or "").strip().upper()
+            if evidence_type and origin in {"ACQUISITION", "REGISTRY_DERIVED"}:
+                semantic_types.add(evidence_type)
+
+        raw_types = {
+            raw_type
+            for semantic_type in semantic_types
+            for raw_type in (
+                raw_evidence_types_for_semantic_type(semantic_type)
+                or (semantic_type,)
+            )
+        }
+        return tuple(sorted(semantic_types)), tuple(sorted(raw_types))
+
+    @staticmethod
     def _load_registry_context(
         *,
         workspace_id: int,
@@ -6045,40 +6147,16 @@ class ClaimMaterializationService:
         version_number: int,
         claim_type: ClaimType,
         scope: ClaimScope,
+        registry_requirements: Sequence[Any] | None = None,
         preserve_order: bool = True,
     ) -> Any:
         """Load exactly the Registry context for one claim/version boundary."""
         loader = get_v2_claim_registry_context
         parameters = inspect.signature(loader).parameters
-        semantic_required_types = tuple(
-            sorted(
-                {
-                    str(
-                        getattr(
-                            getattr(req, "evidence_type", None),
-                            "value",
-                            getattr(req, "evidence_type", ""),
-                        )
-                    ).strip().upper()
-                    for req in CLAIM_EVIDENCE_MATRIX.get(claim_type, ())
-                    if getattr(req, "evidence_type", None)
-                    and getattr(req, "origin", None) in {
-                        EvidenceOrigin.ACQUISITION,
-                        EvidenceOrigin.REGISTRY_DERIVED,
-                    }
-                }
-            )
-        )
-        required_types = tuple(
-            sorted(
-                {
-                    raw_type
-                    for semantic_type in semantic_required_types
-                    for raw_type in (
-                        raw_evidence_types_for_semantic_type(semantic_type)
-                        or (semantic_type,)
-                    )
-                }
+        semantic_required_types, required_types = (
+            ClaimMaterializationService._registry_query_evidence_types(
+                claim_type,
+                registry_requirements,
             )
         )
 
