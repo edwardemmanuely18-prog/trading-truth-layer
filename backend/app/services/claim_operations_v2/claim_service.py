@@ -4184,10 +4184,26 @@ class SQLAlchemyUCSApplicationPersistence:
             trust_projection["source_metric_inventory"],
             jsonb_empty_object,
         )
-        projected_inventory_preview = compact_array_object(
+        projected_items = bounded_array(projected_inventory["items"], 20)
+        projected_items_returned = array_count(projected_items)
+        projected_items_total = array_count(projected_inventory["items"])
+        projected_inventory_preview = merge_object(
             projected_inventory,
-            "items",
-            20,
+            {
+                "items": projected_items,
+                # Preserve the authoritative full-inventory total already supplied
+                # by the governed TI projection (480 in the current claim).
+                "items_returned": func.to_jsonb(projected_items_returned),
+                "items_truncated": func.to_jsonb(
+                    or_(
+                        func.coalesce(
+                            projected_inventory["items_truncated"].as_boolean(),
+                            literal(False),
+                        ),
+                        projected_items_total > projected_items_returned,
+                    )
+                ),
+            },
         )
         raw_inventory_preview = compact_array_object(
             raw_inventory,
