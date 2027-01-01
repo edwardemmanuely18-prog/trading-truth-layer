@@ -240,10 +240,9 @@ class UCSRequirementMapping:
             raise UCSRequirementMappingError("accepted source_metric_keys must be a subset of canonical source_metric_keys")
         if Pillar.TRUST_INTELLIGENCE in self.pillar_refs:
             raise UCSRequirementMappingError("IEC mappings cannot acquire raw evidence for TRUST_INTELLIGENCE")
-        if _semantic(self.semantic_evidence_type) == "source_metric" and policy != MetricPolicy.SOURCE_METRIC_ACCEPTABLE:
-            raise UCSRequirementMappingError("source_metric semantic requires SOURCE_METRIC_ACCEPTABLE policy")
-        if policy == MetricPolicy.SOURCE_METRIC_ACCEPTABLE and _semantic(self.semantic_evidence_type) != "source_metric":
-            raise UCSRequirementMappingError("SOURCE_METRIC_ACCEPTABLE requires canonical source_metric semantic")
+        # Proof kind is independent of the canonical semantic label. A
+        # claim-specific approved source metric may establish e.g. a valuation
+        # requirement without changing the canonical target into SOURCE_METRIC.
         object.__setattr__(self, "source_engines", _tuple_tokens(self.source_engines))
         adapter_families = _tuple_tokens(self.source_adapter_families)
         object.__setattr__(self, "source_adapter_families", adapter_families)
@@ -530,13 +529,41 @@ class UCSRequirementMappingRegistry:
 
     @staticmethod
     def _metric_policy_compatible(requirement: Any, entry: UCSRequirementMapping) -> bool:
-        semantic = _semantic(getattr(requirement, "evidence_type", ""))
-        canonical_keys = _tuple_tokens(getattr(requirement, "source_metric_keys", ()), lower=True)
-        if entry.source_metric_policy == MetricPolicy.SOURCE_METRIC_ACCEPTABLE:
-            return semantic == "source_metric" and bool(canonical_keys) and set(entry.accepted_source_metric_keys) == set(canonical_keys)
-        if entry.source_metric_policy == MetricPolicy.RAW_AND_SOURCE_METRIC:
-            return bool(canonical_keys) and set(entry.accepted_source_metric_keys) == set(canonical_keys)
-        return not entry.accepted_source_metric_keys
+        canonical_keys = _tuple_tokens(
+            getattr(requirement, "source_metric_keys", ()), lower=True
+        )
+        accepted_keys = set(entry.accepted_source_metric_keys)
+        if entry.source_metric_policy == MetricPolicy.RAW_EVIDENCE_REQUIRED:
+            return not accepted_keys
+        if not accepted_keys:
+            return False
+
+        # Use the same exact claim/target policy catalogue as Claim Operations.
+        # This preserves target-specific permissions, profile narrowing and
+        # explicit DISABLED/STRICT_EXPLICIT modes. A metric is never accepted
+        # just because the provider happens to expose it.
+        try:
+            from app.services.claim_operations_v2.requirement_metric_alternative_policy import (
+                resolve_requirement_metric_keys,
+            )
+
+            approved_keys, rule, _permission_source = resolve_requirement_metric_keys(
+                entry.claim_type,
+                entry.semantic_evidence_type,
+                (requirement,),
+                claim_metric_keys=canonical_keys,
+            )
+        except (ImportError, TypeError, ValueError):
+            return False
+        permitted = set(approved_keys)
+        if not rule or not permitted or not accepted_keys.issubset(permitted):
+            return False
+        # Keep the canonical UCS key set bound to the exact profile signature.
+        # The accepted metric keys are a separately approved subset, not a
+        # replacement for the canonical semantic obligation.
+        if entry.source_metric_keys != canonical_keys:
+            return False
+        return True
 
     def resolve(
         self,
