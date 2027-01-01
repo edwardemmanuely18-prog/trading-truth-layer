@@ -130,7 +130,7 @@ BEGIN
        OR p_delivery_id IS NULL
        OR p_provider_message_id IS NULL OR p_provider_message_id !~ '^[A-Za-z0-9._:-]{1,128}$'
        OR p_event_type IS NULL OR p_event_type NOT IN (
-            'email.delivered','email.delivery_delayed','email.bounced','email.complained'
+            'email.delivered','email.delivery_delayed','email.bounced','email.complained','email.suppressed'
        )
        OR p_recipient_sha256 IS NULL OR p_recipient_sha256 !~ '^[0-9a-f]{64}$'
        OR p_payload_sha256 IS NULL OR p_payload_sha256 !~ '^[0-9a-f]{64}$'
@@ -259,7 +259,7 @@ DECLARE
     v_recipient_email text;
     v_recipient_hash text;
 BEGIN
-    IF NEW.channel <> 'EMAIL' OR NEW.delivery_status='SUPPRESSED' THEN
+    IF NEW.channel <> 'EMAIL' OR NEW.delivery_status NOT IN ('PENDING','RETRY_SCHEDULED') THEN
         RETURN NEW;
     END IF;
 
@@ -287,7 +287,7 @@ $ttl_notifications_suppress_new_email$;
 
 REVOKE ALL ON FUNCTION public.ttl_notifications_suppress_new_email_v2() FROM PUBLIC;
 CREATE TRIGGER trg_ttl_notifications_suppress_new_email_v2
-BEFORE INSERT ON public.ttl_notification_delivery_outbox_v2
+BEFORE INSERT OR UPDATE OF delivery_status ON public.ttl_notification_delivery_outbox_v2
 FOR EACH ROW EXECUTE FUNCTION public.ttl_notifications_suppress_new_email_v2();
 
 DO $notifications_033_final_guard$
@@ -307,6 +307,9 @@ BEGIN
         WHERE tgrelid='public.ttl_notification_delivery_outbox_v2'::regclass
           AND tgname='trg_ttl_notifications_suppress_new_email_v2'
           AND NOT tgisinternal
+          AND (tgtype & 2) = 2
+          AND (tgtype & 16) = 16
+          AND (tgtype & 4) = 4
     ) THEN
         RAISE EXCEPTION 'Suppression-on-enqueue trigger missing';
     END IF;
