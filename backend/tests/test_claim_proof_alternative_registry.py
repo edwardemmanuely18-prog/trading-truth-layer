@@ -60,6 +60,7 @@ def _quality(**overrides):
         "independent_source_count": 1,
         "coverage_ratio": 1.0,
         "scope_valid": True,
+        "time_coverage_valid": True,
         "freshness_valid": True,
         "provenance_valid": True,
         "authority_valid": True,
@@ -157,6 +158,29 @@ def test_required_quality_controls_fail_closed_even_when_record_shape_matches():
     assert "EVIDENCE_INTEGRITY_NOT_VALIDATED" in reasons
 
 
+def test_time_coverage_policy_is_mandatory_when_declared():
+    raw = _alternative(
+        "time-bound-raw",
+        time_coverage_policy_ref="VALUATION_PERIOD_V1",
+    )
+    registry = ProofAlternativeRegistry(alternatives=(raw,))
+    common = dict(
+        claim_type="FINANCIAL",
+        target_requirement="PORTFOLIO_VALUATION_ESTABLISHED",
+        observed_record_types=("PORTFOLIO_VALUATION",),
+        observed_fields=("portfolio_id", "valuation_date", "currency", "value"),
+        observed_source_adapter_family="INSTITUTIONAL_SOURCE_ADAPTER",
+        **_quality(),
+    )
+
+    missing_time_coverage = registry.evaluate(**common, time_coverage_valid=False)
+    valid_time_coverage = registry.evaluate(**common, time_coverage_valid=True)
+
+    assert missing_time_coverage.eligible is False
+    assert "TIME_COVERAGE_NOT_VALIDATED" in missing_time_coverage.rejected_alternatives["time-bound-raw"]
+    assert valid_time_coverage.eligible is True
+
+
 def test_source_profile_schema_and_adapter_are_individually_enforced():
     raw = _alternative(
         "source-qualified-raw",
@@ -215,5 +239,17 @@ def test_unapproved_or_mixed_group_versions_fail_closed():
 
     first = _alternative("group-a")
     second = _alternative("group-b", group_id="different-group", source_profile_id="other-profile")
-    with pytest.raises(ProofAlternativeRegistryError, match="cannot be split"):
-        ProofAlternativeRegistry(alternatives=(first, second))
+    registry = ProofAlternativeRegistry(alternatives=(first, second))
+
+    assert registry.group_ids_for("FINANCIAL", "PORTFOLIO_VALUATION_ESTABLISHED") == (
+        "different-group",
+        GROUP_ID,
+    )
+    with pytest.raises(ProofAlternativeRegistryError, match="group_id is required"):
+        registry.alternatives_for("FINANCIAL", "PORTFOLIO_VALUATION_ESTABLISHED")
+    assert registry.alternatives_for(
+        "FINANCIAL", "PORTFOLIO_VALUATION_ESTABLISHED", group_id=GROUP_ID
+    ) == (first,)
+    assert registry.alternatives_for(
+        "FINANCIAL", "PORTFOLIO_VALUATION_ESTABLISHED", group_id="different-group"
+    ) == (second,)
