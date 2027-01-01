@@ -303,6 +303,8 @@ def _parse_source_metric(
     psc_id: str, system_key: str, system_name: str,
     route: AcquisitionRoute, requirement: EvidenceRequirement,
     source_environment: str = "UNKNOWN", source_environment_label: str | None = None,
+    source_profile_id: str | None = None,
+    source_evidence_profile_version: int | None = None,
 ) -> SourceMetric:
     metric_key = str(item["metric_key"]).strip()
     source_metric_id = item.get("source_metric_id")
@@ -368,6 +370,10 @@ def _parse_source_metric(
         "precision": item.get("precision"),
         "limitations": limitations,
     }
+    # Preserve stable metric IDs for legacy sources without evidence profiles.
+    if source_profile_id is not None:
+        metric_material["source_profile_id"] = source_profile_id
+        metric_material["source_evidence_profile_version"] = source_evidence_profile_version
     digest = hashlib.sha256(json.dumps(metric_material, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()
     return SourceMetric(
         metric_id=f"source-metric:{psc_id}:{digest}",
@@ -400,6 +406,8 @@ def _parse_source_metric(
         source_input_refs=source_input_refs,
         source_schema_version=str(item.get("source_schema_version") or "") or None,
         source_system_id=system_key,
+        source_profile_id=source_profile_id,
+        source_evidence_profile_version=source_evidence_profile_version,
         source_native_payload=dict(item.get("source_native_payload") or {}),
         source_environment=source_environment,
         source_environment_label=source_environment_label,
@@ -776,6 +784,11 @@ class InstitutionalSourceAcquisitionHandler:
             )
 
         handler_transform_perf_started = time.perf_counter()
+        expected_schema_version = requirement.source_schema_version
+        if expected_schema_version is not None and str(source_result.schema_version or "").strip() != expected_schema_version:
+            raise ContractValidationError("Institutional source returned a schema version that differs from the approved proof alternative")
+        source_profile_id = requirement.source_profile_id
+        source_evidence_profile_version = route.metadata.get("source_evidence_profile_version")
         records = tuple(source_result.records)
         metric_parse_perf_started = time.perf_counter()
         source_metrics = tuple(
@@ -790,9 +803,19 @@ class InstitutionalSourceAcquisitionHandler:
                 requirement=requirement,
                 source_environment=source_environment,
                 source_environment_label=source_environment_label,
+                source_profile_id=source_profile_id,
+                source_evidence_profile_version=source_evidence_profile_version,
             )
             for item in source_result.source_metrics
         )
+        for metric in source_metrics:
+            if source_profile_id is not None and (
+                metric.source_profile_id != source_profile_id
+                or metric.source_evidence_profile_version != source_evidence_profile_version
+            ):
+                raise ContractValidationError(
+                    "SourceMetric does not match the selected ProviderEvidenceProfile identity and revision"
+                )
         perf_logger.info(
             "TTL_PERF event=source_metric_parse_complete request_id=%s route_id=%s elapsed_ms=%.3f source_metric_count=%d",
             request.request_id, route.route_id,
@@ -839,6 +862,8 @@ class InstitutionalSourceAcquisitionHandler:
                 "connection_id": connection_id,
                 "source_system_id": source_result.system_id,
                 "source_schema_version": source_result.schema_version,
+                "source_profile_id": source_profile_id,
+                "source_evidence_profile_version": source_evidence_profile_version,
                 "acquired_at": self.clock(),
                 "source_environment": source_environment,
                 "source_environment_label": source_environment_label,
@@ -913,6 +938,11 @@ class InstitutionalSourceAcquisitionHandler:
                     raise ContractValidationError("Institutional RawEvidence adapter must preserve the recoverable source-native payload")
                 if str(native_schema or "") != source_result.schema_version:
                     raise ContractValidationError("Institutional RawEvidence adapter must preserve the source schema version")
+                if source_profile_id is not None:
+                    if custom_fields.get("source_profile_id") != source_profile_id:
+                        raise ContractValidationError("Institutional RawEvidence adapter must preserve the selected source profile ID")
+                    if custom_fields.get("source_evidence_profile_version") != source_evidence_profile_version:
+                        raise ContractValidationError("Institutional RawEvidence adapter must preserve the selected source profile version")
                 if str(custom_fields.get("institutional_source_connection_id", "")) != connection_id:
                     raise ContractValidationError("Institutional RawEvidence adapter must preserve the institutional connection reference")
             if seen_native_pairs != {(item["record_type"], item["source_record_id"]) for item in records}:
@@ -967,6 +997,8 @@ class InstitutionalSourceAcquisitionHandler:
                 source_native_metadata={
                     "system_id": source_result.system_id,
                     "schema_version": source_result.schema_version,
+                    "source_profile_id": source_profile_id,
+                    "source_evidence_profile_version": source_evidence_profile_version,
                     "source_record_id": record["source_record_id"],
                     "record_type": record["record_type"],
                     "dispatch_family": AcquisitionDispatchFamily.INSTITUTIONAL_SOURCE_ADAPTER.value,
@@ -997,6 +1029,8 @@ class InstitutionalSourceAcquisitionHandler:
                 source_native_metadata={
                     "system_id": source_result.system_id,
                     "schema_version": source_result.schema_version,
+                    "source_profile_id": metric.source_profile_id,
+                    "source_evidence_profile_version": metric.source_evidence_profile_version,
                     "source_metric_id": metric.source_metric_id,
                     "metric_key": metric.metric_key,
                     "dispatch_family": AcquisitionDispatchFamily.INSTITUTIONAL_SOURCE_ADAPTER.value,
