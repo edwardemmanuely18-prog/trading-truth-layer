@@ -126,7 +126,7 @@ def test_revision_postgresql_insert_uses_per_value_jsonb_serialization():
     _insert_snapshot_revision_postgresql(db, revision)
 
     assert db.flush_count == 1
-    assert "INSERT INTO ucs_claim_snapshot_revisions" in db.statement
+    assert "INSERT INTO public.ucs_claim_snapshot_revisions" in db.statement
     assert "RETURNING recorded_at" in db.statement
     assert revision.recorded_at == recorded_at
 
