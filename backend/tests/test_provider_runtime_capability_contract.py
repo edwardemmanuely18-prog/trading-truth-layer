@@ -19,7 +19,7 @@ from app.services.evidence_acquisition.provider_runtime_capability import (
 def test_capability_contract_matches_all_canonical_provider_and_transport_identities():
     from app.services.evidence_acquisition.provider_identity import load_provider_identity_catalogue
 
-    capability = load_provider_runtime_capability_catalogue()
+    capability = load_provider_runtime_capability_catalogue(validate_evidence_paths=True)
     identity = load_provider_identity_catalogue()
 
     assert capability["contract_id"] == "ttl.provider-runtime-capability"
