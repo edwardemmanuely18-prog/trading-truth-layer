@@ -813,7 +813,10 @@ export default function InternalClaimViewPage() {
   const [planeBLoading, setPlaneBLoading] = useState(false);
   const [planeBSettled, setPlaneBSettled] = useState(false);
   const [planeBError, setPlaneBError] = useState("");
+  // UUID idempotency key used only by safe expired-lease recovery POSTs.
   const materializationRecoveryKeyRef = useRef<string | null>(null);
+  // Separate deduplication identity for the read-only status-recovery effect.
+  const materializationStatusRecoveryKeyRef = useRef<string | null>(null);
   // Live presentation follows the active V2 workspace preference. Snapshot
   // display-time metadata is retained separately for historical context and
   // never overrides the current workspace display setting.
@@ -1184,6 +1187,7 @@ export default function InternalClaimViewPage() {
 
     const canonicalVersion = response?.claim?.version_number ?? requestedVersion ?? 1;
     materializationInFlightRef.current = true;
+    materializationStatusRecoveryKeyRef.current = null;
     materializationRecoveryKeyRef.current = null;
     setMaterializing(true);
     setMaterializationError("");
@@ -1269,8 +1273,8 @@ export default function InternalClaimViewPage() {
       if (!operationId) return;
 
       const recoveryKey = `${workspaceId}:${claimId}:${versionNumber}:${operationId}`;
-      if (materializationRecoveryKeyRef.current === recoveryKey) return;
-      materializationRecoveryKeyRef.current = recoveryKey;
+      if (materializationStatusRecoveryKeyRef.current === recoveryKey) return;
+      materializationStatusRecoveryKeyRef.current = recoveryKey;
 
       const status = String(latest.status ?? "").toUpperCase();
       if (status === "FAILED") {
