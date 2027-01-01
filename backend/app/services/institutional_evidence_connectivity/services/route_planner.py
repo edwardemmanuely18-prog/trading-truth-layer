@@ -255,6 +255,7 @@ class RoutePlanner:
                         "proof_alternative_group_id": requirement.proof_alternative_group_id,
                         "proof_alternative_id": requirement.proof_alternative_id,
                         "source_profile_id": requirement.source_profile_id,
+                        "source_evidence_profile_version": requirement.source_evidence_profile_version,
                         "source_schema_version": requirement.source_schema_version,
                         "source_adapter_ref": requirement.source_adapter_ref,
                         **(
