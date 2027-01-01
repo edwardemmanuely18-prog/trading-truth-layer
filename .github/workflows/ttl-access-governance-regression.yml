@@ -118,6 +118,7 @@ jobs:
             tests/data_governance_v2/test_dg07_record_level_retention_evaluation.py \
             tests/data_governance_v2/test_dg08_legal_hold_governance.py \
             tests/data_governance_v2/test_dg09_record_level_archival.py \
+            tests/data_governance_v2/test_dg10_controlled_disposition.py \
             tests/artifact_integrity_v2/test_request_bootstrap.py \
             tests/artifact_integrity_v2/test_b2_cloudflare_provider_factory.py \
             tests/test_workspace_settings_v2_contract.py
