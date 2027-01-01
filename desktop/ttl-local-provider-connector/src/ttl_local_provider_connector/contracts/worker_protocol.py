@@ -197,14 +197,14 @@ def encode_frame(message: Mapping[str, Any] | WorkerRequest | WorkerResponse) ->
     else:
         raise WorkerProtocolError("Worker frame must be a request or response object.")
     encoded = _bounded_json_bytes(payload, limit=MAX_FRAME_BYTES - 1, label="frame")
-    return encoded + b"\\n"
+    return encoded + b"\n"
 
 
 def decode_frame(frame: bytes) -> dict[str, Any]:
     """Decode exactly one JSON-lines frame; reject partial or multi-frame input."""
     if not isinstance(frame, bytes) or not frame or len(frame) > MAX_FRAME_BYTES:
         raise WorkerProtocolError("Worker frame is empty or exceeds its size limit.")
-    if not frame.endswith(b"\\n") or frame.count(b"\\n") != 1:
+    if not frame.endswith(b"\n") or frame.count(b"\n") != 1:
         raise WorkerProtocolError("Worker frame must contain exactly one newline-terminated message.")
     try:
         value = json.loads(frame[:-1].decode("utf-8"))
@@ -214,4 +214,37 @@ def decode_frame(frame: bytes) -> dict[str, Any]:
         raise WorkerProtocolError("Worker frame schema version or root type is invalid.")
     if value.get("message_type") not in {"worker.request", "worker.response"}:
         raise WorkerProtocolError("Worker frame message_type is unsupported.")
+    _reject_secret_fields(value, location="frame")
+    if value["message_type"] == "worker.request":
+        credentials = value.get("credential_refs", [])
+        categories = value.get("evidence_categories", [])
+        parameters = value.get("parameters", {})
+        if not isinstance(credentials, list) or not isinstance(categories, list) or not isinstance(parameters, dict):
+            raise WorkerProtocolError("Worker request list/object fields have invalid types.")
+        return WorkerRequest(
+            request_id=value.get("request_id"),
+            provider_id=value.get("provider_id"),
+            operation=value.get("operation"),
+            connection_ref=value.get("connection_ref"),
+            environment=value.get("environment"),
+            credential_refs=tuple(credentials),
+            account_ref=value.get("account_ref"),
+            evidence_categories=tuple(categories),
+            parameters=parameters,
+        ).to_dict()
+    evidence_refs = value.get("evidence_refs", [])
+    result = value.get("result", {})
+    if not isinstance(evidence_refs, list) or not isinstance(result, dict):
+        raise WorkerProtocolError("Worker response list/object fields have invalid types.")
+    return WorkerResponse(
+        request_id=value.get("request_id"),
+        provider_id=value.get("provider_id"),
+        operation=value.get("operation"),
+        outcome=value.get("outcome"),
+        completed_at=value.get("completed_at"),
+        verified=value.get("verified", False),
+        evidence_refs=tuple(evidence_refs),
+        error_code=value.get("error_code"),
+        result=result,
+    ).to_dict()
     return value
