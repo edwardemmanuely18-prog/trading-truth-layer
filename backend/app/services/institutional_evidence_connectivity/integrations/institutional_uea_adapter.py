@@ -76,6 +76,7 @@ class InstitutionalRawEvidenceAdapter:
         source_adapter_ref: str | None = None,
         proof_alternative_group_id: str | None = None,
         proof_alternative_id: str | None = None,
+        proof_alternative_contract: Mapping[str, Any] | None = None,
     ) -> tuple[RawEvidence, ...]:
         if workspace_id <= 0:
             raise ContractValidationError("institutional evidence requires a positive workspace_id")
@@ -103,6 +104,26 @@ class InstitutionalRawEvidenceAdapter:
                 raise ContractValidationError(
                     "source-qualified raw evidence requires a complete approved profile, adapter and alternative identity"
                 )
+        if proof_alternative_id is not None:
+            from app.services.claim_operations_v2.proof_alternative_registry import ProofAlternative
+            try:
+                proof_contract = ProofAlternative.from_payload(proof_alternative_contract or {})
+            except Exception as exc:
+                raise ContractValidationError("institutional raw evidence proof contract is missing or invalid") from exc
+            if (
+                proof_contract.alternative_id != proof_alternative_id
+                or proof_contract.group_id != proof_alternative_group_id
+                or proof_contract.source_profile_id != source_profile_id
+                or proof_contract.source_evidence_profile_version != source_evidence_profile_version
+                or proof_contract.source_adapter_ref != source_adapter_ref
+                or proof_contract.source_adapter_family != self.ADAPTER_FAMILY
+            ):
+                raise ContractValidationError("institutional raw evidence proof contract does not match selected source qualification")
+            proof_contract_payload = proof_contract.to_payload()
+        else:
+            if proof_alternative_contract is not None:
+                raise ContractValidationError("proof contract cannot be supplied without a selected proof alternative")
+            proof_contract_payload = None
         acquired_at = acquired_at.astimezone(timezone.utc)
         canonical_environment, preserved_environment_label = normalize_source_environment(
             source_environment,
@@ -207,6 +228,7 @@ class InstitutionalRawEvidenceAdapter:
                     "source_adapter_ref": source_adapter_ref.strip(),
                     "proof_alternative_group_id": proof_alternative_group_id.strip(),
                     "proof_alternative_id": proof_alternative_id.strip(),
+                    "proof_alternative_contract": proof_contract_payload,
                 })
             if source_native_family:
                 lineage["source_native_family"] = str(source_native_family).strip().upper()
