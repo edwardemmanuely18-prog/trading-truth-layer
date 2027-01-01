@@ -20,7 +20,7 @@ assert.match(panel, /No workspace-wide public-publish, automatic-publish or auto
 assert.doesNotMatch(panel, /setPTLProfileConfiguration|savePTLProfileConfiguration|createPTLPublicationDraft|publishPTL/);
 assert.match(ptlApi, /export function listPTLPublicationDrafts\(workspaceId: number, subjectId\?: string\)/);
 assert.match(ptlApi, /if \(subjectId\) query\.set\("subject_id", subjectId\)/);
-assert.match(settingsService, /"public_trust_preferences": "partial"/);
+assert.match(settingsService, /"public_trust_preferences": "operational"/);
 assert.match(settingsService, /"public_trust_preferences": "four default-off workspace gates; product-wide capability with workspace-specific configuration"/);
 assert.match(controls, /Public Trust &amp; Verification controls/);
 assert.match(controls, /public_profile_publication/);
