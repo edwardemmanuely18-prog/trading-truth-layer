@@ -251,8 +251,15 @@ class RoutePlanner:
                     requested_record_types=requirement.record_types if raw_evidence_requested else (),
                     requested_metric_keys=route_metric_keys,
                     dispatch_family=dispatch_family,
-                    metadata=(
-                        {
+                    metadata={
+                        "proof_alternative_group_id": requirement.proof_alternative_group_id,
+                        "proof_alternative_id": requirement.proof_alternative_id,
+                        "source_profile_id": requirement.source_profile_id,
+                        "source_evidence_profile_version": requirement.source_evidence_profile_version,
+                        "source_schema_version": requirement.source_schema_version,
+                        "source_adapter_ref": requirement.source_adapter_ref,
+                        **(
+                            {
                             # Always bind institutional routes to the persisted source
                             # environment so checkpoint dataset identity cannot be reused
                             # across TEST/STAGING/PRODUCTION merely because the claim did
@@ -269,11 +276,35 @@ class RoutePlanner:
                         }
                         if source_node_is_institutional(source)
                         else {}
-                    ),
+                        ),
+                    },
                 ))
 
             if len(routes) == routes_before_requirement:
                 unrouteable.append(requirement.requirement_id)
+
+        # Alternatives are OR branches of one semantic obligation. A group is
+        # routeable only when at least one branch meets its own route threshold;
+        # partial-result mode never upgrades a partial branch into a complete one.
+        requirements_by_id = {item.requirement_id: item for item in request.requirements}
+        source_ids_by_requirement: dict[str, set[str]] = {}
+        for route in routes:
+            source_ids_by_requirement.setdefault(route.requirement_id, set()).add(route.source_node_id)
+        alternative_groups: dict[str, set[str]] = {}
+        for item in request.requirements:
+            if item.proof_alternative_group_id:
+                alternative_groups.setdefault(item.proof_alternative_group_id, set()).add(item.requirement_id)
+        routeable_groups: set[str] = set()
+        for group_id, requirement_ids in alternative_groups.items():
+            if any(
+                len(source_ids_by_requirement.get(requirement_id, set()))
+                >= requirements_by_id[requirement_id].minimum_independent_sources
+                for requirement_id in requirement_ids
+            ):
+                routeable_groups.add(group_id)
+        if routeable_groups:
+            routeable_ids = set().union(*(alternative_groups[group_id] for group_id in routeable_groups))
+            unrouteable = [item for item in unrouteable if item not in routeable_ids]
 
         return RoutePlan(
             request_id=request.request_id,
