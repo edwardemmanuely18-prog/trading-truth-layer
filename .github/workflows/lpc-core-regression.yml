@@ -1,0 +1,44 @@
+name: LPC shared core regression
+
+on:
+  push:
+    branches:
+      - main
+      - feat/lpc-03-shared-connector-core-20270101
+    paths:
+      - "desktop/ttl-local-provider-connector/**"
+      - ".github/workflows/lpc-core-regression.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "desktop/ttl-local-provider-connector/**"
+      - ".github/workflows/lpc-core-regression.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  shared-core:
+    name: LPC shared core (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    defaults:
+      run:
+        working-directory: desktop/ttl-local-provider-connector
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: desktop/ttl-local-provider-connector/pyproject.toml
+      - name: Install package and test dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Run LPC core regressions
+        run: python -m pytest
