@@ -223,12 +223,10 @@ class WorkerProcessHost:
                     raise WorkerExecutionError("worker_host_closed")
                 self._last_started = _timestamp()
                 try:
-                    # Bound the complete lifecycle, including process creation and
-                    # stdin backpressure, not only the response wait.
-                    response = await asyncio.wait_for(
-                        self._execute_one(definition, request),
-                        timeout=definition.timeout_seconds,
-                    )
+                    # One deadline bounds process creation, pipe backpressure,
+                    # response framing, stderr draining and process exit.
+                    async with asyncio.timeout(definition.timeout_seconds):
+                        response = await self._execute_one(definition, request)
                 except asyncio.TimeoutError as exc:
                     raise WorkerExecutionError("worker_timeout") from exc
                 if response.outcome == "succeeded":
@@ -312,13 +310,9 @@ class WorkerProcessHost:
             process.stdin.close()
             await process.stdin.wait_closed()
 
-            try:
-                payload, _stderr_bytes, exit_code = await asyncio.wait_for(
-                    asyncio.gather(stdout_task, stderr_task, wait_task),
-                    timeout=definition.timeout_seconds,
-                )
-            except asyncio.TimeoutError as exc:
-                raise WorkerExecutionError("worker_timeout") from exc
+            payload, _stderr_bytes, exit_code = await asyncio.gather(
+                stdout_task, stderr_task, wait_task
+            )
 
             if exit_code != 0:
                 raise WorkerExecutionError("worker_exit_nonzero")
@@ -428,18 +422,21 @@ class WorkerProcessHost:
 
     @staticmethod
     async def _terminate(process: asyncio.subprocess.Process) -> None:
-        if process.returncode is not None:
-            return
+        # On POSIX, signal the whole process group even when the direct worker
+        # has exited: a descendant could still hold the stdout/stderr pipe open.
+        # Windows currently terminates the direct worker only; Job Object based
+        # descendant containment is deliberately deferred to the Windows host.
         try:
             if os.name != "nt":
                 os.killpg(process.pid, signal.SIGKILL)
-            else:
+            elif process.returncode is None:
                 process.kill()
         except (ProcessLookupError, PermissionError, OSError):
-            try:
-                process.kill()
-            except ProcessLookupError:
-                pass
+            if process.returncode is None:
+                try:
+                    process.kill()
+                except (ProcessLookupError, PermissionError, OSError):
+                    pass
         try:
             await asyncio.wait_for(process.wait(), timeout=2.0)
         except (asyncio.TimeoutError, ProcessLookupError):
