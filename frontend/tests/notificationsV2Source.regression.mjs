@@ -57,7 +57,7 @@ assert.ok(navbar.includes("import { Bell, Fingerprint, Lock, MonitorSmartphone }
 assert.ok(navbar.includes("href={`${base}/notifications`}"), "workspace Notification Center navigation link is missing");
 assert.ok(navbar.includes("resolvedWorkspaceId ? ("), "Notification Center link must require a resolved workspace");
 assert.ok(navbar.includes("startsWithPath(currentPath, `${base}/notifications`)"), "Notification Center active-route state is missing");
-assert.ok(navbar.includes("aria-label=\"Open personal Notification Center\""), "Notification Center link needs an accessible label");
+assert.ok(navbar.includes("aria-label={unreadCount > 0 ? `Open personal Notification Center, ${unreadCount} unread` : \"Open personal Notification Center\"}"), "Notification Center link needs an accessible label including unread count when present");
 assert.ok(navbar.includes("<Bell size={15} aria-hidden=\"true\" />"), "decorative Bell icon must be hidden from assistive technology");
 assert.ok(navbar.includes("flex flex-wrap items-center justify-start gap-3 xl:justify-end"), "operator area must wrap without displacing workspace controls");
 
