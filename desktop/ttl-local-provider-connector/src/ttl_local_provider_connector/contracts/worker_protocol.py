@@ -243,7 +243,7 @@ def decode_frame(frame: bytes) -> dict[str, Any]:
         value = json.loads(frame[:-1].decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise WorkerProtocolError("Worker frame is not valid UTF-8 JSON.") from exc
-    if not isinstance(value, dict) or value.get("schema_version") != SCHEMA_VERSION:
+    if (not isinstance(value, dict) or isinstance(value.get("schema_version"), bool)\n            or value.get("schema_version") != SCHEMA_VERSION):
         raise WorkerProtocolError("Worker frame schema version or root type is invalid.")
     if value.get("message_type") not in {"worker.request", "worker.response"}:
         raise WorkerProtocolError("Worker frame message_type is unsupported.")
