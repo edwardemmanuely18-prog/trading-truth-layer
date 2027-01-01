@@ -262,7 +262,7 @@ class ClaimMaterializationMemoryReleaseTests(unittest.TestCase):
         self.assertEqual(captured["workspace_id"], 1)
         self.assertEqual(
             captured["required_evidence_types"],
-            ["TERMINAL", "SOURCE_METRIC"],
+            ["SOURCE_METRIC", "TERMINAL"],
         )
         self.assertIsNone(captured["registered_at_start"])
         self.assertIsNone(captured["registered_at_end"])
