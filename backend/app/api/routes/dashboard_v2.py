@@ -139,6 +139,18 @@ def _investigation_oversight_module_access(db: Session, access: Any) -> dict[str
     return result
 
 
+
+def _enable_dashboard_overview_entitlement_projection_cache(
+    db: Session = Depends(get_db),
+) -> None:
+    """Enable projection reuse only for this read-only Dashboard Overview request.
+
+    The cache is held in this request's SQLAlchemy Session.info and is discarded
+    when the dependency closes the Session. Other routes retain fresh evaluation.
+    """
+    db.info["ttl_dashboard_overview_entitlement_cache_enabled"] = True
+
+
 def _require_workspace_member_scope(
     workspace_id: int,
     db: Session = Depends(get_db),
@@ -164,6 +176,7 @@ router = APIRouter(
 def get_institutional_overview_v2(
     workspace_id: int,
     db: Session = Depends(get_db),
+    _entitlement_projection_cache: None = Depends(_enable_dashboard_overview_entitlement_projection_cache),
     _commercial_access: Any = Depends(_DASHBOARD_ANALYTICS_CORE_ACCESS),
     ucs=Depends(get_ucs_service),
     _access=Depends(_DASHBOARD_READ),
