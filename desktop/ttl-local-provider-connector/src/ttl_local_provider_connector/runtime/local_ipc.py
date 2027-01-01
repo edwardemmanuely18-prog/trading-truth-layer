@@ -16,6 +16,7 @@ import os
 import secrets
 import socket
 import socketserver
+import stat
 import subprocess
 import struct
 import threading
@@ -279,7 +280,7 @@ def read_verified_endpoint(
             flags |= os.O_NOFOLLOW
         descriptor = os.open(path, flags)
         metadata = os.fstat(descriptor)
-        if not os.path.isfile(path):
+        if not stat.S_ISREG(metadata.st_mode):
             raise LocalIPCError("ipc_endpoint_invalid")
         if metadata.st_size <= 0 or metadata.st_size > IPC_MAX_HANDSHAKE_BYTES:
             raise LocalIPCError("ipc_endpoint_invalid")
@@ -540,6 +541,8 @@ class LocalIPCServer:
                     os.fsync(handle.fileno())
                 if os.name != "nt":
                     os.chmod(self._lock_file, 0o600)
+                else:
+                    _apply_windows_acl(self._lock_file, directory=False)
                 self._lock_owned = True
                 return
             except FileExistsError:
@@ -965,6 +968,7 @@ class IBKRLocalIPCService:
             return
         self._closed = True
         self._server.close()
+        self._endpoint = None
 
     def __enter__(self) -> "IBKRLocalIPCService":
         self.start()
