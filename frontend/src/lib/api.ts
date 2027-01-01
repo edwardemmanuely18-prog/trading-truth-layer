@@ -10971,6 +10971,7 @@ export const api = {
     claimType?: UCSClaimType,
     versionNumber?: number,
     includeState?: boolean,
+    compactSnapshot = false,
   ): Promise<UCSClaimResponse> => {
     const params = new URLSearchParams();
 
@@ -10987,6 +10988,9 @@ export const api = {
 
     if (includeState !== undefined) {
       params.set("include_state", String(includeState));
+    }
+    if (compactSnapshot && includeState !== false) {
+      params.set("compact_snapshot", "true");
     }
 
     const query = params.toString();
@@ -11362,6 +11366,23 @@ export const api = {
         headers: { "Idempotency-Key": durableIdempotencyKey },
         cache: "no-store",
       }
+    );
+  },
+
+  getLatestUcsV2MaterializationStatus: async (
+    workspaceId: number,
+    claimId: number,
+    versionNumber: number,
+  ): Promise<UCSClaimMaterializationResponse> => {
+    const params = new URLSearchParams({
+      version_number: String(versionNumber),
+    });
+    return apiFetch<UCSClaimMaterializationResponse>(
+      `/workspaces/${workspaceId}/claims/${claimId}/ucs/materialize/latest-status?${params.toString()}`,
+      {
+        method: "GET",
+        cache: "no-store",
+      },
     );
   },
 

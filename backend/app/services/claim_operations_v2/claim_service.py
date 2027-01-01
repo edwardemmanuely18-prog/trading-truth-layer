@@ -2180,6 +2180,16 @@ class ClaimOperationsPersistencePort(Protocol):
     ) -> Mapping[str, Any] | None:
         ...
 
+    def get_compact_claim_page_snapshot_bundle(
+        self,
+        *,
+        workspace_id: int,
+        claim_id: int,
+        version_number: int | None,
+    ) -> CanonicalSnapshotBundle | None:
+        """Read the bounded claim-page preview without hydrating archival detail graphs."""
+        ...
+
     def get_snapshot_bundle(
         self,
         *,
@@ -3989,6 +3999,285 @@ class SQLAlchemyUCSApplicationPersistence:
             raise ValueError("Persisted UCS V2 snapshot did not reconstruct a CanonicalSnapshotBundle.")
         return _with_snapshot_provenance(
             bundle,
+            snapshot_revision_id=(str(row.snapshot_revision_id) if row.snapshot_revision_id else None),
+            source_relation=str(row.source_relation),
+            provenance_status=str(row.provenance_status),
+            is_current=bool(row.is_current),
+            source_claim_hash=(str(row.source_claim_hash) if row.source_claim_hash else None),
+            current_claim_hash=(str(row.current_claim_hash) if row.current_claim_hash else None),
+        )
+
+    def get_compact_claim_page_snapshot_bundle(
+        self,
+        *,
+        workspace_id: int,
+        claim_id: int,
+        version_number: int | None,
+    ) -> CanonicalSnapshotBundle | None:
+        """Read a bounded claim-page projection from the current immutable revision.
+
+        The revision and its full JSONB bundle remain untouched. The page receives
+        bounded previews of duplicated CEI lineage/timeline and source-inventory
+        arrays, with original totals and truncation markers. The query composes
+        compact nested objects once instead of repeatedly rewriting the full bundle.
+        """
+        if version_number is None:
+            raise ValueError("get_compact_claim_page_snapshot_bundle requires an explicit resolved version.")
+        resolved_version = int(version_number)
+        if workspace_id < 1 or claim_id < 1 or resolved_version < 1:
+            raise ValueError("workspace_id, claim_id, and version_number must be positive.")
+
+        source = UCSClaimSnapshotAvailable
+        bundle = source.bundle_json
+        trust_projection = source.trust_projection_json
+        jsonb_empty_array = cast(literal("[]"), JSONB)
+        jsonb_empty_object = cast(literal("{}"), JSONB)
+
+        def without_keys(value, keys: tuple[str, ...]):
+            result = func.coalesce(value, jsonb_empty_object)
+            for key in keys:
+                result = result.op("-")(cast(literal(key), String))
+            return cast(result, JSONB)
+
+        def merge_object(value, updates: Mapping[str, Any]):
+            pairs: list[Any] = []
+            for key, item in updates.items():
+                pairs.extend((literal(key), cast(item, JSONB)))
+            return cast(
+                without_keys(value, tuple(updates)).op("||")(
+                    func.jsonb_build_object(*pairs)
+                ),
+                JSONB,
+            )
+
+        def array_count(value):
+            return func.coalesce(
+                case(
+                    (func.jsonb_typeof(value) == "array", func.jsonb_array_length(value)),
+                    else_=literal(0),
+                ),
+                literal(0),
+            )
+
+        def bounded_array(value, limit: int):
+            return func.coalesce(
+                cast(
+                    func.jsonb_path_query_array(
+                        value,
+                        text(f"'$[0 to {limit - 1}]'::jsonpath"),
+                    ),
+                    JSONB,
+                ),
+                jsonb_empty_array,
+            )
+
+        def compact_array_object(value, key: str, limit: int):
+            value = func.coalesce(value, jsonb_empty_object)
+            original = value[key]
+            preview = bounded_array(original, limit)
+            total = array_count(original)
+            returned = array_count(preview)
+            return merge_object(
+                value,
+                {
+                    key: preview,
+                    f"{key}_total": func.to_jsonb(total),
+                    f"{key}_returned": func.to_jsonb(returned),
+                    f"{key}_truncated": func.to_jsonb(total > returned),
+                },
+            )
+
+        def compact_graph(value):
+            value = func.coalesce(value, jsonb_empty_object)
+            nodes = bounded_array(value["nodes"], 25)
+            edges = bounded_array(value["edges"], 40)
+            node_total = array_count(value["nodes"])
+            edge_total = array_count(value["edges"])
+            node_truncated = node_total > array_count(nodes)
+            edge_truncated = edge_total > array_count(edges)
+            return merge_object(
+                value,
+                {
+                    "nodes": nodes,
+                    "edges": edges,
+                    "nodes_total": func.to_jsonb(node_total),
+                    "nodes_returned": func.to_jsonb(array_count(nodes)),
+                    "nodes_truncated": func.to_jsonb(node_truncated),
+                    "edges_total": func.to_jsonb(edge_total),
+                    "edges_returned": func.to_jsonb(array_count(edges)),
+                    "edges_truncated": func.to_jsonb(edge_truncated),
+                    "preview_truncated": func.to_jsonb(or_(node_truncated, edge_truncated)),
+                },
+            )
+
+        def compact_relationships(value):
+            value = func.coalesce(value, jsonb_empty_object)
+            updates: dict[str, Any] = {
+                "graph": compact_graph(value["graph"]),
+            }
+            for key in (
+                "evidence_backed_edges",
+                "observed_or_materialized_edges",
+                "declared_analytical_and_source_context_relationships",
+            ):
+                preview = bounded_array(value[key], 20)
+                total = array_count(value[key])
+                returned = array_count(preview)
+                updates[key] = preview
+                updates[f"{key}_total"] = func.to_jsonb(total)
+                updates[f"{key}_returned"] = func.to_jsonb(returned)
+                updates[f"{key}_truncated"] = func.to_jsonb(total > returned)
+            return merge_object(value, updates)
+
+        claim_intelligence = func.coalesce(bundle["claim_intelligence"], jsonb_empty_object)
+        cei = func.coalesce(
+            claim_intelligence["claim_evidence_intelligence"],
+            jsonb_empty_object,
+        )
+
+        root_relationships = compact_relationships(cei["relationship_dependencies"])
+        root_timeline = compact_array_object(
+            cei["evidence_timeline"],
+            "items",
+            25,
+        )
+        sections = func.coalesce(cei["sections"], jsonb_empty_object)
+        relationship_section = compact_array_object(
+            sections["relationship_dependencies"],
+            "items",
+            20,
+        )
+        relationship_section = merge_object(
+            relationship_section,
+            {"graph": compact_graph(sections["relationship_dependencies"]["graph"])},
+        )
+        timeline_section = compact_array_object(
+            sections["evidence_timeline"],
+            "items",
+            25,
+        )
+        compact_sections = merge_object(
+            sections,
+            {
+                "relationship_dependencies": relationship_section,
+                "evidence_timeline": timeline_section,
+            },
+        )
+        compact_cei = merge_object(
+            cei,
+            {
+                "relationship_dependencies": root_relationships,
+                "evidence_timeline": root_timeline,
+                "sections": compact_sections,
+            },
+        )
+        compact_claim_intelligence = merge_object(
+            claim_intelligence,
+            {"claim_evidence_intelligence": compact_cei},
+        )
+
+        raw_inventory = func.coalesce(
+            bundle["analytics"]["source_metric_inventory"],
+            jsonb_empty_object,
+        )
+        projected_inventory_source = trust_projection["source_metric_inventory"]
+        projected_inventory = func.coalesce(
+            projected_inventory_source,
+            jsonb_empty_object,
+        )
+        projected_items = bounded_array(projected_inventory["items"], 20)
+        projected_items_returned = array_count(projected_items)
+        projected_items_total = array_count(projected_inventory["items"])
+        projected_inventory_preview = merge_object(
+            projected_inventory,
+            {
+                "items": projected_items,
+                # Preserve the authoritative full-inventory total already supplied
+                # by the governed Trust Intelligence projection.
+                "items_returned": func.to_jsonb(projected_items_returned),
+                "items_truncated": func.to_jsonb(
+                    or_(
+                        func.coalesce(
+                            projected_inventory["items_truncated"].as_boolean(),
+                            literal(False),
+                        ),
+                        projected_items_total > projected_items_returned,
+                    )
+                ),
+            },
+        )
+        raw_inventory_preview = compact_array_object(
+            raw_inventory,
+            "items",
+            20,
+        )
+        compact_inventory = case(
+            (
+                and_(
+                    func.jsonb_typeof(projected_inventory_source) == "object",
+                    projected_inventory_source != jsonb_empty_object,
+                ),
+                projected_inventory_preview,
+            ),
+            else_=raw_inventory_preview,
+        )
+        analytics = merge_object(
+            bundle["analytics"],
+            {"source_metric_inventory": compact_inventory},
+        )
+
+        projected_verification = trust_projection["verification"]
+        verification = case(
+            (
+                func.jsonb_typeof(projected_verification) == "object",
+                projected_verification,
+            ),
+            else_=bundle["verification"],
+        )
+        compact_bundle = merge_object(
+            bundle,
+            {
+                "claim_intelligence": compact_claim_intelligence,
+                "analytics": analytics,
+                "verification": verification,
+            },
+        )
+
+        row = self._query_first_with_retry(
+            lambda: (
+                self.db.query(
+                    compact_bundle.label("bundle_json"),
+                    source.snapshot_revision_id.label("snapshot_revision_id"),
+                    source.source_relation.label("source_relation"),
+                    source.provenance_status.label("provenance_status"),
+                    source.is_current.label("is_current"),
+                    source.source_claim_hash.label("source_claim_hash"),
+                    source.current_claim_hash.label("current_claim_hash"),
+                )
+                .filter(
+                    source.workspace_id == workspace_id,
+                    source.claim_id == claim_id,
+                    source.version_number == resolved_version,
+                )
+                .limit(1)
+            ),
+            label="GET_COMPACT_CLAIM_PAGE_SNAPSHOT",
+        )
+        if row is None:
+            return None
+        payload = row.bundle_json
+        if isinstance(payload, str):
+            try:
+                payload = json.loads(payload)
+            except Exception as exc:
+                raise ValueError("Persisted UCS V2 snapshot payload is invalid JSON.") from exc
+        if not isinstance(payload, Mapping):
+            raise ValueError("Compact persisted UCS V2 snapshot payload is not a JSON object.")
+        compact = _json_to_type(payload, CanonicalSnapshotBundle)
+        if not isinstance(compact, CanonicalSnapshotBundle):
+            raise ValueError("Compact persisted UCS V2 snapshot did not reconstruct a CanonicalSnapshotBundle.")
+        return _with_snapshot_provenance(
+            compact,
             snapshot_revision_id=(str(row.snapshot_revision_id) if row.snapshot_revision_id else None),
             source_relation=str(row.source_relation),
             provenance_status=str(row.provenance_status),
@@ -7565,6 +7854,7 @@ class ClaimOperationsService:
         version_number: int | None = None,
         claim_type: ClaimType | None = None,
         load_snapshot: bool = True,
+        compact_snapshot: bool = False,
     ) -> PersistenceOperationResult:
         """
         Production-facing read path.
@@ -7722,40 +8012,66 @@ class ClaimOperationsService:
             and claim.specification.claim_type is not claim_type
         )
 
-        cache_status, bundle = self.snapshot_cache.get(
-            workspace_id=workspace_id,
-            claim_id=claim_id,
-            version_number=resolved_version,
-        )
-        after_snapshot_cache = perf_counter()
-
-        if cache_status is SnapshotAvailability.HIT and bundle is not None:
-            self._last_read_timing = {
-                "claim_cache_seconds": after_claim_cache - started,
-                "claim_db_seconds": after_claim_db - after_claim_cache,
-                "snapshot_cache_seconds": after_snapshot_cache - after_claim_db,
-                "snapshot_db_seconds": 0.0,
-                "total_seconds": perf_counter() - started,
-            }
-            self._release_read_connection()
-            return PersistenceOperationResult(
-                found=True,
-                claim=claim,
-                snapshot_bundle=bundle,
-                source="CACHE",
-                cache_status=cache_status,
-                metadata={
-                    "path": "WARM_CACHE",
-                    "canonical_claim_type_mismatch": requested_type_mismatch,
-                    "timing": dict(self._last_read_timing),
-                },
+        after_snapshot_cache = after_claim_db
+        cache_status = SnapshotAvailability.MISS
+        cache_admission = SnapshotAvailability.MISS
+        if compact_snapshot:
+            compact_loader = getattr(
+                self.persistence,
+                "get_compact_claim_page_snapshot_bundle",
+                None,
             )
+            if callable(compact_loader):
+                bundle = compact_loader(
+                    workspace_id=workspace_id,
+                    claim_id=claim_id,
+                    version_number=resolved_version,
+                )
+                read_path = "COMPACT_PAGE_HYDRATION"
+            else:
+                # Compatibility for alternate persistence adapters. Production
+                # SQLAlchemy persistence implements the bounded page projection.
+                bundle = self.persistence.get_snapshot_bundle(
+                    workspace_id=workspace_id,
+                    claim_id=claim_id,
+                    version_number=resolved_version,
+                )
+                read_path = "COMPACT_PAGE_COMPATIBILITY_FALLBACK"
+        else:
+            cache_status, bundle = self.snapshot_cache.get(
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=resolved_version,
+            )
+            after_snapshot_cache = perf_counter()
+            if cache_status is SnapshotAvailability.HIT and bundle is not None:
+                self._last_read_timing = {
+                    "claim_cache_seconds": after_claim_cache - started,
+                    "claim_db_seconds": after_claim_db - after_claim_cache,
+                    "snapshot_cache_seconds": after_snapshot_cache - after_claim_db,
+                    "snapshot_db_seconds": 0.0,
+                    "total_seconds": perf_counter() - started,
+                }
+                self._release_read_connection()
+                return PersistenceOperationResult(
+                    found=True,
+                    claim=claim,
+                    snapshot_bundle=bundle,
+                    source="CACHE",
+                    cache_status=cache_status,
+                    metadata={
+                        "path": "WARM_CACHE",
+                        "canonical_claim_type_mismatch": requested_type_mismatch,
+                        "timing": dict(self._last_read_timing),
+                    },
+                )
+            bundle = self.persistence.get_snapshot_bundle(
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=resolved_version,
+            )
+            read_path = "COLD_HYDRATION"
 
-        bundle = self.persistence.get_snapshot_bundle(
-            workspace_id=workspace_id,
-            claim_id=claim_id,
-            version_number=resolved_version,
-        )
         after_snapshot_db = perf_counter()
 
         if bundle is None:
@@ -7779,12 +8095,13 @@ class ClaimOperationsService:
                 },
             )
 
-        cache_admission = self.snapshot_cache.put(
-            workspace_id=workspace_id,
-            claim_id=claim_id,
-            version_number=resolved_version,
-            bundle=bundle,
-        )
+        if not compact_snapshot:
+            cache_admission = self.snapshot_cache.put(
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=resolved_version,
+                bundle=bundle,
+            )
 
         self._last_read_timing = {
             "claim_cache_seconds": after_claim_cache - started,
@@ -7806,7 +8123,8 @@ class ClaimOperationsService:
                 "snapshot_db_seconds": round(after_snapshot_db - after_snapshot_cache, 6),
                 "cache_admitted": cache_admission is SnapshotAvailability.HIT,
                 "total_seconds": round(perf_counter() - started, 6),
-                "path": "COLD_HYDRATION",
+                "path": read_path,
+                "compact_snapshot": compact_snapshot,
             },
             flush=True,
         )
@@ -7818,7 +8136,8 @@ class ClaimOperationsService:
             source="APPLICATION_PERSISTENCE",
             cache_status=SnapshotAvailability.MISS,
             metadata={
-                "path": "COLD_HYDRATION",
+                "path": read_path,
+                "compact_snapshot": compact_snapshot,
                 "cached": cache_admission is SnapshotAvailability.HIT,
                 "cache_admission": cache_admission.value,
                 "canonical_claim_type_mismatch": requested_type_mismatch,

@@ -223,7 +223,11 @@ def _find_latest_reusable_materialization_request(
             UCSClaimSnapshotRequest.operation_code == "MATERIALIZE",
             UCSClaimSnapshotRequest.status.in_(("QUEUED", "RUNNING")),
         )
+        # Replayed/incomplete requests retain their original requested_at.
+        # updated_at is renewed by the active worker's durable lease/progress
+        # transitions and identifies the operation that actually ran most recently.
         .order_by(
+            UCSClaimSnapshotRequest.updated_at.desc(),
             UCSClaimSnapshotRequest.requested_at.desc(),
             UCSClaimSnapshotRequest.id.desc(),
         )
@@ -3776,6 +3780,31 @@ def get_ucs_claim_materialization_status(
     _: Any = Depends(_READ_CLAIM_OPERATIONS_ACCESS),
     db: Session = Depends(get_db),
 ):
+    # Reserved read-only alias: discover the newest durable request after a page
+    # refresh without adding another route or creating/reserving new work.
+    if operation_id == "latest":
+        if version_number is None:
+            raise HTTPException(status_code=422, detail="version_number is required when recovering the latest materialization.")
+        latest_request = (
+            db.query(UCSClaimSnapshotRequest)
+            .filter(
+                UCSClaimSnapshotRequest.workspace_id == workspace_id,
+                UCSClaimSnapshotRequest.claim_id == claim_id,
+                UCSClaimSnapshotRequest.version_number == version_number,
+                UCSClaimSnapshotRequest.operation_code == "MATERIALIZE",
+            )
+            .order_by(
+                UCSClaimSnapshotRequest.updated_at.desc(),
+                UCSClaimSnapshotRequest.requested_at.desc(),
+                UCSClaimSnapshotRequest.id.desc(),
+            )
+            .limit(1)
+            .one_or_none()
+        )
+        if latest_request is None:
+            raise HTTPException(status_code=404, detail="No materialization request exists for this claim version.")
+        operation_id = str(latest_request.operation_id)
+
     progress = _get_materialization_progress(operation_id)
     if progress is None:
         durable = db.query(UCSClaimSnapshotRequest).filter(
@@ -5253,6 +5282,13 @@ def get_ucs_claim(
             "When false, return Plane A only without loading the materialized snapshot."
         ),
     ),
+    compact_snapshot: bool = Query(
+        default=False,
+        description=(
+            "When true, return the current immutable claim-page projection with bounded "
+            "diagnostic previews instead of hydrating the full archival bundle."
+        ),
+    ),
     _: Any = Depends(
         _READ_CLAIM_OPERATIONS_ACCESS
     ),
@@ -5275,6 +5311,7 @@ def get_ucs_claim(
         version_number=version_number,
         claim_type=claim_type,
         load_snapshot=include_state,
+        compact_snapshot=bool(include_state and compact_snapshot),
     )
     after_load = perf_counter()
 
@@ -5383,8 +5420,13 @@ def get_ucs_claim(
             "value",
             str(state_domain.status),
         )
-        state["materialized"] = canonical_status != "DEFINED"
+        # Plane B materialization is defined by an exact current snapshot
+        # being available for this canonical claim/version. ClaimStateSnapshot.status
+        # is a separate domain-state assessment and may legitimately remain DEFINED;
+        # it must not make an existing immutable snapshot appear pending.
+        state["materialized"] = True
         state["snapshot_available"] = True
+        state["materialization_status"] = "MATERIALIZED"
     else:
         state = _build_defined_state_payload(
             result.claim
@@ -5431,11 +5473,10 @@ def get_ucs_claim(
             ),
             "source": result.source,
             "plane_a_available": True,
-            "plane_b_materialized": bool(
-                snapshot_available
-                and canonical_status != "DEFINED"
+            "plane_b_materialized": bool(snapshot_available),
+            "plane_b_status": (
+                "MATERIALIZED" if snapshot_available else canonical_status
             ),
-            "plane_b_status": canonical_status,
             "snapshot_available": snapshot_available,
             "path": (
                 result.metadata.get(

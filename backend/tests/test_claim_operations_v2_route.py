@@ -141,6 +141,18 @@ class FakePersistence:
             return None
         return self.bundle
 
+    def get_compact_claim_page_snapshot_bundle(
+        self,
+        *,
+        workspace_id,
+        claim_id,
+        version_number,
+    ):
+        self.compact_snapshot_calls = getattr(self, "compact_snapshot_calls", 0) + 1
+        if workspace_id != 1 or claim_id != 1 or version_number != 1:
+            return None
+        return self.bundle
+
     def save_snapshot_bundle(
         self,
         *,
@@ -222,6 +234,63 @@ def _client(
                 """
             )
         )
+        connection.execute(
+            text(
+                """
+                CREATE TABLE IF NOT EXISTS ucs_claim_snapshot_requests (
+                    id TEXT PRIMARY KEY,
+                    workspace_id INTEGER NOT NULL,
+                    claim_id INTEGER NOT NULL,
+                    version_number INTEGER NOT NULL,
+                    operation_code TEXT NOT NULL,
+                    idempotency_key_sha256 TEXT NOT NULL,
+                    request_sha256 TEXT NOT NULL,
+                    operation_id TEXT NOT NULL,
+                    requested_by_user_id INTEGER,
+                    status TEXT NOT NULL,
+                    attempt_count INTEGER NOT NULL DEFAULT 0,
+                    lease_owner TEXT,
+                    lease_expires_at DATETIME,
+                    snapshot_revision_id TEXT,
+                    failure_code TEXT,
+                    requested_at DATETIME NOT NULL,
+                    started_at DATETIME,
+                    completed_at DATETIME,
+                    updated_at DATETIME NOT NULL
+                )
+                """
+            )
+        )
+        connection.execute(
+            text(
+                """
+                CREATE TABLE IF NOT EXISTS ucs_claim_snapshot_request_events (
+                    event_id TEXT PRIMARY KEY,
+                    request_id TEXT NOT NULL,
+                    workspace_id INTEGER NOT NULL,
+                    claim_id INTEGER NOT NULL,
+                    version_number INTEGER NOT NULL,
+                    operation_id TEXT NOT NULL,
+                    sequence_number INTEGER NOT NULL,
+                    event_type TEXT NOT NULL,
+                    actor_user_id INTEGER,
+                    event_payload_json JSON NOT NULL,
+                    created_at DATETIME NOT NULL
+                )
+                """
+            )
+        )
+        connection.execute(
+            text(
+                """
+                CREATE TABLE IF NOT EXISTS ucs_claim_snapshot_revisions (
+                    snapshot_revision_id TEXT PRIMARY KEY,
+                    workspace_id INTEGER NOT NULL,
+                    composite_snapshot_id TEXT NOT NULL
+                )
+                """
+            )
+        )
     TestSessionLocal = sessionmaker(
         bind=test_engine,
         autoflush=False,
@@ -265,6 +334,7 @@ def _client(
         _MANAGE_CLAIM_OPERATIONS_ACCESS
     ] = override_access
 
+    app.state.test_engine = test_engine
     return TestClient(app)
 
 
@@ -296,6 +366,119 @@ def test_ucs_route_returns_canonical_read_model():
 
     assert body["metadata"]["ucs_version"] == "2.0"
     assert body["metadata"]["route_version"] == "1.0"
+
+
+def test_ucs_route_compact_current_snapshot_marks_plane_b_materialized_and_exposes_tvs():
+    service = _service()
+    client = _client(service)
+
+    response = client.get(
+        "/api/workspaces/1/claims/1/ucs",
+        params={
+            "claim_type": "TRADING",
+            "version_number": 1,
+            "compact_snapshot": "true",
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert service.persistence.compact_snapshot_calls == 1
+    assert body["metadata"]["snapshot_available"] is True
+    assert body["metadata"]["plane_b_materialized"] is True
+    assert body["metadata"]["plane_b_status"] == "MATERIALIZED"
+    assert body["state"]["materialized"] is True
+    assert body["state"]["snapshot_available"] is True
+    assert body["state"]["verification"]["available"] is True
+    assert body["state"]["verification"]["certificate_id"] == "TVS2-route-1"
+
+
+def test_latest_materialization_status_recovers_completed_request_at_100_percent():
+    import json
+
+    client = _client()
+    operation_id = "operation-completed-1"
+    request_id = "request-completed-1"
+    revision_id = "revision-completed-1"
+    now = "2027-01-01 16:19:30"
+
+    with client.app.state.test_engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                INSERT INTO ucs_claim_snapshot_requests (
+                    id, workspace_id, claim_id, version_number, operation_code,
+                    idempotency_key_sha256, request_sha256, operation_id,
+                    requested_by_user_id, status, attempt_count, snapshot_revision_id,
+                    requested_at, started_at, completed_at, updated_at
+                ) VALUES (
+                    :id, 1, 1, 1, 'MATERIALIZE',
+                    :key_hash, :request_hash, :operation_id,
+                    7, 'COMPLETED', 2, :revision_id,
+                    '2027-01-01 16:17:00', '2027-01-01 16:17:01', :completed_at, :updated_at
+                )
+                """
+            ),
+            {
+                "id": request_id,
+                "key_hash": "a" * 64,
+                "request_hash": "b" * 64,
+                "operation_id": operation_id,
+                "revision_id": revision_id,
+                "completed_at": now,
+                "updated_at": now,
+            },
+        )
+        connection.execute(
+            text(
+                """
+                INSERT INTO ucs_claim_snapshot_revisions (
+                    snapshot_revision_id, workspace_id, composite_snapshot_id
+                ) VALUES (:revision_id, 1, 'ucs-v2r:1:1:revision-completed-1')
+                """
+            ),
+            {"revision_id": revision_id},
+        )
+        connection.execute(
+            text(
+                """
+                INSERT INTO ucs_claim_snapshot_request_events (
+                    event_id, request_id, workspace_id, claim_id, version_number,
+                    operation_id, sequence_number, event_type, actor_user_id,
+                    event_payload_json, created_at
+                ) VALUES (
+                    'event-queued-1', :request_id, 1, 1, 1,
+                    :operation_id, 1, 'REQUEST_QUEUED', 7,
+                    :payload, '2027-01-01 16:17:00'
+                )
+                """
+            ),
+            {
+                "request_id": request_id,
+                "operation_id": operation_id,
+                "payload": json.dumps({
+                    "semantic_request": {"claim_type": "TRADING"},
+                    "status": "QUEUED",
+                }),
+            },
+        )
+
+    response = client.get(
+        "/api/workspaces/1/claims/1/ucs/materialize/latest-status",
+        params={"version_number": 1},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["claim_type"] == "TRADING"
+    assert body["operation_id"] == operation_id
+    assert body["status"] == "COMPLETED"
+    assert body["progress_percent"] == 100
+    assert body["stage_index"] == 13
+    assert body["stage_count"] == 13
+    assert body["metadata"]["snapshot_revision_id"] == revision_id
+    assert body["metadata"]["progress_transport"] == "DURABLE_REQUEST_LEDGER"
+    assert body["metadata"]["attempt_count"] == 2
 
 
 def test_ucs_route_enforces_workspace_access():
