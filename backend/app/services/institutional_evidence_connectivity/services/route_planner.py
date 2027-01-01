@@ -98,6 +98,25 @@ class RoutePlanner:
                 matching = [cap for cap in capability_by_source.get(source.source_node_id, ())
                             if cap.psc_id == source.psc_id
                             and requirement.evidence_family in cap.evidence_families]
+                if requirement.proof_alternative_id:
+                    expected = {
+                        "source_profile_id": requirement.source_profile_id,
+                        "source_evidence_profile_version": requirement.source_evidence_profile_version,
+                        "source_schema_version": requirement.source_schema_version,
+                        "adapter_ref": requirement.source_adapter_ref,
+                    }
+                    matching = [
+                        cap for cap in matching
+                        if cap.dispatch_family == AcquisitionDispatchFamily.INSTITUTIONAL_SOURCE_ADAPTER
+                        and all((cap.metadata or {}).get(key) == value for key, value in expected.items())
+                    ]
+                    if not matching:
+                        rejections.append(RouteRejection(
+                            requirement.requirement_id,
+                            source.source_node_id,
+                            ("PROOF_ALTERNATIVE_SOURCE_PROFILE_OR_ADAPTER_MISMATCH",),
+                        ))
+                        continue
                 if not matching:
                     rejections.append(RouteRejection(requirement.requirement_id, source.source_node_id, ("NO_MATCHING_CAPABILITY_PROFILE",)))
                     continue
@@ -251,29 +270,62 @@ class RoutePlanner:
                     requested_record_types=requirement.record_types if raw_evidence_requested else (),
                     requested_metric_keys=route_metric_keys,
                     dispatch_family=dispatch_family,
-                    metadata=(
-                        {
-                            # Always bind institutional routes to the persisted source
-                            # environment so checkpoint dataset identity cannot be reused
-                            # across TEST/STAGING/PRODUCTION merely because the claim did
-                            # not explicitly request an environment restriction.
-                            "institutional_source_environment": resolved_source_environment,
-                            "source_environment_scope": (
-                                request.source_environment_scope.to_dict()
-                                if request.source_environment_scope is not None else None
-                            ),
-                            "source_environment_classification_version": (
-                                request.source_environment_scope.classification_version
-                                if request.source_environment_scope is not None else None
-                            ),
-                        }
-                        if source_node_is_institutional(source)
-                        else {}
-                    ),
+                    metadata={
+                        **(
+                            {
+                                # Always bind institutional routes to the persisted source
+                                # environment so checkpoint dataset identity cannot be reused
+                                # across TEST/STAGING/PRODUCTION merely because the claim did
+                                # not explicitly request an environment restriction.
+                                "institutional_source_environment": resolved_source_environment,
+                                "source_environment_scope": (
+                                    request.source_environment_scope.to_dict()
+                                    if request.source_environment_scope is not None else None
+                                ),
+                                "source_environment_classification_version": (
+                                    request.source_environment_scope.classification_version
+                                    if request.source_environment_scope is not None else None
+                                ),
+                            }
+                            if source_node_is_institutional(source)
+                            else {}
+                        ),
+                        **(
+                            {
+                                "proof_alternative_group_id": requirement.proof_alternative_group_id,
+                                "proof_alternative_id": requirement.proof_alternative_id,
+                                "source_profile_id": requirement.source_profile_id,
+                                "source_evidence_profile_version": requirement.source_evidence_profile_version,
+                                "source_schema_version": requirement.source_schema_version,
+                                "approved_adapter_ref": requirement.source_adapter_ref,
+                            }
+                            if requirement.proof_alternative_id else {}
+                        ),
+                    },
                 ))
 
             if len(routes) == routes_before_requirement:
                 unrouteable.append(requirement.requirement_id)
+
+        # A proof-alternative group is one mandatory semantic requirement.
+        # Its alternatives are OR, so a routeable alternative makes sibling
+        # alternatives optional acquisition paths rather than extra blockers.
+        alternatives_by_group: dict[str, set[str]] = {}
+        for requirement in request.requirements:
+            if requirement.proof_alternative_group_id:
+                alternatives_by_group.setdefault(
+                    requirement.proof_alternative_group_id, set()
+                ).add(requirement.requirement_id)
+        for requirement_ids in alternatives_by_group.values():
+            routeable_ids = {
+                route.requirement_id for route in routes
+                if route.requirement_id in requirement_ids
+            }
+            if routeable_ids:
+                unrouteable = [
+                    requirement_id for requirement_id in unrouteable
+                    if requirement_id not in requirement_ids
+                ]
 
         return RoutePlan(
             request_id=request.request_id,
