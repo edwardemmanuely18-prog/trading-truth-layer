@@ -300,6 +300,7 @@ class ProofAlternativeRegistry:
         independent_source_count: int = 0,
         coverage_ratio: float = 0.0,
         scope_valid: bool = False,
+        time_coverage_valid: bool = False,
         freshness_valid: bool = False,
         provenance_valid: bool = False,
         authority_valid: bool = False,
@@ -336,8 +337,10 @@ class ProofAlternativeRegistry:
             # Scope, provenance and integrity are universal proof controls.
             # Freshness and authority are conditional: require explicit validated
             # evidence only when the approved alternative declares those policies.
-            if not scope_valid:
+            if alternative.scope_policy_ref and not scope_valid:
                 reasons.append("SCOPE_NOT_VALIDATED")
+            if alternative.time_coverage_policy_ref and not time_coverage_valid:
+                reasons.append("TIME_COVERAGE_NOT_VALIDATED")
             if alternative.freshness_policy_ref and not freshness_valid:
                 reasons.append("FRESHNESS_NOT_VALIDATED")
             if not provenance_valid:
