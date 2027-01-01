@@ -23,6 +23,7 @@ from app.models.ptl_recipient_registry_v2 import (
 )
 from app.models.public_trust_layer_v2 import PTLArtifactV2
 from app.services.public_trust_layer_v2.services.publication_governance_service import normalize_recipient_reference
+from app.services.workspace_settings_v2.public_trust_preferences import workspace_public_trust_preference_enabled
 from app.services.artifact_integrity_v2.verification import (
     ArtifactIntegrityVerificationError,
     verify_registered_artifact,

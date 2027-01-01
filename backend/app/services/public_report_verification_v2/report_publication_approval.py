@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from app.core.rls_context import context_values
 from app.services.administration_v2.access_catalog import WORKSPACE_OWNER_BASELINE_CODES
 from app.services.artifact_integrity_v2.canonical import canonical_json_sha256
+from app.services.workspace_settings_v2.public_trust_preferences import workspace_public_trust_preference_enabled
 
 from .publication_authorization import (
     PublicReportAuthorizationDecision,

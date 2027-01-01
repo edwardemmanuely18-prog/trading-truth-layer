@@ -139,8 +139,11 @@ def test_settings_routes_and_ptl_release_actions_enforce_workspace_preferences()
     assert 'preference="public_profile_publication_enabled"' in profile
     assert 'preference="recipient_file_distribution_enabled"' in profile
     assert 'preference="public_report_publication_enabled"' in report
+    assert 'preference="public_report_publication_enabled"' in report_service
     assert 'preference="public_artifact_verification_enabled"' in governance
+    assert 'preference="public_artifact_verification_enabled"' in verification_service
     assert 'preference="recipient_file_distribution_enabled"' in governance
+    assert 'preference="recipient_file_distribution_enabled"' in recipient_service
 
 
 def test_public_trust_preference_migration_is_additive_and_default_deny():

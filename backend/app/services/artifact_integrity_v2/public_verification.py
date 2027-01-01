@@ -23,6 +23,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from .canonical import canonical_json_sha256
+from app.services.workspace_settings_v2.public_trust_preferences import workspace_public_trust_preference_enabled
 from .contracts import (
     ArtifactIdentity,
     ArtifactManifest,
