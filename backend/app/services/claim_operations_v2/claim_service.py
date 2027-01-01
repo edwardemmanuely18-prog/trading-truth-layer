@@ -932,7 +932,8 @@ def _release_canonical_snapshot_bundle_references(bundle: Any | None) -> None:
             continue
 
 
-def _prepare_snapshot_bundle_for_persistence(bundle: Any) -> Any:    """Return a persistence-only bundle with the existing TI compaction applied.
+def _prepare_snapshot_bundle_for_persistence(bundle: Any) -> Any:
+    """Return a persistence-only bundle with the existing TI compaction applied.
 
     This is deliberately non-mutating: live materialization and PTL projections
     retain the complete in-memory Trust Intelligence result, while recursive
