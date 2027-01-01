@@ -105,8 +105,10 @@ class ProofAlternative:
             raise ProofAlternativeRegistryError("minimum_coverage_ratio must be in [0, 1]")
         for name in ("source_profile_id", "source_schema_version", "source_adapter_ref"):
             value = getattr(self, name)
-            if value is not None and not str(value).strip():
-                raise ProofAlternativeRegistryError(f"{name} must be non-empty when supplied")
+            if value is None or not str(value).strip():
+                raise ProofAlternativeRegistryError(
+                    f"{name} is required for a source-qualified proof alternative"
+                )
         object.__setattr__(self, "native_record_types", _tokens(self.native_record_types))
         object.__setattr__(self, "required_fields", _field_tokens(self.required_fields))
         object.__setattr__(self, "accepted_metric_keys", _tokens(self.accepted_metric_keys, lower=True))
@@ -284,7 +286,7 @@ class ProofAlternativeRegistry:
         alternatives = self.alternatives_for(claim_type, target_requirement)
         group_id = alternatives[0].group_id if alternatives else ""
         records = set(_tokens(observed_record_types))
-        fields = set(_tokens(observed_fields, lower=True))
+        fields = set(_field_tokens(observed_fields))
         metrics = set(_tokens(observed_metric_keys, lower=True))
         rejected: dict[str, tuple[str, ...]] = {}
         satisfied: list[str] = []
@@ -294,13 +296,16 @@ class ProofAlternativeRegistry:
                 reasons.append("MINIMUM_INDEPENDENT_SOURCES_NOT_MET")
             if float(coverage_ratio) < alternative.minimum_coverage_ratio:
                 reasons.append("MINIMUM_COVERAGE_RATIO_NOT_MET")
+            # Scope, provenance and integrity are universal proof controls.
+            # Freshness and authority are conditional: require explicit validated
+            # evidence only when the approved alternative declares those policies.
             if not scope_valid:
                 reasons.append("SCOPE_NOT_VALIDATED")
-            if not freshness_valid:
+            if alternative.freshness_policy_ref and not freshness_valid:
                 reasons.append("FRESHNESS_NOT_VALIDATED")
             if not provenance_valid:
                 reasons.append("PROVENANCE_NOT_VALIDATED")
-            if not authority_valid:
+            if alternative.authority_policy_ref and not authority_valid:
                 reasons.append("SOURCE_AUTHORITY_NOT_VALIDATED")
             if not integrity_valid:
                 reasons.append("EVIDENCE_INTEGRITY_NOT_VALIDATED")
