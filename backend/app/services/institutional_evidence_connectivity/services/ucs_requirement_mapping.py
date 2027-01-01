@@ -541,7 +541,7 @@ class UCSRequirementMappingRegistry:
             existing = grouped.setdefault(entry.signature, [])
             if existing and (not entry.has_source_qualification or any(not item.has_source_qualification for item in existing)):
                 raise UCSRequirementMappingError(
-                    "multiple mappings for one requirement require complete source qualification"
+                    "duplicate active mapping signature: multiple mappings require complete source qualification"
                 )
             proof_shape = (
                 entry.source_qualification,
