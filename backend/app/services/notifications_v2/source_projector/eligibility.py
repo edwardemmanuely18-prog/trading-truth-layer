@@ -8,6 +8,7 @@ from sqlalchemy import text
 
 from app.core.rls_context import clear_rls_context, set_rls_context
 from app.core.db import SessionLocal
+from app.services.notifications_v2.event_catalog import get_notification_event_definition
 from app.services.notifications_v2.source_projector.contracts import (
     ClaimedEvent,
     ProjectorFailure,
@@ -52,6 +53,15 @@ _UNRESOLVED_SOURCE_ASSIGNMENT_KEYS = frozenset({"assigned_reviewer", "designated
 
 
 def validate_event_envelope(event: ClaimedEvent) -> None:
+    catalogue_entry = get_notification_event_definition(event.source_domain, event.source_event_type)
+    if (
+        catalogue_entry is None
+        or not catalogue_entry.uses_source_projector
+        or catalogue_entry.source_entity_type != event.source_entity_type
+        or catalogue_entry.audience_scope != event.scope_kind
+        or catalogue_entry.recipient_policy_key != event.recipient_policy_key
+    ):
+        raise ProjectorFailure("SOURCE_EVENT_INVALID")
     if event.scope_kind == "PLATFORM":
         if (
             event.source_domain != "feedback_centre"

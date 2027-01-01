@@ -1,0 +1,27 @@
+services:
+  - type: worker
+    name: ttl-notifications-source-projector
+    runtime: python
+    plan: starter
+    region: ohio
+    rootDir: backend
+    buildCommand: bash render_build.sh
+    startCommand: bash scripts/start_notifications_source_projector.sh
+    autoDeploy: false
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: TTL_DATABASE_SERVICE
+        value: notifications_source_projector
+      - key: TTL_NOTIFICATIONS_SOURCE_PROJECTOR_ENABLED
+        value: "true"
+      - key: TTL_NOTIFICATIONS_SOURCE_PROJECTOR_POLL_SECONDS
+        value: "5"
+      - key: TTL_NOTIFICATIONS_SOURCE_PROJECTOR_LEASE_SECONDS
+        value: "120"
+      - key: TTL_NOTIFICATIONS_SOURCE_PROJECTOR_BATCH_SIZE
+        value: "25"
+      - key: APP_ENV
+        value: production
+      - key: LOG_LEVEL
+        value: INFO
