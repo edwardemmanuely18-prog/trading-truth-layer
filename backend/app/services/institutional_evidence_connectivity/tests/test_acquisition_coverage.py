@@ -236,6 +236,95 @@ class AcquisitionCoverageTests(unittest.TestCase):
         self.assertEqual(summary["coverage_item_count"], 2)
         self.assertNotIn("verification_verdict", summary)
 
+    def test_coverage_counts_or_alternatives_once_and_keeps_branch_gaps_visible(self):
+        item_a = CoverageItem(
+            requirement_id="trading-records",
+            evidence_family="TRADING_ACTIVITY",
+            availability_state="NOT_OBSERVED",
+            requested=True,
+            capability_supported=False,
+            access_authorized=False,
+            returned=False,
+            registered=False,
+            expected_fields=("trade_id", "account_id"),
+            expected_record_types=("TRADE",),
+            reason_codes=("SOURCE_PROFILE_MISMATCH",),
+            proof_alternative_group_id="financial:valuation",
+            proof_alternative_id="institution-a",
+        )
+        item_b = CoverageItem(
+            requirement_id="trading-records",
+            evidence_family="TRADING_ACTIVITY",
+            availability_state="AVAILABLE",
+            requested=True,
+            capability_supported=True,
+            access_authorized=True,
+            returned=True,
+            registered=True,
+            expected_fields=("trade_id", "account_id"),
+            observed_fields=("trade_id", "account_id"),
+            expected_record_types=("TRADE",),
+            observed_record_types=("TRADE",),
+            registered_evidence_refs=("registry-evidence-b",),
+            proof_alternative_group_id="financial:valuation",
+            proof_alternative_id="institution-b",
+        )
+        snapshot = CoverageService(id_factory=lambda: "coverage-or").build_snapshot(
+            request=self.request,
+            items=(item_a, item_b),
+        )
+
+        summary = snapshot.summary()
+        self.assertEqual(summary["requirement_count"], 1)
+        self.assertEqual(summary["requirements_registered"], 1)
+        self.assertEqual(summary["proof_alternative_count"], 2)
+        self.assertEqual(summary["proof_alternatives_registered"], 1)
+        self.assertEqual(summary["proof_alternatives_with_known_gaps"], 1)
+        self.assertEqual(summary["requirements_with_known_gaps"], 0)
+
+    def test_combined_proof_coverage_requires_raw_and_metric_registration(self):
+        shared = dict(
+            requirement_id="trading-records",
+            evidence_family="TRADING_ACTIVITY",
+            availability_state="AVAILABLE",
+            requested=True,
+            capability_supported=True,
+            access_authorized=True,
+            returned=True,
+            expected_fields=("trade_id", "account_id"),
+            observed_fields=("trade_id", "account_id"),
+            expected_record_types=("TRADE",),
+            observed_record_types=("TRADE",),
+            registered_evidence_refs=("registry-raw-evidence",),
+            source_metric_policy="RAW_AND_SOURCE_METRIC",
+            required_source_metric_keys=("portfolio_nav",),
+            source_metric_keys=("portfolio_nav",),
+            proof_alternative_group_id="financial:valuation-combined",
+            proof_alternative_id="institution-c-raw-and-metric",
+        )
+        raw_only = CoverageItem(
+            **shared,
+            registered=True,
+            registered_source_metric_refs=(),
+        )
+        complete = CoverageItem(
+            **{**shared, "proof_alternative_id": "institution-d-raw-and-metric"},
+            registered=True,
+            registered_source_metric_refs=("registry-source-metric",),
+        )
+
+        raw_only_snapshot = CoverageService(id_factory=lambda: "coverage-raw-only").build_snapshot(
+            request=self.request,
+            items=(raw_only,),
+        )
+        complete_snapshot = CoverageService(id_factory=lambda: "coverage-combined").build_snapshot(
+            request=self.request,
+            items=(complete,),
+        )
+
+        self.assertEqual(raw_only_snapshot.summary()["requirements_registered"], 0)
+        self.assertEqual(complete_snapshot.summary()["requirements_registered"], 1)
+
     def test_coverage_projection_preserves_per_route_errors_and_refs(self):
         pipeline = FakeRegistryPipeline()
         orchestrator = AcquisitionOrchestrator(
