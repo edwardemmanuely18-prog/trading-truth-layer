@@ -24,12 +24,12 @@ class FakeKeyring:
         del self.values[(service, username)]
 
 
-class WinVaultKeyring:
+class WindowsBackend:
     __module__ = "keyring.backends.windows"
     priority = 1
 
 
-class Keyring:
+class MacOSBackend:
     __module__ = "keyring.backends.macos"
     priority = 1
 
@@ -37,8 +37,8 @@ class Keyring:
 @pytest.mark.parametrize(
     ("system", "backend"),
     [
-        ("Windows", WinVaultKeyring()),
-        ("Darwin", Keyring()),
+        ("Windows", WindowsBackend()),
+        ("Darwin", MacOSBackend()),
     ],
 )
 def test_credential_store_uses_only_explicit_os_backends(system, backend):
@@ -89,7 +89,7 @@ def test_invalid_reference_and_empty_secret_are_rejected():
     store = OSCredentialStore(
         system="Windows",
         keyring_module=FakeKeyring(),
-        backend=WinVaultKeyring(),
+        backend=WindowsBackend(),
     )
     with pytest.raises(CredentialStoreError):
         store.set_secret("../outside", "not-accepted")
