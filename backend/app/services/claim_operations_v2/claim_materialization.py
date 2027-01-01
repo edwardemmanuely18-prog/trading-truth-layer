@@ -2862,6 +2862,11 @@ class ClaimMaterializationService:
                 generated_at=generated,
             )
 
+        proof_alternative_decisions = self._evaluate_proof_alternative_evidence(
+            claim_type=resolved_claim_type,
+            eligibility=eligibility,
+        )
+
         observed_scope = self._build_observed_evidence_scope(
             registry_context=registry_for_verification,
             eligibility=eligibility,
@@ -2904,6 +2909,11 @@ class ClaimMaterializationService:
         evidence_summary = self.claim_service._adapt_registry_snapshot(
             canonical_evidence_context
         )
+        if proof_alternative_decisions:
+            evidence_summary = replace(
+                evidence_summary,
+                proof_alternative_decisions=proof_alternative_decisions,
+            )
 
         # Evidence State is the canonical lifecycle-read model. Apply the
         # explicit independence/reconciliation determinations produced by
