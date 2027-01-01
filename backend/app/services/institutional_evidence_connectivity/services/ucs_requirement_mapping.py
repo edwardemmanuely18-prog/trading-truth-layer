@@ -540,8 +540,12 @@ class UCSRequirementMappingRegistry:
             known = qualifications_by_signature.setdefault(entry.signature, set())
             existing = grouped.setdefault(entry.signature, [])
             if not entry.has_source_qualification and existing:
+                if all(not item.has_source_qualification for item in existing):
+                    raise UCSRequirementMappingError(
+                        "duplicate active mapping signature; resolve the conflict before deployment"
+                    )
                 raise UCSRequirementMappingError(
-                    "multiple mappings for one requirement require complete source qualification"
+                    "source-qualified alternatives cannot be mixed with an unqualified legacy mapping"
                 )
             if entry.has_source_qualification and any(not item.has_source_qualification for item in existing):
                 raise UCSRequirementMappingError(
