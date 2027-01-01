@@ -337,7 +337,7 @@ BEGIN
     IF NEW.decided_by_user_id IS DISTINCT FROM v_actor
        OR v_actor=OLD.requested_by_user_id
        OR NEW.decided_at IS NULL
-       OR NEW.decision_value IS DISTINCT FROM CASE WHEN NEW.status='APPROVED' THEN 'APPROVE' ELSE 'REJECT' END
+       OR NEW.decision_value IS DISTINCT FROM (CASE WHEN NEW.status='APPROVED' THEN 'APPROVE' ELSE 'REJECT' END)
        OR NEW.decision_reason_sha256 IS NULL THEN
       RAISE EXCEPTION 'DG-10 approval/rejection requires an independent decision-maker';
     END IF;
