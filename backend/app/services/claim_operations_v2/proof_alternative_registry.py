@@ -388,7 +388,10 @@ class ProofAlternativeRegistry:
                 reasons.append("PROVENANCE_NOT_VALIDATED")
             if alternative.authority_policy_ref and not authority_valid:
                 reasons.append("SOURCE_AUTHORITY_NOT_VALIDATED")
-            if alternative.independence_policy_ref and not independence_valid:
+            if (
+                alternative.minimum_independent_sources > 1
+                or alternative.independence_policy_ref
+            ) and not independence_valid:
                 reasons.append("INDEPENDENCE_NOT_VALIDATED")
             if not integrity_valid:
                 reasons.append("EVIDENCE_INTEGRITY_NOT_VALIDATED")
