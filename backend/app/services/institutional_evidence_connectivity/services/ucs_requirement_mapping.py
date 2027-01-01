@@ -217,8 +217,10 @@ class UCSRequirementMapping:
             raise UCSRequirementMappingError("UCS acquisition mapping cannot represent a derived/non-acquisition requirement")
         for name in ("source_profile_id", "source_schema_version", "source_adapter_ref"):
             value = getattr(self, name)
-            if value is not None and not str(value).strip():
-                raise UCSRequirementMappingError(f"{name} must be a non-empty source selector when supplied")
+            if value is None or not str(value).strip():
+                raise UCSRequirementMappingError(
+                    f"{name} is required for a source-qualified institutional proof alternative"
+                )
         if not 0.0 <= float(self.minimum_coverage_ratio) <= 1.0:
             raise UCSRequirementMappingError("minimum_coverage_ratio must be in [0, 1]")
         if int(self.minimum_independent_sources) < 1:
@@ -445,7 +447,7 @@ class UCSRequirementMappingRegistry:
             known = qualifications_by_signature.setdefault(entry.signature, set())
             if qualification in known:
                 raise UCSRequirementMappingError(
-                    "duplicate active mapping signature/source qualification and proof contract"
+                    "duplicate active mapping signature: identical source qualification and proof contract"
                 )
             known.add(qualification)
             grouped.setdefault(entry.signature, []).append(entry)
@@ -506,7 +508,7 @@ class UCSRequirementMappingRegistry:
                     continue
                 valid_entries.append(entry)
             if not valid_entries:
-                unresolved.append(f"{label}=NO_COMPATIBLE_APPROVED_PROOF_ALTERNATIVE")
+                unresolved.append(f"{label}=METRIC_POLICY_NOT_SUPPORTED_BY_CANONICAL_REQUIREMENT")
                 continue
             resolved += 1
         return RequirementMappingCoverage(
