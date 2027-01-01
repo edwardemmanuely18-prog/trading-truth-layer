@@ -182,32 +182,40 @@ class FinancialProviderRegistry:
             FinancialProvider,
         ] = {}
 
+    def _resolve_key(self, name: str) -> str | None:
+        key = str(name or "").strip()
+        if key in self._providers:
+            return key
+        normalized = key.casefold()
+        identity = resolve_provider_identity(name, engine_hint="financial")
+        for registered_name, existing in self._providers.items():
+            existing_normalized = str(registered_name).strip().casefold()
+            if normalized == existing_normalized:
+                return registered_name
+            if identity is None:
+                continue
+            existing_identity = resolve_provider_identity(
+                existing.name(), engine_hint="financial"
+            )
+            if existing_identity is None or existing_identity.kind != identity.kind:
+                continue
+            if identity.kind == "provider":
+                if existing_identity.provider_id == identity.provider_id:
+                    return registered_name
+            elif existing_identity.transport_id == identity.transport_id:
+                return registered_name
+        return None
+
     def register(
         self,
         provider: FinancialProvider,
     ) -> None:
         name = provider.name()
-        normalized = str(name).strip().casefold()
-        identity = resolve_provider_identity(name, engine_hint="financial")
-        if identity is not None:
-            for existing in self._providers.values():
-                existing_identity = resolve_provider_identity(
-                    existing.name(), engine_hint="financial"
-                )
-                if (
-                    existing_identity is not None
-                    and existing_identity.kind == identity.kind
-                    and (
-                        existing_identity.provider_id == getattr(identity, "provider_id", None)
-                        if identity.kind == "provider"
-                        else existing_identity.transport_id == getattr(identity, "transport_id", None)
-                    )
-                ):
-                    raise ValueError(
-                        f"Financial provider identity '{name}' is already registered."
-                    )
-        if any(str(key).strip().casefold() == normalized for key in self._providers):
-            raise ValueError(f"Financial provider '{name}' is already registered.")
+        existing = self._resolve_key(name)
+        if existing is not None:
+            raise ValueError(
+                f"Financial provider identity '{name}' is already registered as '{existing}'."
+            )
         self._providers[name] = provider
 
     def unregister(
@@ -215,10 +223,9 @@ class FinancialProviderRegistry:
         name: str,
     ) -> None:
 
-        self._providers.pop(
-            name,
-            None,
-        )
+        key = self._resolve_key(name)
+        if key is not None:
+            self._providers.pop(key, None)
 
     def provider(
         self,
@@ -227,9 +234,8 @@ class FinancialProviderRegistry:
         FinancialProvider
     ]:
 
-        return self._providers.get(
-            name
-        )
+        key = self._resolve_key(name)
+        return self._providers.get(key) if key is not None else None
 
     def providers(
         self,
