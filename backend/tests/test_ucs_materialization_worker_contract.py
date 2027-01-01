@@ -108,7 +108,10 @@ class UCSMaterializationWorkerContractTests(unittest.TestCase):
 
         self.assertIn("derive_snapshot_revision_id(revision_request_id)", materializer)
         self.assertIn("composite_snapshot_id=final_composite_id", materializer)
-        self.assertIn("release_bundle_after_persistence=not retain_evidence_details", materializer)
+        self.assertIn('save_snapshot_kwargs["release_bundle_after_persistence"]', materializer)
+        self.assertIn('save_snapshot_kwargs["release_bundle_after_persistence"] = (', materializer)
+        self.assertIn('not retain_evidence_details', materializer)
+        self.assertIn('supports_snapshot_release', materializer)
         self.assertIn("prepared_dependencies=prepared_temporal_dependencies", materializer)
         self.assertIn("bundle=(bundle if retain_evidence_details else None)", materializer)
         self.assertIn("tuple(prepared_dependencies)", temporal)
