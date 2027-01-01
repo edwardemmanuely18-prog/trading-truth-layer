@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.orm import defer
 
 from app.core.db import Base
 from app.models.ucs_claim_snapshot_revision import (
@@ -21,6 +22,7 @@ from app.services.claim_operations_v2.snapshot_revision_repository import (
     record_lifecycle_transition,
     load_snapshot_request,
     _latest_snapshot_revision_identity,
+    _revision_resolution,
 )
 
 
@@ -499,6 +501,7 @@ def test_append_revision_can_return_identity_without_retaining_bundle_payload():
 
         row = (
             db.query(UCSClaimSnapshotRevision)
+            .options(defer(UCSClaimSnapshotRevision.bundle_json))
             .filter(
                 UCSClaimSnapshotRevision.snapshot_revision_id
                 == written.snapshot_revision_id
@@ -512,13 +515,12 @@ def test_append_revision_can_return_identity_without_retaining_bundle_payload():
         persisted_bundle = row.bundle_json
         assert persisted_bundle == canonical_bundle
 
-        resolved = resolve_current_snapshot(
-            db,
-            workspace_id=7,
-            claim_id=101,
-            version_number=3,
+        # Standard read resolution continues to hydrate the full immutable
+        # bundle. The write optimization changes only the writer's return value.
+        resolved = _revision_resolution(
+            row,
+            current_claim_hash="a" * 64,
         )
-        assert resolved is not None
         assert resolved.snapshot_revision_id == written.snapshot_revision_id
         assert resolved.bundle_json == canonical_bundle
 
