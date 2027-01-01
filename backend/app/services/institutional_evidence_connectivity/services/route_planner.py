@@ -307,6 +307,26 @@ class RoutePlanner:
             if len(routes) == routes_before_requirement:
                 unrouteable.append(requirement.requirement_id)
 
+        # A proof-alternative group is one mandatory semantic requirement.
+        # Its alternatives are OR, so a routeable alternative makes sibling
+        # alternatives optional acquisition paths rather than extra blockers.
+        alternatives_by_group: dict[str, set[str]] = {}
+        for requirement in request.requirements:
+            if requirement.proof_alternative_group_id:
+                alternatives_by_group.setdefault(
+                    requirement.proof_alternative_group_id, set()
+                ).add(requirement.requirement_id)
+        for requirement_ids in alternatives_by_group.values():
+            routeable_ids = {
+                route.requirement_id for route in routes
+                if route.requirement_id in requirement_ids
+            }
+            if routeable_ids:
+                unrouteable = [
+                    requirement_id for requirement_id in unrouteable
+                    if requirement_id not in requirement_ids
+                ]
+
         return RoutePlan(
             request_id=request.request_id,
             routes=tuple(routes),
