@@ -89,6 +89,11 @@ class EvidenceRequirement:
     applicability_rule_ref: str | None = None
     failure_policy: str = "REPORT_LIMITATION"
     source_acquisition_required: bool = True
+    proof_alternative_group_id: str | None = None
+    proof_alternative_id: str | None = None
+    source_profile_id: str | None = None
+    source_schema_version: str | None = None
+    source_adapter_ref: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -123,6 +128,19 @@ class EvidenceRequirement:
                 "IEC cannot acquire raw evidence directly for TRUST_INTELLIGENCE; "
                 "that pillar consumes canonical lower-pillar states"
             )
+        if bool(self.proof_alternative_group_id) != bool(self.proof_alternative_id):
+            raise ContractValidationError("proof alternative group and alternative IDs must be supplied together")
+        for name in ("proof_alternative_group_id", "proof_alternative_id"):
+            value = getattr(self, name)
+            if value is not None:
+                require_non_empty(value, name)
+        source_selectors = (self.source_profile_id, self.source_schema_version, self.source_adapter_ref)
+        if any(value is not None for value in source_selectors) and self.proof_alternative_id is None:
+            raise ContractValidationError("source-qualified selectors require an explicit proof alternative")
+        for name in ("source_profile_id", "source_schema_version", "source_adapter_ref"):
+            value = getattr(self, name)
+            if value is not None:
+                require_non_empty(value, name)
 
 
 @dataclass(frozen=True, slots=True)
