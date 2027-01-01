@@ -96,6 +96,7 @@ class ProofAlternative:
     approval_reference: str
     source_adapter_family: str
     source_profile_id: str | None = None
+    source_evidence_profile_version: int | None = None
     source_schema_version: str | None = None
     source_adapter_ref: str | None = None
     native_record_types: tuple[str, ...] = ()
@@ -137,6 +138,14 @@ class ProofAlternative:
                 raise ProofAlternativeRegistryError(
                     f"{name} is required for a source-qualified proof alternative"
                 )
+        if (
+            isinstance(self.source_evidence_profile_version, bool)
+            or not isinstance(self.source_evidence_profile_version, int)
+            or self.source_evidence_profile_version < 1
+        ):
+            raise ProofAlternativeRegistryError(
+                "source_evidence_profile_version must be a positive integer for a source-qualified proof alternative"
+            )
         object.__setattr__(self, "native_record_types", _tokens(self.native_record_types))
         object.__setattr__(self, "required_fields", _field_tokens(self.required_fields))
         object.__setattr__(self, "accepted_metric_keys", _tokens(self.accepted_metric_keys, lower=True))
@@ -170,6 +179,7 @@ class ProofAlternative:
     def source_qualification(self) -> tuple[str | None, str | None, str | None, str]:
         return (
             self.source_profile_id,
+            self.source_evidence_profile_version,
             self.source_schema_version,
             self.source_adapter_ref,
             self.source_adapter_family,
@@ -187,6 +197,7 @@ class ProofAlternative:
             "approval_status": self.approval_status,
             "approval_reference": self.approval_reference,
             "source_qualification": self.source_qualification,
+            "source_evidence_profile_version": self.source_evidence_profile_version,
             "native_record_types": self.native_record_types,
             "required_fields": self.required_fields,
             "accepted_metric_keys": self.accepted_metric_keys,
@@ -332,6 +343,7 @@ class ProofAlternativeRegistry:
         authority_valid: bool = False,
         integrity_valid: bool = False,
         observed_source_profile_id: str | None = None,
+        observed_source_evidence_profile_version: int | None = None,
         observed_source_schema_version: str | None = None,
         observed_source_adapter_ref: str | None = None,
         observed_source_adapter_family: str | None = None,
@@ -382,6 +394,8 @@ class ProofAlternativeRegistry:
                 reasons.append("EVIDENCE_INTEGRITY_NOT_VALIDATED")
             if alternative.source_profile_id and alternative.source_profile_id != observed_source_profile_id:
                 reasons.append("SOURCE_PROFILE_MISMATCH")
+            if alternative.source_evidence_profile_version != observed_source_evidence_profile_version:
+                reasons.append("SOURCE_EVIDENCE_PROFILE_VERSION_MISMATCH")
             if alternative.source_schema_version and alternative.source_schema_version != observed_source_schema_version:
                 reasons.append("SOURCE_SCHEMA_VERSION_MISMATCH")
             if alternative.source_adapter_ref and alternative.source_adapter_ref != observed_source_adapter_ref:
