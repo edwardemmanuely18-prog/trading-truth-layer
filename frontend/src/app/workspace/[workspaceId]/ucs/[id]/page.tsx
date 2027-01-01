@@ -1340,9 +1340,10 @@ export default function InternalClaimViewPage() {
   const state = response?.state ?? null;
   const composition = response?.composition ?? null;
 
-  const materialized = Boolean(
-    response?.metadata.snapshot_available && response?.state.materialized !== false,
-  );
+  // Plane B availability is the canonical current-snapshot signal.
+  // ClaimStateSnapshot.status is a distinct domain assessment and must not
+  // override a snapshot that the backend has already resolved as current.
+  const materialized = response?.metadata.snapshot_available === true;
 
   const evidence = state?.evidence;
   const performance = state?.performance;
