@@ -55,6 +55,11 @@ class CapabilityResolver:
         source_selectors = (
             ("SOURCE_PROFILE", requirement.source_profile_id, capability.metadata.get("source_profile_id")),
             (
+                "SOURCE_EVIDENCE_PROFILE_VERSION",
+                requirement.source_evidence_profile_version,
+                capability.metadata.get("source_evidence_profile_version"),
+            ),
+            (
                 "SOURCE_SCHEMA_VERSION",
                 requirement.source_schema_version,
                 capability.metadata.get("source_schema_version") or capability.metadata.get("schema_version"),
