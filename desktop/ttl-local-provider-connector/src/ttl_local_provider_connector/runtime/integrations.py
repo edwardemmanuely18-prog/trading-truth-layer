@@ -36,6 +36,32 @@ CanonicalEngineResolver = Callable[[str], str | None]
 AgentRequestFactory = Callable[[Mapping[str, Any], Any], WorkerRequest]
 AgentExecutorMap = MutableMapping[str, Callable[[dict[str, Any], Any], dict[str, Any]]]
 
+_SECRET_RESULT_PARTS = (
+    "password", "passwd", "secret", "token", "apikey", "authorization",
+    "cookie", "privatekey", "mf acode", "otpcode", "totpcode",
+)
+_LOCAL_ID_RESULT_KEYS = frozenset({
+    "accountid", "accountnumber", "brokeraccountid", "accountname",
+    "login", "username", "userid", "orderid", "executionid", "conid",
+    "positionid", "processid", "pid", "path", "filepath", "terminalpath",
+    "installationpath", "executablepath", "datapath", "configpath",
+})
+
+
+def _validate_worker_result_projection(value: Any) -> None:
+    """Reject provider-local identities, filesystem details and credential data."""
+    if isinstance(value, Mapping):
+        for raw_key, child in value.items():
+            normalized = "".join(char for char in str(raw_key).casefold() if char.isalnum())
+            if normalized in _LOCAL_ID_RESULT_KEYS or any(
+                part.replace(" ", "") in normalized for part in _SECRET_RESULT_PARTS
+            ):
+                raise RuntimeIntegrationError("agent_worker_result_contains_local_or_secret_data")
+            _validate_worker_result_projection(child)
+    elif isinstance(value, (list, tuple)):
+        for child in value:
+            _validate_worker_result_projection(child)
+
 
 def _require_canonical_engine(
     provider_id: str,
@@ -78,7 +104,11 @@ class WorkerHostThreadRunner:
             raise ValueError("Worker runner request timeout is invalid.")
         if not 1.0 <= float(request_timeout_seconds) <= 130.0:
             raise ValueError("Worker runner request timeout must be between 1 and 130 seconds.")
-        if not 1.0 <= float(close_timeout_seconds) <= 30.0:
+        if (
+            isinstance(close_timeout_seconds, bool)
+            or not isinstance(close_timeout_seconds, (int, float))
+            or not 1.0 <= float(close_timeout_seconds) <= 30.0
+        ):
             raise ValueError("Worker runner close timeout must be between 1 and 30 seconds.")
         self._host = host
         self._request_timeout = float(request_timeout_seconds)
@@ -236,6 +266,11 @@ class AgentProviderConnectorExecutor:
                 "verified": False,
                 "error_code": "agent_worker_request_translation_failed",
             }
+
+        try:
+            _validate_worker_result_projection(dict(response.result or {}))
+        except RuntimeIntegrationError as exc:
+            return {"success": False, "verified": False, "error_code": exc.code}
 
         result = {
             "success": response.outcome == "succeeded",
