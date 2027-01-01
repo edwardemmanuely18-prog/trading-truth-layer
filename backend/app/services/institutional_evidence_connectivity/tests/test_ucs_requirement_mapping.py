@@ -82,6 +82,10 @@ class UCSRequirementMappingRegistryTests(unittest.TestCase):
             "minimum_independent_sources": 1,
             "source_metric_policy": MetricPolicy.RAW_EVIDENCE_REQUIRED,
             "accepted_source_metric_keys": (),
+            "source_profile_id": "fixture-institution-profile-v1",
+            "source_evidence_profile_version": 1,
+            "source_schema_version": "fixture-schema-v1",
+            "source_adapter_ref": "fixture-institutional-adapter:v1",
         }
         values.update(overrides)
         return UCSRequirementMapping(**values)
@@ -358,6 +362,10 @@ class UCSRequirementMappingRegistryTests(unittest.TestCase):
             minimum_independent_sources=1,
             source_metric_policy=MetricPolicy.RAW_EVIDENCE_REQUIRED,
             accepted_source_metric_keys=(),
+            source_profile_id="staging-profile-77",
+            source_evidence_profile_version=1,
+            source_schema_version="staging-schema-v1",
+            source_adapter_ref="staging-adapter:v1",
             metadata={
                 "deployment_tier": "STAGING_ONLY",
                 "fixture_marker": "SYNTHETIC_FIXTURE_ONLY",
@@ -434,6 +442,68 @@ class UCSRequirementMappingRegistryTests(unittest.TestCase):
         self.assertEqual(request.claim_ref, "ucs:77:101:v1")
         self.assertFalse(request.canonical_claim_scope_resolved)
         self.assertIsNone(request.source_environment_scope)
+
+    def test_multiple_source_qualified_mappings_resolve_as_one_semantic_requirement(self):
+        profile = CanonicalProfile()
+        requirement = profile.requirements[0]
+        first = self._mapping(
+            requirement,
+            mapping_id="risk-snapshot-institution-a",
+            source_profile_id="institution-a-profile",
+            source_schema_version="risk-schema-v1",
+            source_adapter_ref="institution-a-adapter:v1",
+        )
+        second = self._mapping(
+            requirement,
+            mapping_id="risk-snapshot-institution-b",
+            source_profile_id="institution-b-profile",
+            source_schema_version="risk-schema-v4",
+            source_adapter_ref="institution-b-adapter:v2",
+            record_types=("PORTFOLIO_RISK_SNAPSHOT",),
+            required_fields=("portfolio_id", "as_of", "gross_exposure"),
+        )
+        registry = UCSRequirementMappingRegistry(mappings=(first, second))
+
+        coverage = registry.coverage(canonical_claim=self._claim(), requirement_profile=profile)
+        resolved = registry.resolve(canonical_claim=self._claim(), requirement_profile=profile)
+
+        self.assertTrue(coverage.ready)
+        self.assertEqual(coverage.requirement_count, 1)
+        self.assertEqual(coverage.resolved_count, 1)
+        self.assertEqual(coverage.proof_alternative_count, 2)
+        self.assertEqual(len(resolved), 2)
+        self.assertEqual(
+            {item.proof_alternative_group_id for item in resolved},
+            {first.proof_alternative_group_id},
+        )
+        self.assertEqual(
+            {item.proof_alternative_id for item in resolved},
+            {first.mapping_id, second.mapping_id},
+        )
+        self.assertEqual(
+            {item.source_profile_id for item in resolved},
+            {"institution-a-profile", "institution-b-profile"},
+        )
+        shared_proofs = registry.proof_alternative_registry.alternatives_for(
+            "RISK",
+            "risk_snapshot",
+            group_id=first.proof_alternative_group_id,
+        )
+        self.assertEqual(len(shared_proofs), 2)
+        self.assertEqual(
+            {item.alternative_id for item in shared_proofs},
+            {first.mapping_id, second.mapping_id},
+        )
+        self.assertEqual(
+            {item.source_profile_id for item in shared_proofs},
+            {"institution-a-profile", "institution-b-profile"},
+        )
+
+    def test_duplicate_source_qualification_and_proof_shape_are_rejected(self):
+        first = self._mapping(mapping_id="same-source-a")
+        second = self._mapping(mapping_id="same-source-b")
+        with self.assertRaisesRegex(UCSRequirementMappingError, "duplicate active mapping signature"):
+            UCSRequirementMappingRegistry(mappings=(first, second))
 
     def test_selected_mapping_requires_exact_profile_signature_and_server_selected_id(self):
         profile = CanonicalProfile()
