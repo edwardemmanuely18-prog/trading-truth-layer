@@ -364,30 +364,29 @@ class TTLIBKRBridge:
         operation: str,
         payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Expose an in-process session-control and summary port for LPC.
+        """Expose an in-process session-control and sanitized summary port.
 
-        The Bridge remains the owner of its OS-backed connection credential,
-        local TWS/Gateway session and canonical Gateway adapter. Raw local
-        account identifiers and provider-native snapshots never cross this
-        public integration boundary.
-        """        with self.operation_lock:
+        Enrollment and the OS-backed connection credential remain owned by
+        this Bridge. Account identifiers and provider-native snapshots are
+        reduced to counts before returning to the shared connector runtime.
+        """
+        allowed = {
+            "health",
+            "connect",
+            "discover_accounts",
+            "acquire",
+            "disconnect",
+        }
+        name = str(operation or "").strip().lower()
+        if name not in allowed:
+            raise RuntimeError("Unsupported local IBKR bridge operation.")
+        if payload is not None and (not isinstance(payload, dict) or payload):
+            raise RuntimeError("Local IBKR bridge operation payload is not supported.")
 
-            allowed = {
-                "health",
-                "connect",
-                "discover_accounts",
-                "acquire",
-                "disconnect",
-            }
-            name = str(operation or "").strip().lower()
-            if name not in allowed:
-                raise RuntimeError("Unsupported local IBKR bridge operation.")
-            if payload is not None and (not isinstance(payload, dict) or payload):
-                raise RuntimeError("Local IBKR bridge operation payload is not supported.")
-
+        with self.operation_lock:
             if self.stop_event.is_set():
                 raise RuntimeError("The local IBKR Bridge is stopping.")
-            result = self._execute({"operation": name, "payload": {}})
+            result = self._execute_unlocked({"operation": name, "payload": {}})
             if not isinstance(result, dict):
                 raise RuntimeError("The local IBKR bridge returned an invalid result.")
 
@@ -397,10 +396,14 @@ class TTLIBKRBridge:
                     "account_count": len(self.account_ids),
                 }
             if name == "connect":
-                return {"connected": bool(result.get("connected"))}
+                if not isinstance(result.get("connected"), bool):
+                    raise RuntimeError("The local IBKR connection result is invalid.")
+                return {"connected": result["connected"]}
             if name == "discover_accounts":
                 account_ids = result.get("account_ids")
-                if not isinstance(account_ids, list):
+                if not isinstance(account_ids, list) or any(
+                    not isinstance(value, str) for value in account_ids
+                ):
                     raise RuntimeError("The local IBKR account discovery result is invalid.")
                 return {"account_count": len(account_ids)}
             if name == "acquire":
@@ -421,7 +424,7 @@ class TTLIBKRBridge:
                 return {"collection_counts": counts}
             if name == "disconnect":
                 return {"connected": False}
-            raise RuntimeError("Unsupported local IBKR bridge operation.")
+        raise RuntimeError("Unsupported local IBKR bridge operation.")
 
     def _send_command_response(self, command: dict[str, Any], result: dict[str, Any] | None, error: Exception | None) -> None:
         command_id = str(command.get("request_id") or "")
