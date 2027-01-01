@@ -5,6 +5,7 @@ from pathlib import Path
 import unittest
 
 from app.services.claim_operations_v2.evidence_eligibility import (
+    EvidenceEligibilityRecord,
     ClaimEvidenceEligibilityResolver,
 )
 from app.services.claim_operations_v2.claim_materialization import (
@@ -232,6 +233,126 @@ class ClaimMaterializationMemoryReleaseTests(unittest.TestCase):
         self.assertIn("for obj in objects", method_source)
         self.assertIn("evidence_items.sort(key=lambda item: item[2])", method_source)
         self.assertIn("[UCS DEBUG][ELIGIBILITY][MEMORY_CHECKPOINT]", method_source)
+
+    def test_background_eligibility_drops_unmapped_record_wrappers_but_preserves_all_aggregates(self) -> None:
+        requirement = EvidenceRequirement(
+            evidence_type="ACCOUNT",
+            level=EvidenceRequirementLevel.SUPPORTING,
+            role=EvidenceRole.SUPPORTING,
+            origin=EvidenceOrigin.REGISTRY_DERIVED,
+        )
+
+        class RetentionTestResolver(ClaimEvidenceEligibilityResolver):
+            def _requirements_for_claim_scope(self, **kwargs):
+                return (requirement,), (), "test-profile"
+
+            def _match_requirements(self, obj, requirements, **kwargs):
+                return tuple(requirements) if obj.get("mapped") else ()
+
+            def _evaluate_object(self, *, obj, collection_key, matches, **kwargs):
+                matched = tuple(self._requirement_key(item) for item in matches)
+                return EvidenceEligibilityRecord(
+                    evidence_id=str(obj["evidence_id"]),
+                    eligible=bool(matches),
+                    matched_requirements=matched,
+                    excluded_reasons=() if matches else ("CLAIM_TYPE_EVIDENCE_MAPPING_MISMATCH",),
+                    evidence_type=str(obj["evidence_type"]),
+                    origin="REGISTRY_DERIVED",
+                    source_engine="TEST_REGISTRY",
+                    requirement_levels=("SUPPORTING",) if matches else (),
+                    roles=("SUPPORTING",) if matches else (),
+                    metadata={
+                        "semantic_types": ("ACCOUNT",),
+                        "detail_summary": {},
+                        "limitations": () if matches else ("CLAIM_TYPE_EVIDENCE_MAPPING_MISMATCH",),
+                        "conflict_state": "NONE",
+                        "source_metric_scope_eligible": (
+                            obj.get("source_metric_scope_eligible") is True
+                        ),
+                    },
+                )
+
+            @classmethod
+            def _semantic_collection_key(cls, *, collection_key, evidence_type, obj=None):
+                return str(evidence_type or collection_key).lower()
+
+            @classmethod
+            def _semantic_types(cls, obj):
+                return ("ACCOUNT",)
+
+        mapped = [
+            {"evidence_id": f"mapped-{index}", "evidence_type": "ACCOUNT", "mapped": True}
+            for index in range(4)
+        ]
+        unmapped = [
+            {"evidence_id": f"unmapped-{index}", "evidence_type": "UNMAPPED", "mapped": False}
+            for index in range(1200)
+        ]
+        optional_metric = {
+            "evidence_id": "source-metric-support",
+            "evidence_type": "SOURCE_METRIC",
+            "mapped": False,
+            "source_metric_scope_eligible": True,
+        }
+        context = {
+            "evidence": {
+                "account": mapped,
+                "unmapped": unmapped,
+                "source_metric": [optional_metric],
+            },
+            "metadata": {"registry_snapshot_id": "registry:test"},
+        }
+        resolver = RetentionTestResolver()
+
+        full = resolver.resolve(
+            claim_type=ClaimType.INFRASTRUCTURE,
+            scope=ClaimScope(),
+            registry_context=context,
+            retain_detail_payloads=False,
+            retain_record_details=True,
+        )
+        compact = resolver.resolve(
+            claim_type=ClaimType.INFRASTRUCTURE,
+            scope=ClaimScope(),
+            registry_context=context,
+            retain_detail_payloads=False,
+            retain_record_details=False,
+        )
+
+        self.assertEqual(full.counts, compact.counts)
+        self.assertEqual(
+            full.metadata["requirement_status"],
+            compact.metadata["requirement_status"],
+        )
+        self.assertEqual(
+            full.metadata["record_match_counts"],
+            compact.metadata["record_match_counts"],
+        )
+        self.assertEqual(
+            full.metadata["source_native_mapping_decisions"],
+            compact.metadata["source_native_mapping_decisions"],
+        )
+        self.assertEqual(
+            full.metadata["temporal_scope_diagnostics"],
+            compact.metadata["temporal_scope_diagnostics"],
+        )
+        self.assertEqual(full.eligible_evidence, compact.eligible_evidence)
+        self.assertEqual(full.excluded_evidence, compact.excluded_evidence)
+        self.assertEqual(full.claim_evidence, compact.claim_evidence)
+        self.assertEqual(len(full.records), 1205)
+        self.assertEqual(len(compact.records), 5)
+        self.assertEqual(
+            [record.evidence_id for record in compact.records if record.evidence_type == "SOURCE_METRIC"],
+            ["source-metric-support"],
+        )
+        self.assertEqual(
+            compact.metadata["record_detail_retention"],
+            "MAPPED_AND_OPTIONAL_SUPPORT",
+        )
+        self.assertEqual(
+            compact.metadata["retained_record_count"],
+            5,
+        )
 
     def test_registry_query_does_not_treat_claim_period_as_registered_at(self) -> None:
         captured = {}

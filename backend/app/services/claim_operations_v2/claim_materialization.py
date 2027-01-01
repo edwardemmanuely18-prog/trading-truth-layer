@@ -5594,12 +5594,14 @@ class ClaimMaterializationService:
             supports_progress_callback = "progress_callback" in parameters or supports_kwargs
             supports_release_unmapped = "release_unmapped_evidence" in parameters or supports_kwargs
             supports_retain_details = "retain_detail_payloads" in parameters or supports_kwargs
+            supports_retain_records = "retain_record_details" in parameters or supports_kwargs
         except (TypeError, ValueError):
             supports_profile = False
             supports_temporal_scope = False
             supports_progress_callback = False
             supports_release_unmapped = False
             supports_retain_details = False
+            supports_retain_records = False
 
         if supports_profile:
             # Reuse the exact contract that was used for Registry retrieval.
@@ -5666,6 +5668,8 @@ class ClaimMaterializationService:
             kwargs["release_unmapped_evidence"] = True
         if supports_retain_details and not retain_detail_payloads:
             kwargs["retain_detail_payloads"] = False
+        if supports_retain_records and not retain_detail_payloads:
+            kwargs["retain_record_details"] = False
 
         print(
             "[UCS DEBUG][MATERIALIZE][TEMPORAL_SCOPE]",
@@ -9992,7 +9996,9 @@ class ClaimMaterializationService:
                 "total_objects": mapped_count,
                 "evidence_count": mapped_count,
                 "total_records": mapped_count,
-                "registered_object_count": len(eligibility.records),
+                "registered_object_count": int(
+                    eligibility.counts.get("registered", len(eligibility.records)) or 0
+                ),
                 "mapped_count": mapped_count,
                 "eligible_count": eligible_count,
                 "mapped_excluded_count": eligibility.counts.get("mapped_excluded", 0),
@@ -10529,22 +10535,15 @@ class ClaimMaterializationService:
             else:
                 state = EvidenceCapabilityState.UNAVAILABLE.value
 
-            matching_records = [
-                record
-                for record in eligibility.records
-                if evidence_type in {
-                    canonical_evidence_type(getattr(record, "evidence_type", "")),
-                    *(
-                        semantic_types_for_evidence_type(
-                            getattr(record, "evidence_type", ""),
-                        )
-                    ),
-                }
-                or evidence_type in {
-                    str(key).upper()
-                    for key in getattr(record, "matched_requirements", ()) or ()
-                }
-            ]
+            # Eligibility keeps compact match counts for all evaluated records,
+            # including unmapped rows whose per-record wrappers were released.
+            # This preserves the original capability count without rebuilding
+            # a second record list or retaining unnecessary detail objects.
+            matching_record_count = int(
+                (getattr(eligibility, "metadata", {}) or {}).get(
+                    "record_match_counts", {}
+                ).get(str(evidence_type).upper(), 0)
+            )
 
             source_claim_versions: list[tuple[Any, Any]] = []
             snapshot_materialized_count = 0
@@ -10596,7 +10595,7 @@ class ClaimMaterializationService:
                     "snapshot_materialized_count": snapshot_materialized_count,
                     "analytics_materialized_count": analytics_materialized_count,
                     "verification_materialized_count": verification_materialized_count,
-                    "matching_record_count": len(matching_records),
+                    "matching_record_count": matching_record_count,
                 }
             )
 

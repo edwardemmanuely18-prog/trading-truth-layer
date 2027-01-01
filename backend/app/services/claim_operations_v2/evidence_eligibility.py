@@ -499,6 +499,7 @@ class ClaimEvidenceEligibilityResolver:
         progress_callback: Callable[[Mapping[str, Any]], None] | None = None,
         release_unmapped_evidence: bool = False,
         retain_detail_payloads: bool = True,
+        retain_record_details: bool = True,
     ) -> ClaimEvidenceEligibilityResult:
         """Resolve already-registered evidence to a claim and its detail contract.
 
@@ -665,6 +666,36 @@ class ClaimEvidenceEligibilityResolver:
 
         indexed_native_registry_object_ids: set[str] = set()
         processed_evidence_items = 0
+        evaluated_evidence_representation_count = 0
+        population_registered_count = 0
+        population_mapped_count = 0
+        population_eligible_count = 0
+        source_native_decisions: list[dict[str, Any]] = []
+        temporal_exclusion_counts: dict[str, int] = {}
+        temporal_exclusion_samples: list[dict[str, Any]] = []
+        record_match_counts: dict[str, int] = {}
+        temporal_reason_codes = {
+            "AFTER_AS_OF_DATE",
+            "REGISTERED_AFTER_AS_OF_DATE",
+            "REGISTRY_AVAILABILITY_TIME_UNRESOLVED",
+            "TIMESTAMP_REQUIRED_FOR_AS_OF_SCOPE",
+            "VALIDITY_INTERVAL_UNRESOLVED",
+            "NOT_YET_EFFECTIVE_AS_OF_DATE",
+            "EXPIRED_BEFORE_AS_OF_DATE",
+            "EVIDENCE_PERIOD_UNRESOLVED",
+            "EVIDENCE_PERIOD_INVALID_ORDER",
+            "EVIDENCE_PERIOD_AFTER_AS_OF_DATE",
+            "EVIDENCE_PERIOD_EXTENDS_BEYOND_AS_OF_DATE",
+            "LOOKBACK_WINDOW_UNRESOLVED",
+            "SOURCE_METRIC_PERIOD_UNRESOLVED",
+            "SOURCE_METRIC_PERIOD_START_OUTSIDE_SCOPE",
+            "SOURCE_METRIC_PERIOD_END_OUTSIDE_SCOPE",
+            "SOURCE_METRIC_PERIOD_NOT_ESTABLISHED_FOR_AS_OF",
+            "SOURCE_METRIC_PERIOD_AFTER_AS_OF_DATE",
+            "TIMESTAMP_REQUIRED_FOR_CLAIM_SCOPE",
+            "OUTSIDE_TEMPORAL_SCOPE",
+            "UNSUPPORTED_TEMPORAL_SCOPE_MODE",
+        }
 
         for collection_key, obj, is_projection_wrapper in evidence_items:
                 processed_evidence_items += 1
@@ -860,7 +891,77 @@ class ClaimEvidenceEligibilityResolver:
                         if dd_evidence_record_requirement is not None:
                             projection_alias_diagnostics["wrappers_without_eligible_native_match"] += 1
 
-                records.append(record)
+                evaluated_evidence_representation_count += 1
+                record_match_keys = {
+                    canonical_evidence_type(record.evidence_type),
+                    *semantic_types_for_evidence_type(record.evidence_type or ""),
+                    *(str(key).upper() for key in record.matched_requirements),
+                }
+                for match_key in record_match_keys:
+                    if match_key:
+                        record_match_counts[match_key] = (
+                            record_match_counts.get(match_key, 0) + 1
+                        )
+                if not is_projection_wrapper:
+                    population_registered_count += 1
+                    if record.matched_requirements:
+                        population_mapped_count += 1
+                        if record.eligible:
+                            population_eligible_count += 1
+
+                descriptor = (
+                    record.metadata.get("source_native_descriptor")
+                    if isinstance(record.metadata, Mapping)
+                    else None
+                )
+                if isinstance(descriptor, Mapping):
+                    source_native_decisions.append({
+                        "evidence_id": record.evidence_id,
+                        "object_kind": descriptor.get("object_kind"),
+                        "native_key": descriptor.get("native_key"),
+                        "mapping_status": descriptor.get("mapping_status"),
+                        "mapping_reason": descriptor.get("mapping_reason"),
+                        "mapping_version": descriptor.get("mapping_version"),
+                        "mapping_fingerprint": descriptor.get("mapping_fingerprint"),
+                        "claim_requirement_match_basis": descriptor.get("claim_requirement_match_basis"),
+                        "eligible": record.eligible,
+                        "excluded_reasons": tuple(record.excluded_reasons),
+                    })
+
+                if not is_projection_wrapper:
+                    for reason in record.excluded_reasons:
+                        if reason in temporal_reason_codes:
+                            temporal_exclusion_counts[reason] = (
+                                temporal_exclusion_counts.get(reason, 0) + 1
+                            )
+                            if len(temporal_exclusion_samples) < 8:
+                                temporal_exclusion_samples.append({
+                                    "evidence_id": record.evidence_id,
+                                    "evidence_type": record.evidence_type,
+                                    "reason": reason,
+                                })
+
+                # The worker still needs every mapped row for conditional
+                # requirement activation and per-requirement status. Unmapped
+                # rows have already contributed to the complete aggregate
+                # counters above and are not consumed downstream; retaining
+                # their per-record metadata only duplicates the raw Registry
+                # graph in the memory-constrained background path.
+                record_metadata = record.metadata if isinstance(record.metadata, Mapping) else {}
+                is_in_scope_source_metric_support = (
+                    canonical_evidence_type(record.evidence_type) == "SOURCE_METRIC"
+                    and record_metadata.get("source_metric_scope_eligible") is True
+                )
+                if (
+                    retain_record_details
+                    or record.matched_requirements
+                    or claim_type is ClaimType.DUE_DILIGENCE
+                    or is_in_scope_source_metric_support
+                ):
+                    # In-scope source metrics can be separately governed TVS
+                    # support even when they do not map to an ordinary
+                    # requirement, so keep those records on the worker path.
+                    records.append(record)
 
                 if (
                     claim_type is ClaimType.DUE_DILIGENCE
@@ -1165,24 +1266,6 @@ class ClaimEvidenceEligibilityResolver:
             if required_class_count else None
         )
 
-        source_native_decisions = []
-        for record in records:
-            descriptor = record.metadata.get("source_native_descriptor") if isinstance(record.metadata, Mapping) else None
-            if not isinstance(descriptor, Mapping):
-                continue
-            source_native_decisions.append({
-                "evidence_id": record.evidence_id,
-                "object_kind": descriptor.get("object_kind"),
-                "native_key": descriptor.get("native_key"),
-                "mapping_status": descriptor.get("mapping_status"),
-                "mapping_reason": descriptor.get("mapping_reason"),
-                "mapping_version": descriptor.get("mapping_version"),
-                "mapping_fingerprint": descriptor.get("mapping_fingerprint"),
-                "claim_requirement_match_basis": descriptor.get("claim_requirement_match_basis"),
-                "eligible": record.eligible,
-                "excluded_reasons": tuple(record.excluded_reasons),
-            })
-
         if dd_evidence_record_requirement is not None:
             projection_alias_diagnostics["eligible_native_registry_objects_indexed"] = len(
                 indexed_native_registry_object_ids
@@ -1193,57 +1276,12 @@ class ClaimEvidenceEligibilityResolver:
                 - projection_alias_diagnostics["projection_native_identity_intersections"],
             )
 
-        temporal_reason_codes = {
-            "AFTER_AS_OF_DATE",
-            "REGISTERED_AFTER_AS_OF_DATE",
-            "REGISTRY_AVAILABILITY_TIME_UNRESOLVED",
-            "TIMESTAMP_REQUIRED_FOR_AS_OF_SCOPE",
-            "VALIDITY_INTERVAL_UNRESOLVED",
-            "NOT_YET_EFFECTIVE_AS_OF_DATE",
-            "EXPIRED_BEFORE_AS_OF_DATE",
-            "EVIDENCE_PERIOD_UNRESOLVED",
-            "EVIDENCE_PERIOD_INVALID_ORDER",
-            "EVIDENCE_PERIOD_AFTER_AS_OF_DATE",
-            "EVIDENCE_PERIOD_EXTENDS_BEYOND_AS_OF_DATE",
-            "LOOKBACK_WINDOW_UNRESOLVED",
-            "SOURCE_METRIC_PERIOD_UNRESOLVED",
-            "SOURCE_METRIC_PERIOD_START_OUTSIDE_SCOPE",
-            "SOURCE_METRIC_PERIOD_END_OUTSIDE_SCOPE",
-            "SOURCE_METRIC_PERIOD_NOT_ESTABLISHED_FOR_AS_OF",
-            "SOURCE_METRIC_PERIOD_AFTER_AS_OF_DATE",
-            "TIMESTAMP_REQUIRED_FOR_CLAIM_SCOPE",
-            "OUTSIDE_TEMPORAL_SCOPE",
-            "UNSUPPORTED_TEMPORAL_SCOPE_MODE",
-        }
-        temporal_exclusion_counts: dict[str, int] = {}
-        temporal_exclusion_samples: list[dict[str, Any]] = []
-        for record in records:
-            if bool(record.metadata.get("registry_projection_wrapper", False)):
-                continue
-            for reason in record.excluded_reasons:
-                if reason in temporal_reason_codes:
-                    temporal_exclusion_counts[reason] = temporal_exclusion_counts.get(reason, 0) + 1
-                    if len(temporal_exclusion_samples) < 8:
-                        temporal_exclusion_samples.append({
-                            "evidence_id": record.evidence_id,
-                            "evidence_type": record.evidence_type,
-                            "reason": reason,
-                        })
-
-        # Generic DD EVIDENCE_RECORD wrappers are one-to-one requirement views
-        # of Registry rows. Keep them in per-requirement ledgers above, but do
-        # not count them again as registered/mapped/eligible evidence objects.
-        population_records = [
-            record for record in records
-            if not bool(record.metadata.get("registry_projection_wrapper", False))
-        ]
-        population_mapped_records = [record for record in population_records if record.matched_requirements]
-        population_eligible_records = [record for record in population_records if record.eligible]
-        population_registered_count = len(population_records)
-        population_mapped_count = len(population_mapped_records)
-        population_eligible_count = len(population_eligible_records)
-        population_mapped_excluded_count = max(0, population_mapped_count - population_eligible_count)
-        population_unmapped_count = max(0, population_registered_count - population_mapped_count)
+        population_mapped_excluded_count = max(
+            0, population_mapped_count - population_eligible_count
+        )
+        population_unmapped_count = max(
+            0, population_registered_count - population_mapped_count
+        )
 
         metadata = {
             "claim_type": claim_type.value,
@@ -1251,7 +1289,7 @@ class ClaimEvidenceEligibilityResolver:
             "temporal_scope": temporal_scope_summary,
             "temporal_scope_diagnostics": {
                 "evaluated_evidence_objects": population_registered_count,
-                "evaluated_evidence_representations": len(records),
+                "evaluated_evidence_representations": evaluated_evidence_representation_count,
                 "temporal_exclusion_counts": dict(sorted(temporal_exclusion_counts.items())),
                 "exclusion_samples": tuple(temporal_exclusion_samples),
             },
@@ -1259,6 +1297,13 @@ class ClaimEvidenceEligibilityResolver:
             "source_native_contract_version": CONTRACT_VERSION,
             "source_native_mapping_catalog": self.source_native_mapping_catalog.describe(),
             "source_native_mapping_decisions": tuple(source_native_decisions),
+            "record_detail_retention": (
+                "FULL"
+                if retain_record_details
+                else "MAPPED_AND_OPTIONAL_SUPPORT"
+            ),
+            "retained_record_count": len(records),
+            "record_match_counts": dict(sorted(record_match_counts.items())),
             "scope": self._scope_metadata(scope),
             "registry_snapshot_id": (
                 envelope.get("metadata", {}).get("registry_snapshot_id")
