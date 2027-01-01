@@ -334,6 +334,7 @@ class EvidenceAcquisitionRuntime:
     def unregister_provider(
         self,
         name: str,
+        engine: str | None = None,
     ) -> None:
         """
         Remove a provider.
