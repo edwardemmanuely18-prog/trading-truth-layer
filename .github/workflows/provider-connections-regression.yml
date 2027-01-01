@@ -8,11 +8,23 @@ on:
       - feat/provider-connections-secure-workflow-upgrade-20261213
       - feat/mt5-native-ea-bridge-no-agent-20261228
       - fix/mt5-webrequest-origin-and-form
+      - feat/lpc-02a-canonical-provider-identity-20270101
     paths:
       - "frontend/src/app/workspace/**/provider-connections/**"
       - "frontend/src/components/provider-connections/**"
       - "frontend/src/lib/providerConnectionRoute.ts"
       - "frontend/src/lib/providerConnectionCatalogue.ts"
+      - "frontend/src/lib/providerIdentity.ts"
+      - "frontend/src/generated/provider_identity_catalogue.json"
+      - "frontend/scripts/sync-provider-identity-contract.mjs"
+      - "frontend/src/components/provider-connections/forms/registry.ts"
+      - "frontend/tests/providerIdentity.regression.ts"
+      - "shared/contracts/provider_identity_catalogue.json"
+      - "scripts/sync-provider-identity-contract.mjs"
+      - "backend/app/services/evidence_acquisition/provider_identity_catalogue.json"
+      - "backend/app/services/evidence_acquisition/provider_identity.py"
+      - "backend/tests/test_provider_identity_contract.py"
+      - "backend/app/api/acquisition_entitlement.py"
       - "frontend/tests/providerConnectionCatalogue.regression.ts"
       - "frontend/tests/ibkrGatewayFormLayout.regression.mjs"
       - "frontend/tests/mt4EnrollmentSource.regression.mjs"
@@ -44,7 +56,6 @@ on:
       - "backend/tests/ttl_windows_agent_v1/**"
       - "backend/tests/test_a0_3_route_policy_registry.py"
       - "backend/tests/provider_connections/test_desktop_agent_binding.py"
-      - "backend/app/api/acquisition_entitlement.py"
       - "backend/tests/desktop_trading_engine/test_ctrader_adapter.py"
       - "backend/tests/billing_v2_batch_2_4_3_2/test_acquisition_entitlement_guard.py"
       - "frontend/tests/providerConnectionRoute.regression.ts"
@@ -53,9 +64,9 @@ on:
   pull_request:
     branches:
       - main
+      - feat/ttl-local-provider-connector-architecture-20270101
     paths:
       - "backend/app/services/provider_connections/**"
-      - "backend/app/api/acquisition_entitlement.py"
       - "backend/app/core/config.py"
       - "backend/app/api/routes/provider_connections.py"
       - "backend/app/services/evidence_acquisition/desktop_trading_engine/**"
@@ -75,6 +86,15 @@ on:
       - "frontend/tests/ctraderOAuthCallbackContext.regression.ts"
       - "frontend/src/lib/api.ts"
       - "frontend/src/lib/providerConnectionCatalogue.ts"
+      - "frontend/src/lib/providerIdentity.ts"
+      - "frontend/src/generated/provider_identity_catalogue.json"
+      - "frontend/scripts/sync-provider-identity-contract.mjs"
+      - "frontend/src/components/provider-connections/forms/registry.ts"
+      - "frontend/tests/providerIdentity.regression.ts"
+      - "shared/contracts/provider_identity_catalogue.json"
+      - "backend/app/services/evidence_acquisition/provider_identity.py"
+      - "backend/tests/test_provider_identity_contract.py"
+      - "backend/app/api/acquisition_entitlement.py"
       - "frontend/tests/providerConnectionCatalogue.regression.ts"
       - "frontend/tests/ibkrGatewayFormLayout.regression.mjs"
       - "frontend/package.json"
@@ -113,6 +133,9 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install pytest
 
+      - name: Verify canonical provider identity mirrors
+        run: node ../scripts/sync-provider-identity-contract.mjs --check
+
       - name: Prepare desktop adapter test environment
         run: |
           # Desktop adapter conftest requires an environment file even when
@@ -145,6 +168,7 @@ jobs:
             tests/provider_connections/test_mt5_bridge_artifact_generator.py \
             tests/desktop_trading_engine/test_mt5_native_bridge_pipeline.py \
             tests/provider_connections/test_tradestation_desktop_client.py \
+            tests/test_provider_identity_contract.py \
             tests/provider_connections/test_provider_enrollment_v2.py \
             tests/provider_connections/test_desktop_agent_binding.py \
             tests/ttl_windows_agent_v1/test_mt5_certification_gate.py \
@@ -178,6 +202,9 @@ jobs:
       - name: Provider catalogue visibility regression
         run: npm run test:provider-connection-catalogue
 
+      - name: Canonical provider identity regression
+        run: npm run test:provider-identity
+
       - name: IBKR Gateway form layout regression
         run: npm run test:ibkr-gateway-form-layout
 
@@ -198,6 +225,9 @@ jobs:
             src/components/provider-connections/MT4EnrollmentDesktopPanel.tsx \
             src/components/provider-connections/MT5EnrollmentDesktopPanel.tsx \
             src/components/provider-connections/forms/desktop_engine/providers/TradeStationForm.tsx
+
+      - name: Verify canonical provider identity mirror
+        run: npm run verify:provider-identity-contract
 
       - name: TypeScript validation
         run: npx tsc --noEmit

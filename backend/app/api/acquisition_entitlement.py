@@ -22,6 +22,13 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.services.evidence_acquisition.provider_identity import (
+    AmbiguousProviderIdentityError,
+    normalize_engine_id,
+    ProviderIdentityError,
+    resolve_provider_identity,
+    TransportIdentity,
+)
 
 ENGINE_ENTITLEMENTS = {
     "desktop_trading": "feature.evidence.acquisition.engine.desktop_trading",
@@ -116,11 +123,37 @@ def entitlements_v2_enabled() -> bool:
 
 
 def normalize_engine_key(value: Any) -> str | None:
+    """Resolve canonical engine IDs while retaining non-acquisition aliases."""
+    canonical = normalize_engine_id(value)
+    if canonical:
+        return canonical
     raw = str(value or "").strip().lower()
     return ENGINE_ALIASES.get(raw)
 
 
-def normalize_provider_code(value: Any) -> str:
+def normalize_provider_code(value: Any, *, engine_key: Any = None) -> str:
+    """Normalize provider identity using engine context when available.
+
+    The legacy fallback is retained for existing transport keys and historical
+    provider IDs not yet represented as a product provider in the shared
+    identity contract. New provider integrations must pass engine_key.
+    """
+    if engine_key is not None:
+        try:
+            identity = resolve_provider_identity(value, engine_hint=engine_key)
+        except AmbiguousProviderIdentityError:
+            # Ambiguity is a safety boundary, not a legacy-compatibility case.
+            raise
+        except ProviderIdentityError:
+            # Reporting and IEC are outside this three-engine identity
+            # catalogue and retain their existing legacy provider aliases.
+            identity = None
+        if identity is not None:
+            if isinstance(identity, TransportIdentity):
+                # Retain established generic Gateway transport keys. They are
+                # not canonical provider identities in the shared catalogue.
+                return re.sub(r"[^a-z0-9]+", "_", str(value or "").strip().lower()).strip("_")
+            return identity.legacy_provider_code or identity.provider_id
     raw = str(value or "").strip().lower()
     raw = re.sub(r"[^a-z0-9]+", "_", raw).strip("_")
     return PROVIDER_ALIASES.get(raw, raw)
@@ -226,7 +259,7 @@ def ensure_acquisition_engine_entitlement(
             503,
         )
 
-    normalized_provider = normalize_provider_code(provider_code) if provider_code else None
+    normalized_provider = normalize_provider_code(provider_code, engine_key=normalized_engine) if provider_code else None
     if (
         normalized_engine == "gateway"
         and normalized_provider
@@ -289,7 +322,7 @@ def ensure_acquisition_adapter_access(
         _deny("acquisition_engine_unknown", "The requested acquisition engine is not recognized.", 400)
     if int(workspace_id) < 1:
         _deny("workspace_scope_invalid", "A valid workspace scope is required.", 400)
-    normalized_provider = normalize_provider_code(provider_code) if provider_code else None
+    normalized_provider = normalize_provider_code(provider_code, engine_key=normalized_engine) if provider_code else None
     exact_mt5_adapter = (
         normalized_engine == "desktop_trading"
         and normalized_provider == "mt5"
@@ -359,7 +392,7 @@ def ensure_acquisition_adapter_access(
         rows = [
             row for row in rows
             if str(row.get("adapter_key")) == str(adapter_key).strip()
-            and (not normalized_provider or normalize_provider_code(row.get("provider_code")) == normalized_provider)
+            and (not normalized_provider or normalize_provider_code(row.get("provider_code"), engine_key=normalized_engine) == normalized_provider)
         ]
     else:
         # Resolve a provider-specific adapter mapping when a provider is given.
@@ -383,7 +416,7 @@ def ensure_acquisition_adapter_access(
         rows = []
         for candidate in candidates:
             candidate_key = str(candidate.get("adapter_key") or "")
-            if normalized_provider and normalize_provider_code(candidate.get("provider_code")) != normalized_provider:
+            if normalized_provider and normalize_provider_code(candidate.get("provider_code"), engine_key=normalized_engine) != normalized_provider:
                 continue
             exact = db.execute(
                 VALIDATED_ADAPTER_SQL,
@@ -406,7 +439,7 @@ def ensure_acquisition_adapter_access(
     if normalized_provider:
         rows = [
             row for row in rows
-            if normalize_provider_code(row.get("provider_code")) == normalized_provider
+            if normalize_provider_code(row.get("provider_code"), engine_key=normalized_engine) == normalized_provider
         ]
     if not rows:
         _deny(
@@ -419,7 +452,7 @@ def ensure_acquisition_adapter_access(
     return {
         "engine_key": normalized_engine,
         "adapter_key": str(selected.get("adapter_key") or ""),
-        "provider_code": normalize_provider_code(selected.get("provider_code")),
+        "provider_code": normalize_provider_code(selected.get("provider_code"), engine_key=normalized_engine),
     }
 
 
@@ -494,7 +527,7 @@ def available_acquisition_providers(
                 {"engine_key": candidate_engine},
             ).mappings().all()
             for row in candidates:
-                provider = normalize_provider_code(row.get("provider_code"))
+                provider = normalize_provider_code(row.get("provider_code"), engine_key=candidate_engine)
                 if candidate_engine == "gateway" and provider not in GATEWAY_PROVIDER_ALLOWLIST:
                     continue
                 try:

@@ -309,7 +309,7 @@ def _configured_provider_type_count(connections: list[dict[str, Any]]) -> int:
     """
     provider_types: set[str] = set()
     for connection in connections:
-        provider_code = normalize_provider_code(connection.get("provider"))
+        provider_code = normalize_provider_code(connection.get("provider"), engine_key=connection.get("engine"))
         if provider_code:
             provider_types.add(provider_code)
     return len(provider_types)
@@ -407,7 +407,7 @@ def _ensure_connection_engine(
             },
         )
     provider_code = connection.get("provider")
-    normalized_provider = normalize_provider_code(provider_code)
+    normalized_provider = normalize_provider_code(provider_code, engine_key=engine_key)
     # Bind the native MT4 synchronization path to its certified source-attested
     # adapter key. Do not rely on provider-candidate discovery when the provider
     # has a single canonical native adapter and exact commercial mapping.

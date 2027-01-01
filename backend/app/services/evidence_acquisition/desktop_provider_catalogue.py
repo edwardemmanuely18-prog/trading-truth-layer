@@ -1,8 +1,12 @@
-"""Canonical provider identities supported by the Desktop Trading Engine.
+"""Legacy runtime provider catalogues retained for adapter-registration compatibility.
 
-This module is deliberately dependency-light so API read projections can
-expose supported provider identities without importing desktop runtime,
-connector, terminal or adapter packages.
+Canonical provider identity, aliases and engine ownership are defined by
+shared/contracts/provider_identity_catalogue.json and exposed to backend
+callers through app.services.evidence_acquisition.provider_identity.
+
+These tuples continue to describe the existing runtime-registration/read
+projection surface. Their membership is not proof of provider verification,
+operational maturity or inclusion in the new canonical target provider set.
 """
 
 DESKTOP_PROVIDER_NAMES: tuple[str, ...] = (
