@@ -537,8 +537,18 @@ class UCSRequirementMappingRegistry:
                 entry.source_metric_policy.value,
                 entry.record_types,
                 entry.required_fields,
+                entry.optional_fields,
                 entry.accepted_source_metric_keys,
                 entry.granularity,
+                float(entry.minimum_coverage_ratio),
+                int(entry.minimum_independent_sources),
+                entry.maximum_age_seconds,
+                entry.scope_policy_ref,
+                entry.time_coverage_policy_ref,
+                entry.required_authority_bases,
+                entry.independence_expectation,
+                entry.applicability_rule_ref,
+                entry.failure_policy,
             )
             known = qualifications_by_signature.setdefault(entry.signature, set())
             existing = grouped.setdefault(entry.signature, [])
