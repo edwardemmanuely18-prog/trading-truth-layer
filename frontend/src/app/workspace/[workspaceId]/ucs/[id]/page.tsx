@@ -1215,6 +1215,10 @@ export default function InternalClaimViewPage() {
         true,
         idempotencyKey,
       );
+      if (queued.operation_id) {
+        materializationStatusRecoveryKeyRef.current =
+          `${workspaceId}:${claimId}:${canonicalVersion}:${queued.operation_id}`;
+      }
       setMaterializationProgress({
         ...optimisticProgress,
         ...queued,
