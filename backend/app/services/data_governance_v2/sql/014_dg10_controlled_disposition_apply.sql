@@ -168,7 +168,7 @@ CREATE TABLE public.ttl_dg_dispositions_v2 (
 -- One live review at a time; terminal requests remain as durable history.
 CREATE UNIQUE INDEX uq_ttl_dg_dispositions_active_archive_v2
   ON public.ttl_dg_dispositions_v2(workspace_id,archive_id)
-  WHERE status IN ('PENDING_APPROVAL','APPROVED');
+  WHERE status IN ('PENDING_APPROVAL','APPROVED','EXECUTION_BLOCKED','REVALIDATION_REQUIRED');
 CREATE INDEX ix_ttl_dg_dispositions_workspace_status_v2
   ON public.ttl_dg_dispositions_v2(workspace_id,status,created_at DESC);
 CREATE INDEX ix_ttl_dg_dispositions_archive_v2
