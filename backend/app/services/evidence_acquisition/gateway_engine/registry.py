@@ -121,6 +121,13 @@ class ProviderDescriptor:
     def to_dict(self) -> Dict[str, object]:
         return {
             "provider_name": self.provider_name,
+            "provider_id": self.provider_id,
+            "engine_id": self.engine_id,
+            "identity_kind": self.identity_kind,
+            "transport_id": self.transport_id,
+            "target": self.target,
+            "maturity": self.maturity,
+            "pack": self.pack,
             "gateway_type": self.gateway_type.value,
             "provider_version": self.provider_version,
             "vendor": self.vendor,
