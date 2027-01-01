@@ -73,6 +73,75 @@ class UCSMaterializationWorkerContractTests(unittest.TestCase):
         self.assertIn('event_type="REQUEST_PROGRESS"', repository)
         self.assertIn('event_type == "REQUEST_PROGRESS"', api)
 
+    def test_worker_bundle_release_helper_drops_source_graph_references(self) -> None:
+        import gc
+        import weakref
+        from dataclasses import fields
+
+        from app.services.claim_operations_v2.claim_service import (
+            CanonicalSnapshotBundle,
+            _release_canonical_snapshot_bundle_references,
+        )
+
+        class LargeSourcePayload:
+            def __init__(self) -> None:
+                self.items = [bytearray(4096) for _ in range(32)]
+
+        payload = LargeSourcePayload()
+        payload_reference = weakref.ref(payload)
+        bundle = object.__new__(CanonicalSnapshotBundle)
+        for item in fields(CanonicalSnapshotBundle):
+            object.__setattr__(bundle, item.name, payload if item.name == "evidence" else None)
+        del payload
+
+        _release_canonical_snapshot_bundle_references(bundle)
+        gc.collect()
+        self.assertIsNone(payload_reference())
+        for item in fields(CanonicalSnapshotBundle):
+            self.assertIsNone(getattr(bundle, item.name))
+
+    def test_worker_snapshot_persistence_uses_compact_receipt_and_final_temporal_identity(self) -> None:
+        materializer = read("backend/app/services/claim_operations_v2/claim_materialization.py")
+        service = read("backend/app/services/claim_operations_v2/claim_service.py")
+        temporal = read("backend/app/services/temporal_trust_v2/service.py")
+        route = read("backend/app/api/routes/claim_operations_v2.py")
+
+        self.assertIn("derive_snapshot_revision_id(revision_request_id)", materializer)
+        self.assertIn("composite_snapshot_id=final_composite_id", materializer)
+        self.assertIn("release_bundle_after_persistence=not retain_evidence_details", materializer)
+        self.assertIn("prepared_dependencies=prepared_temporal_dependencies", materializer)
+        self.assertIn("bundle=(bundle if retain_evidence_details else None)", materializer)
+        self.assertIn("tuple(prepared_dependencies)", temporal)
+        self.assertIn("AFTER_SOURCE_BUNDLE_RELEASE_BEFORE_REVISION_APPEND", service)
+        self.assertIn("return SnapshotPersistenceReceipt(", service)
+        self.assertIn('progress_phase != "temporal_trust"', route)
+
+    def test_temporal_dependency_preparation_binds_final_snapshot_identity(self) -> None:
+        from types import SimpleNamespace
+        from app.services.temporal_trust_v2.service import TemporalTrustService
+
+        final_snapshot_id = "ucs-v2r:101:3:final-revision"
+        bundle = SimpleNamespace(
+            composite_snapshot_id=final_snapshot_id,
+            calculation_run_id="calculation-run-1",
+            normalized_calculation_context=None,
+            evidence={},
+            evidence_reasoning_context=None,
+        )
+        dependencies = TemporalTrustService.dependency_keys_for_bundle(
+            workspace_id=7,
+            claim_id=101,
+            version_number=3,
+            bundle=bundle,
+        )
+        snapshot_dependencies = [
+            item for item in dependencies if item.dependency_type == "SNAPSHOT"
+        ]
+        self.assertEqual(len(snapshot_dependencies), 1)
+        self.assertEqual(snapshot_dependencies[0].dependency_key, f"snapshot:{final_snapshot_id}")
+        self.assertEqual(snapshot_dependencies[0].snapshot_id, final_snapshot_id)
+        self.assertEqual(snapshot_dependencies[0].calculation_run_id, "calculation-run-1")
+
     def test_1152_registry_detail_objects_are_released_without_changing_decisions(self) -> None:
         from app.services.claim_operations_v2.evidence_eligibility import (
             ClaimEvidenceEligibilityResult,
