@@ -1,0 +1,310 @@
+from __future__ import annotations
+
+import asyncio
+import threading
+import uuid
+from pathlib import Path
+
+import pytest
+
+from ttl_local_provider_connector.contracts.worker_protocol import (
+    WorkerRequest,
+    WorkerResponse,
+)
+from ttl_local_provider_connector.runtime.integrations import (
+    AgentProviderConnectorExecutor,
+    IBKRBridgeRuntimeAdapter,
+    RuntimeIntegrationError,
+    WorkerHostThreadRunner,
+    register_agent_provider_executor,
+)
+from ttl_local_provider_connector.runtime.worker_host import WorkerExecutionError
+
+
+def make_request(*, request_id: str | None = None, provider_id: str = "mt5") -> WorkerRequest:
+    return WorkerRequest(
+        request_id=request_id or str(uuid.uuid4()),
+        provider_id=provider_id,
+        operation="verify",
+        connection_ref="connection-ref-1",
+        environment="demo",
+        credential_refs=("mt5.connection.paper",),
+        account_ref="account-ref-1",
+        evidence_categories=("accounts",),
+        parameters={"source": "accepted-agent-command"},
+    )
+
+
+class FakeAsyncHost:
+    def __init__(self) -> None:
+        self.calls: list[WorkerRequest] = []
+        self.closed = False
+        self.cancelled = threading.Event()
+        self.started = threading.Event()
+        self.block = False
+        self.outcome = "succeeded"
+
+    async def execute(self, request: WorkerRequest) -> WorkerResponse:
+        self.calls.append(request)
+        self.started.set()
+        if self.block:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                self.cancelled.set()
+        if self.outcome == "failed":
+            return WorkerResponse(
+                request_id=request.request_id,
+                provider_id=request.provider_id,
+                operation=request.operation,
+                outcome="failed",
+                completed_at="2027-01-01T00:00:00Z",
+                verified=False,
+                error_code="provider_unavailable",
+            )
+        return WorkerResponse.successful(
+            request,
+            evidence_refs=("evidence-ref-1",),
+            result={"record_count": 2},
+        )
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+@pytest.mark.asyncio
+async def test_worker_host_thread_runner_marshals_requests_and_closes_loop() -> None:
+    host = FakeAsyncHost()
+    runner = WorkerHostThreadRunner(host)
+    request = make_request()
+    try:
+        response = await asyncio.to_thread(runner.execute, request)
+        assert response.request_id == request.request_id
+        assert response.provider_id == "mt5"
+        assert host.calls == [request]
+    finally:
+        runner.close()
+
+    assert host.closed is True
+    assert runner._thread.is_alive() is False
+    with pytest.raises(RuntimeIntegrationError, match="worker_host_runner_closed"):
+        runner.execute(request)
+
+
+@pytest.mark.asyncio
+async def test_worker_host_thread_runner_cancels_timed_out_work_and_closes_cleanly() -> None:
+    host = FakeAsyncHost()
+    host.block = True
+    runner = WorkerHostThreadRunner(host, request_timeout_seconds=1.0)
+    try:
+        with pytest.raises(WorkerExecutionError, match="agent_worker_executor_timeout"):
+            await asyncio.to_thread(runner.execute, make_request())
+        assert host.cancelled.wait(timeout=2.0)
+    finally:
+        runner.close()
+
+    assert host.closed is True
+    assert runner._thread.is_alive() is False
+
+
+def test_agent_executor_requires_canonical_desktop_engine() -> None:
+    host = FakeAsyncHost()
+    runner = WorkerHostThreadRunner(host)
+    try:
+        with pytest.raises(RuntimeIntegrationError, match="canonical_engine_owner_mismatch"):
+            AgentProviderConnectorExecutor(
+                provider_id="mt5",
+                canonical_engine_resolver=lambda _provider: "gateway",
+                worker_runner=runner,
+                request_factory=lambda _command, _state: make_request(),
+            )
+    finally:
+        runner.close()
+
+
+def test_agent_executor_requires_request_uuid_to_match_claimed_command() -> None:
+    host = FakeAsyncHost()
+    runner = WorkerHostThreadRunner(host)
+    executor = AgentProviderConnectorExecutor(
+        provider_id="mt5",
+        canonical_engine_resolver=lambda provider: "desktop_trading" if provider == "mt5" else None,
+        worker_runner=runner,
+        request_factory=lambda _command, _state: make_request(),
+    )
+    try:
+        result = executor(
+            {"command_id": str(uuid.uuid4()), "command_type": "mt5.verify", "payload": {}},
+            object(),
+        )
+    finally:
+        runner.close()
+
+    assert result == {
+        "success": False,
+        "verified": False,
+        "error_code": "agent_request_command_correlation_mismatch",
+    }
+    assert host.calls == []
+
+
+def test_agent_executor_returns_only_correlated_worker_result_and_never_sets_verified() -> None:
+    host = FakeAsyncHost()
+    runner = WorkerHostThreadRunner(host)
+    command_id = str(uuid.uuid4())
+    executor = AgentProviderConnectorExecutor(
+        provider_id="mt5",
+        canonical_engine_resolver=lambda provider: "desktop_trading" if provider == "mt5" else None,
+        worker_runner=runner,
+        request_factory=lambda command, _state: make_request(request_id=command["command_id"]),
+    )
+    try:
+        result = executor(
+            {"command_id": command_id, "command_type": "mt5.verify", "payload": {}},
+            object(),
+        )
+    finally:
+        runner.close()
+
+    assert result == {
+        "success": True,
+        "verified": False,
+        "operation": "verify",
+        "evidence_refs": ["evidence-ref-1"],
+        "result": {"record_count": 2},
+    }
+
+
+def test_agent_executor_returns_sanitized_failure_code() -> None:
+    host = FakeAsyncHost()
+    host.outcome = "failed"
+    runner = WorkerHostThreadRunner(host)
+    command_id = str(uuid.uuid4())
+    executor = AgentProviderConnectorExecutor(
+        provider_id="mt5",
+        canonical_engine_resolver=lambda _provider: "desktop_trading",
+        worker_runner=runner,
+        request_factory=lambda command, _state: make_request(request_id=command["command_id"]),
+    )
+    try:
+        result = executor(
+            {"command_id": command_id, "command_type": "mt5.verify", "payload": {}},
+            object(),
+        )
+    finally:
+        runner.close()
+
+    assert result["success"] is False
+    assert result["verified"] is False
+    assert result["error_code"] == "provider_unavailable"
+
+
+def test_executor_registration_is_opt_in_and_never_overwrites_existing_handler() -> None:
+    host = FakeAsyncHost()
+    runner = WorkerHostThreadRunner(host)
+    executor = AgentProviderConnectorExecutor(
+        provider_id="mt5",
+        canonical_engine_resolver=lambda _provider: "desktop_trading",
+        worker_runner=runner,
+        request_factory=lambda command, _state: make_request(request_id=command["command_id"]),
+    )
+    try:
+        handlers = {}
+        register_agent_provider_executor(handlers, executor)
+        assert handlers == {"mt5": executor}
+        with pytest.raises(RuntimeIntegrationError, match="already_registered"):
+            register_agent_provider_executor(handlers, executor)
+        assert handlers["mt5"] is executor
+    finally:
+        runner.close()
+
+
+class FakeIBKRBridge:
+    def __init__(self, results: dict[str, dict]) -> None:
+        self.results = results
+        self.calls: list[tuple[str, object]] = []
+
+    def execute_local_operation(self, operation, payload=None):
+        self.calls.append((operation, payload))
+        return self.results[operation]
+
+
+@pytest.mark.asyncio
+async def test_ibkr_adapter_exposes_only_operational_summaries() -> None:
+    bridge = FakeIBKRBridge({
+        "health": {"connected": True, "account_count": 2, "local_api_port": 4002},
+        "connect": {"connected": True},
+        "discover_accounts": {"account_count": 2, "account_ids": ["DU123456", "U987654"]},
+        "acquire": {
+            "collection_counts": {"accounts": 2, "positions": 4, "balances": 2},
+            "snapshot": {"accounts": [{"account_id": "DU123456"}]},
+        },
+        "disconnect": {"connected": False},
+    })
+    adapter = IBKRBridgeRuntimeAdapter(
+        bridge,
+        canonical_engine_resolver=lambda provider: "gateway" if provider == "ibkr" else None,
+    )
+
+    assert await adapter.execute("health_check") == {"connected": True, "account_count": 2}
+    assert await adapter.execute("connect") == {"connected": True}
+    assert await adapter.execute("discover") == {"account_count": 2}
+    assert await adapter.execute("acquire_summary") == {
+        "collection_counts": {"accounts": 2, "positions": 4, "balances": 2}
+    }
+    assert await adapter.execute("disconnect") == {"connected": False}
+    assert [call[0] for call in bridge.calls] == [
+        "health", "connect", "discover_accounts", "acquire", "disconnect"
+    ]
+    assert all(payload is None for _, payload in bridge.calls)
+    assert "DU123456" not in repr({
+        "health": await adapter.execute("health_check"),
+        "discover": {"account_count": 2},
+        "acquire_summary": {"collection_counts": {"accounts": 2, "positions": 4, "balances": 2}},
+    })
+
+
+@pytest.mark.asyncio
+async def test_ibkr_adapter_rejects_raw_discovery_and_snapshot_payloads() -> None:
+    raw_discovery = FakeIBKRBridge({
+        "discover_accounts": {"account_ids": ["DU123456"]},
+    })
+    adapter = IBKRBridgeRuntimeAdapter(
+        raw_discovery,
+        canonical_engine_resolver=lambda _provider: "gateway",
+    )
+    with pytest.raises(RuntimeIntegrationError, match="discovery_result_invalid"):
+        await adapter.execute("discover")
+
+    raw_snapshot = FakeIBKRBridge({
+        "acquire": {"snapshot": {"accounts": [{"account_id": "DU123456"}]}},
+    })
+    adapter = IBKRBridgeRuntimeAdapter(
+        raw_snapshot,
+        canonical_engine_resolver=lambda _provider: "gateway",
+    )
+    with pytest.raises(RuntimeIntegrationError, match="acquisition_summary_invalid"):
+        await adapter.execute("acquire_summary")
+
+
+@pytest.mark.asyncio
+async def test_ibkr_adapter_rejects_mutating_or_payload_selecting_operations() -> None:
+    bridge = FakeIBKRBridge({"health": {"connected": True, "account_count": 0}})
+    adapter = IBKRBridgeRuntimeAdapter(
+        bridge,
+        canonical_engine_resolver=lambda _provider: "gateway",
+    )
+    for operation in ("place_order", "modify_order", "cancel_order", "transfer", "withdraw"):
+        with pytest.raises(RuntimeIntegrationError, match="not_supported"):
+            await adapter.execute(operation)
+    with pytest.raises(RuntimeIntegrationError, match="payload_not_supported"):
+        await adapter.execute("health_check", payload={"account_id": "DU123456"})
+    assert bridge.calls == []
+
+
+def test_ibkr_adapter_requires_canonical_gateway_owner() -> None:
+    bridge = FakeIBKRBridge({})
+    with pytest.raises(RuntimeIntegrationError, match="canonical_engine_owner_mismatch"):
+        IBKRBridgeRuntimeAdapter(
+            bridge,
+            canonical_engine_resolver=lambda _provider: "desktop_trading",
+        )
