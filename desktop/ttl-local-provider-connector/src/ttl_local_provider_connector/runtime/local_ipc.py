@@ -40,7 +40,7 @@ IPC_CREDENTIAL_REFERENCE = "local.ipc.bridge.shared.v1"
 IPC_MAX_FRAME_BYTES = 64 * 1024
 IPC_MAX_HANDSHAKE_BYTES = 4 * 1024
 IPC_CONNECT_TIMEOUT_SECONDS = 5.0
-IPC_SOCKET_TIMEOUT_SECONDS = 8.0
+IPC_SOCKET_TIMEOUT_SECONDS = 45.0
 IPC_MAX_CONCURRENT_CLIENTS = 4
 IPC_READ_ONLY_OPERATIONS = frozenset({"health", "discover_accounts", "acquire"})
 IPC_COLLECTION_NAMES = frozenset({
@@ -281,6 +281,8 @@ def read_verified_endpoint(
             raise ValueError("pid")
     except (KeyError, ValueError, TypeError, AttributeError) as exc:
         raise LocalIPCError("ipc_endpoint_invalid") from exc
+    if not _pid_is_alive(record["pid"]):
+        raise LocalIPCError("ipc_server_not_running")
     return record
 
 
@@ -537,7 +539,6 @@ class LocalIPCServer:
                     "started_at": datetime.now(timezone.utc).isoformat(),
                 }
                 record["mac"] = _endpoint_mac(self._secret, record)
-                _write_endpoint_file(self.endpoint_file, record)
                 self._thread = threading.Thread(
                     target=server.serve_forever,
                     name="TTLLocalProviderIPC",
@@ -549,16 +550,20 @@ class LocalIPCServer:
                 return dict(record)
             except Exception:
                 if self._server is not None:
-                    try:
+                    thread = self._thread
+                    if thread is not None and thread.is_alive():
                         self._server.shutdown()
-                    except Exception:
-                        pass
                     self._server.server_close()
                     self._server = None
+                thread = self._thread
                 self._thread = None
+                if thread is not None and thread is not threading.current_thread():
+                    thread.join(timeout=3.0)
                 try:
-                    self.endpoint_file.unlink(missing_ok=True)
-                except OSError:
+                    current = read_verified_endpoint(self.endpoint_file, secret=self._secret)
+                    if current.get("instance_id") == self._instance_id:
+                        self.endpoint_file.unlink(missing_ok=True)
+                except LocalIPCError:
                     pass
                 self._release_instance_lock()
                 raise
@@ -856,3 +861,54 @@ def create_local_ipc_client(
         credential_store or _KeyringCredentialStore(),
         endpoint_file=endpoint_file,
     )
+
+
+class IBKRLocalIPCService:
+    """Own the loopback IPC server around an existing TTLIBKRBridge instance."""
+
+    def __init__(
+        self,
+        bridge: Any,
+        *,
+        secret: str | bytes | None = None,
+        credential_store: CredentialStore | None = None,
+        endpoint_file: Path | None = None,
+    ) -> None:
+        if not callable(getattr(bridge, "execute_local_operation", None)):
+            raise LocalIPCError("ipc_bridge_operation_port_required")
+        if secret is None:
+            secret = load_local_ipc_secret(credential_store)
+        self._server = LocalIPCServer(
+            lambda operation: bridge.execute_local_operation(operation, None),
+            secret=secret,
+            endpoint_file=endpoint_file,
+        )
+        self._endpoint: dict[str, Any] | None = None
+        self._closed = False
+
+    @property
+    def endpoint(self) -> Mapping[str, Any] | None:
+        if self._endpoint is None:
+            return None
+        return dict(self._endpoint)
+
+    def start(self) -> Mapping[str, Any]:
+        if self._closed:
+            raise LocalIPCError("ipc_service_closed")
+        if self._endpoint is not None:
+            raise LocalIPCError("ipc_service_already_started")
+        self._endpoint = self._server.start()
+        return dict(self._endpoint)
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self._server.close()
+
+    def __enter__(self) -> "IBKRLocalIPCService":
+        self.start()
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
+        self.close()
