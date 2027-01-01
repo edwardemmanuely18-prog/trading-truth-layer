@@ -62,7 +62,10 @@ def _quality(**overrides):
     values = {
         "independent_source_count": 1,
         "independence_valid": True,
+        "observed_source_profile_id": "fixture-source-profile-v1",
         "observed_source_evidence_profile_version": 1,
+        "observed_source_schema_version": "fixture-schema-v1",
+        "observed_source_adapter_ref": "fixture-adapter:v1",
         "coverage_ratio": 1.0,
         "scope_valid": True,
         "time_coverage_valid": True,
@@ -132,7 +135,7 @@ def test_raw_and_metric_policy_requires_both_components():
     )
 
     missing_metric = registry.evaluate(**common)
-    complete = registry.evaluate(**common, observed_metric_keys=("fund_nav_total",))
+    complete = registry.evaluate(**{**common, "observed_metric_keys": ("fund_nav_total",)})
 
     assert missing_metric.eligible is False
     assert missing_metric.rejected_alternatives["institution-d-combined"] == (
@@ -178,8 +181,8 @@ def test_time_coverage_policy_is_mandatory_when_declared():
         **_quality(),
     )
 
-    missing_time_coverage = registry.evaluate(**common, time_coverage_valid=False)
-    valid_time_coverage = registry.evaluate(**common, time_coverage_valid=True)
+    missing_time_coverage = registry.evaluate(**{**common, "time_coverage_valid": False})
+    valid_time_coverage = registry.evaluate(**{**common, "time_coverage_valid": True})
 
     assert missing_time_coverage.eligible is False
     assert "TIME_COVERAGE_NOT_VALIDATED" in missing_time_coverage.rejected_alternatives["time-bound-raw"]
@@ -224,10 +227,6 @@ def test_multiple_source_requirement_requires_validated_independence():
         target_requirement="PORTFOLIO_VALUATION_ESTABLISHED",
         observed_record_types=("PORTFOLIO_VALUATION",),
         observed_fields=("portfolio_id", "valuation_date", "currency", "value"),
-        observed_source_profile_id="fixture-source-profile-v1",
-        observed_source_evidence_profile_version=1,
-        observed_source_schema_version="fixture-schema-v1",
-        observed_source_adapter_ref="fixture-adapter:v1",
         observed_source_adapter_family="INSTITUTIONAL_SOURCE_ADAPTER",
         **_quality(independent_source_count=2, independence_valid=False),
     )
@@ -263,9 +262,8 @@ def test_same_source_can_have_two_distinct_approved_proof_shapes():
 
 
 def test_unapproved_or_mixed_group_versions_fail_closed():
-    draft = _alternative("draft", approval_status="DRAFT")
     with pytest.raises(ProofAlternativeRegistryError, match="only APPROVED"):
-        ProofAlternativeRegistry(alternatives=(draft,))
+        _alternative("draft", approval_status="DRAFT")
 
     first = _alternative("group-a")
     second = _alternative("group-b", group_id="different-group", source_profile_id="other-profile")

@@ -505,7 +505,7 @@ class UCSRequirementMappingRegistryTests(unittest.TestCase):
             source_schema_version="portfolio-v1",
             source_adapter_ref="portfolio-adapter:v1",
             claim_family="PORTFOLIO_GOVERNANCE",
-            pillar_refs=(Pillar.PORTFOLIO,),
+            pillar_refs=(Pillar.FINANCIAL,),
         )
         registry = UCSRequirementMappingRegistry(
             mappings=(risk_group, portfolio_group)
