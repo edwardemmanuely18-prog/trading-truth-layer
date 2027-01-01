@@ -15,7 +15,7 @@ import signal
 import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from types import MappingProxyType
 from typing import Mapping
 
@@ -95,10 +95,16 @@ class WorkerLaunchSpec:
         if not isinstance(self.entrypoint, str):
             raise ValueError("Worker entrypoint must be a safe relative package path.")
         relative_entrypoint = Path(self.entrypoint)
+        windows_entrypoint = PureWindowsPath(self.entrypoint)
         if (
             not self.entrypoint
+            or "\\\\" in self.entrypoint
+            or ":" in self.entrypoint
             or relative_entrypoint.is_absolute()
+            or windows_entrypoint.is_absolute()
+            or windows_entrypoint.drive
             or ".." in relative_entrypoint.parts
+            or ".." in windows_entrypoint.parts
             or relative_entrypoint == Path(".")
         ):
             raise ValueError("Worker entrypoint must be a safe relative package path.")
