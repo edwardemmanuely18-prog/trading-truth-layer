@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from types import ModuleType, SimpleNamespace
 import sys
@@ -268,3 +269,111 @@ def test_factory_accepts_dg_archival_producer():
         )
     assert isinstance(bundle, ArtifactIntegrityProviderBundle)
     assert bundle.immutable_store is store
+
+
+
+def test_startup_preflight_releases_b2_client_and_first_authorized_use_recreates_it(monkeypatch):
+    startup_store = DummyStore()
+    runtime_store = DummyStore()
+    factory = module.B2CloudflareArtifactIntegrityProviderFactory(
+        immutable_store=startup_store,
+        private_key_provider=DummySigner(),
+    )
+    # Production-created factories retain this configuration for safe lazy
+    # recreation. Injecting it here avoids any real B2 network access.
+    factory._b2_configuration = {"test_configuration": True}
+    monkeypatch.setattr(factory, "_create_store", lambda: runtime_store)
+    monkeypatch.setattr(
+        module.B2CloudflareArtifactIntegrityProviderFactory,
+        "from_environment",
+        classmethod(lambda cls, environ=None: factory),
+    )
+    monkeypatch.setattr(
+        factory,
+        "preflight",
+        lambda _session_factory: {
+            "provider_id": startup_store.provider_id,
+            "active_key_id": "k1",
+        },
+    )
+
+    app = SimpleNamespace(state=SimpleNamespace())
+    result = module.initialize_artifact_integrity_provider(
+        app,
+        lambda: DummySession(),
+        {
+            "TTL_ARTIFACT_INTEGRITY_V2_MODE": "ENFORCE",
+            "TTL_ARTIFACT_PUBLIC_VERIFICATION_V2_MODE": "ENABLED",
+        },
+    )
+
+    assert result["provider_status"] == "READY"
+    assert startup_store.closed is True
+    assert factory.immutable_store is None
+    assert getattr(app.state, module.PROVIDER_FACTORY_APP_STATE_ATTR) is factory
+
+    with temporary_request_bootstrap_contract():
+        bundle = factory(
+            session=DummySession(),
+            workspace_id=9,
+            actor_user_id=4,
+            producer="PTL",
+        )
+
+    assert bundle.immutable_store is runtime_store
+    assert factory.immutable_store is runtime_store
+
+
+def test_lazy_b2_client_creation_is_singleton_under_concurrent_requests(monkeypatch):
+    factory = module.B2CloudflareArtifactIntegrityProviderFactory(
+        immutable_store=None,
+        private_key_provider=DummySigner(),
+        b2_configuration={"test_configuration": True},
+    )
+    runtime_store = DummyStore()
+    created = []
+    creation_lock = __import__("threading").Lock()
+
+    def create_store():
+        with creation_lock:
+            created.append(runtime_store)
+        return runtime_store
+
+    monkeypatch.setattr(factory, "_create_store", create_store)
+
+    with temporary_request_bootstrap_contract():
+        def invoke(_index):
+            return factory(
+                session=DummySession(),
+                workspace_id=9,
+                actor_user_id=4,
+                producer="PTL",
+            )
+
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            bundles = list(executor.map(invoke, range(24)))
+
+    assert len(created) == 1
+    assert all(bundle.immutable_store is runtime_store for bundle in bundles)
+
+
+def test_closed_b2_factory_refuses_to_recreate_client(monkeypatch):
+    factory = module.B2CloudflareArtifactIntegrityProviderFactory(
+        immutable_store=None,
+        private_key_provider=DummySigner(),
+        b2_configuration={"test_configuration": True},
+    )
+    created = []
+    monkeypatch.setattr(factory, "_create_store", lambda: created.append(DummyStore()) or created[-1])
+    factory.close()
+
+    with temporary_request_bootstrap_contract():
+        with pytest.raises(module.B2CloudflareArtifactIntegrityConfigurationError, match="closed"):
+            factory(
+                session=DummySession(),
+                workspace_id=9,
+                actor_user_id=4,
+                producer="PTL",
+            )
+
+    assert created == []
