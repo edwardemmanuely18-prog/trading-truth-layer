@@ -21,6 +21,8 @@ else:
 # existing repository/backend .env resolution remains unchanged.
 load_dotenv(ENV_FILE, override=False)
 
+from app.process_memory_diagnostics import emit_process_memory_snapshot as _emit_startup_memory
+_emit_startup_memory("configuration_loaded")
 
 from app.core.sensitive_data import (
     SensitiveAccessLogFilter,
@@ -55,6 +57,8 @@ from app.services.currency.currency_synchronization_service import (
     CurrencySynchronizationService,
 )
 
+_emit_startup_memory("core_services_loaded")
+
 # Import models so SQLAlchemy registers them
 from app.models import (
     Workspace,
@@ -78,6 +82,8 @@ from app.models import (
     IEANSubmissionSession,
 )
 from app.models.import_job import ImportJob
+
+_emit_startup_memory("models_loaded")
 
 # Routers
 from app.api.routes import verify
@@ -133,6 +139,8 @@ from app.api.routes.reports import (
     router as reports_router,
 )
 
+_emit_startup_memory("reports_and_pdf_routes_loaded")
+
 from app.api.routes import dashboard_executive
 from app.api.routes import dashboard_summary
 
@@ -168,6 +176,8 @@ from app.api.routes.claim_operations_v2 import (
     router as claim_operations_v2_router,
 )
 
+_emit_startup_memory("claim_operations_routes_loaded")
+
 from app.api.routes.public_verification_v2 import (
     router as public_verification_v2_router,
 )
@@ -197,6 +207,8 @@ from app.api.routes.ptl_entity_discovery_v2 import router as ptl_entity_discover
 from app.api.routes.ptl_governance_v2 import router as ptl_governance_v2_router
 from app.api.routes.ptl_recipient_access_v2 import router as ptl_recipient_access_v2_router
 
+_emit_startup_memory("ptl_routes_loaded")
+
 # BEGIN MARKET ENVIRONMENT V2 ROUTER
 from app.services.market_environment.api.routes import router as market_environment_router
 from app.api.routes.event_intelligence_v2 import router as event_intelligence_v2_router
@@ -209,6 +221,8 @@ from app.core.rate_limit import limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi import _rate_limit_exceeded_handler
 
+
+_emit_startup_memory("all_router_imports_loaded")
 
 
 
@@ -263,6 +277,9 @@ if SENTRY_DSN:
 # APP INIT
 # =========================
 app = FastAPI(title="Trading Truth Layer API")
+_emit_startup_memory("fastapi_app_initialized")
+from app.process_memory_diagnostics import ProcessMemoryRequestTelemetryMiddleware
+app.add_middleware(ProcessMemoryRequestTelemetryMiddleware)
 
 # TEMPORARY DSH-02E: request-scoped timing for the Dashboard overview route only.
 from app.services.dashboard_v2.diagnostics import DashboardDiagnosticsMiddleware
@@ -496,7 +513,7 @@ from app.api.routes import public
 
 from app.api.routes import report_registry
 
-
+_emit_startup_memory("public_and_registry_routes_loaded")
 
 # =========================
 # SAFE STARTUP (CRITICAL)
@@ -504,9 +521,11 @@ from app.api.routes import report_registry
 @app.on_event("startup")
 async def on_startup():
     print("=== STARTING APPLICATION ===", flush=True)
+    _emit_startup_memory("startup_entered")
 
     _validate_auth_security_configuration()
     _assert_p0b_database_schema_ready()
+    _emit_startup_memory("database_schema_verified")
     # BEGIN TTL AIV2 DURABLE RUNTIME CONFIGURATION V1
     from app.services.artifact_integrity_v2.runtime_configuration import load_artifact_integrity_runtime_configuration
     _ttl_aiv2_runtime_configuration = load_artifact_integrity_runtime_configuration()
@@ -530,6 +549,7 @@ async def on_startup():
         + str(_ttl_artifact_integrity_b2cf_status.get("provider_status", "UNKNOWN")),
         flush=True,
     )
+    _emit_startup_memory("artifact_integrity_provider_initialized")
     # END TTL ARTIFACT INTEGRITY B2 CLOUDFLARE PROVIDER BOOTSTRAP V1
 
     # BEGIN TTL PLAYWRIGHT CHROMIUM PDF RUNTIME V1
@@ -570,6 +590,7 @@ async def on_startup():
                 flush=True,
             )
     # END TTL PLAYWRIGHT CHROMIUM PDF RUNTIME V1
+    _emit_startup_memory("chromium_runtime_checked")
 
     # ===================================================
     # CURRENCY BOOTSTRAP (READ-ONLY APPLICATION STARTUP)
@@ -609,6 +630,7 @@ async def on_startup():
         )
     finally:
         db.close()
+    _emit_startup_memory("currency_bootstrap_checked")
 
     db = SessionLocal()
 
@@ -691,7 +713,10 @@ async def on_startup():
     from app.services.billing_v2.processor.embedded_runtime import (
         start_embedded_billing_processor,
     )
+    _emit_startup_memory("billing_processor_imported")
     start_embedded_billing_processor(app)
+    _emit_startup_memory("billing_processor_started")
+    _emit_startup_memory("startup_complete")
 
 
 # BEGIN TTL ARTIFACT INTEGRITY B2 CLOUDFLARE PROVIDER SHUTDOWN V1

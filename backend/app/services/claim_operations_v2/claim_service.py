@@ -9,6 +9,7 @@ import os
 import types
 import zlib
 import math
+import sys
 import inspect
 import re
 from threading import RLock
@@ -11994,32 +11995,134 @@ class InMemoryCanonicalAuthoringContractCache:
             return {"entries": len(self._items), "evictions": self._evictions}
 
 
-class InMemoryCanonicalSnapshotCache:
-    """Bounded read-through LRU for full snapshot bundles.
+def _estimate_object_graph_size_bytes(
+    value: Any,
+    *,
+    max_bytes: int,
+    max_objects: int = 16_384,
+) -> int:
+    """Conservatively estimate a Python object graph, stopping at the byte budget.
 
-    In addition to an entry-count limit, large source-metric inventories are
-    deliberately not retained in process memory. The complete bundle is still
-    returned to the current reader; persistence remains authoritative, so a
-    later cache miss reloads the same immutable snapshot without data loss.
+    This deliberately supports the plain mappings, containers, dataclasses,
+    Pydantic models, and slot-based domain objects used by canonical snapshot
+    bundles. It follows object attributes without invoking properties or
+    iterating arbitrary generators. A traversal that reaches max_objects is
+    treated as over budget rather than admitted on an incomplete estimate.
+    """
+    if max_bytes < 1 or max_objects < 1:
+        raise ValueError("Object-graph size limits must be positive.")
+
+    seen: set[int] = set()
+    pending: list[Any] = [value]
+    total_bytes = 0
+    visited_objects = 0
+    atomic_types = (str, bytes, bytearray, int, float, complex, bool, type(None))
+
+    while pending:
+        item = pending.pop()
+        identity = id(item)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        visited_objects += 1
+        if visited_objects > max_objects:
+            return max_bytes + 1
+
+        try:
+            total_bytes += sys.getsizeof(item)
+        except (TypeError, ValueError):
+            continue
+        if total_bytes > max_bytes:
+            return total_bytes
+
+        if isinstance(item, atomic_types):
+            continue
+        if isinstance(item, memoryview):
+            pending.append(item.obj)
+            continue
+
+        if isinstance(item, Mapping):
+            try:
+                for key, child in item.items():
+                    if visited_objects + len(pending) + 2 > max_objects:
+                        return max_bytes + 1
+                    pending.append(key)
+                    pending.append(child)
+            except Exception:
+                # A non-standard mapping that cannot be traversed is not safe
+                # to admit using a partial estimate.
+                return max_bytes + 1
+            continue
+
+        if isinstance(item, (list, tuple, set, frozenset)):
+            if visited_objects + len(pending) + len(item) > max_objects:
+                return max_bytes + 1
+            pending.extend(item)
+            continue
+
+        try:
+            attributes = getattr(item, "__dict__", None)
+        except Exception:
+            attributes = None
+        if isinstance(attributes, dict):
+            pending.append(attributes)
+
+        # Walk declared slots for immutable dataclasses and compact domain
+        # objects that do not expose __dict__.
+        for item_type in type(item).__mro__:
+            slots = item_type.__dict__.get("__slots__", ())
+            if isinstance(slots, str):
+                slots = (slots,)
+            for slot_name in slots:
+                if slot_name in {"__dict__", "__weakref__"}:
+                    continue
+                try:
+                    child = getattr(item, slot_name)
+                except (AttributeError, TypeError):
+                    continue
+                except Exception:
+                    return max_bytes + 1
+                pending.append(child)
+
+    return total_bytes
+
+
+class InMemoryCanonicalSnapshotCache:
+    """Byte-bounded read-through LRU for full snapshot bundles.
+
+    Complete bundles remain available to the active request. Only the
+    disposable process-local copy is subject to admission limits; persistence
+    remains authoritative, so a later miss reloads the same immutable
+    snapshot. Both entry-count and estimated object-graph byte budgets apply,
+    independently of the source-metric inventory guard.
     """
 
     def __init__(
         self,
         *,
         max_entries: int = 2,
+        max_total_bytes: int = 8 * 1024 * 1024,
+        max_entry_bytes: int = 4 * 1024 * 1024,
         max_source_metric_inventory_items: int = 64,
     ) -> None:
         if max_entries < 1:
             raise ValueError("max_entries must be positive.")
+        if max_total_bytes < 1 or max_entry_bytes < 1:
+            raise ValueError("Snapshot cache byte limits must be positive.")
+        if max_entry_bytes > max_total_bytes:
+            raise ValueError("max_entry_bytes cannot exceed max_total_bytes.")
         if max_source_metric_inventory_items < 0:
             raise ValueError("max_source_metric_inventory_items must be non-negative.")
         self.max_entries = int(max_entries)
+        self.max_total_bytes = int(max_total_bytes)
+        self.max_entry_bytes = int(max_entry_bytes)
         self.max_source_metric_inventory_items = int(max_source_metric_inventory_items)
         self._lock = RLock()
         self._items: OrderedDict[
             tuple[int, int | None, int | None],
-            CanonicalSnapshotBundle,
+            tuple[CanonicalSnapshotBundle, int],
         ] = OrderedDict()
+        self._bytes = 0
         self._evictions = 0
         self._oversized_skips = 0
 
@@ -12059,6 +12162,11 @@ class InMemoryCanonicalSnapshotCache:
             # Unknown-size iterables are not safe to retain as a bounded entry.
             return self.max_source_metric_inventory_items + 1
 
+    def _remove_key(self, key: tuple[int, int | None, int | None]) -> None:
+        previous = self._items.pop(key, None)
+        if previous is not None:
+            self._bytes -= previous[1]
+
     def put(
         self,
         *,
@@ -12080,16 +12188,33 @@ class InMemoryCanonicalSnapshotCache:
             # Never pin a large source-metric graph in the process-wide LRU.
             # Persistence remains authoritative and read-through reload is unchanged.
             with self._lock:
-                self._items.pop(key, None)
+                self._remove_key(key)
+                self._oversized_skips += 1
+            return SnapshotAvailability.MISS
+
+        bundle_size_bytes = _estimate_object_graph_size_bytes(
+            bundle,
+            max_bytes=self.max_entry_bytes,
+        )
+        if bundle_size_bytes > self.max_entry_bytes:
+            with self._lock:
+                self._remove_key(key)
                 self._oversized_skips += 1
             return SnapshotAvailability.MISS
 
         with self._lock:
-            self._items[key] = bundle
-            self._items.move_to_end(key)
-            while len(self._items) > self.max_entries:
-                self._items.popitem(last=False)
+            self._remove_key(key)
+            while self._items and (
+                len(self._items) >= self.max_entries
+                or self._bytes + bundle_size_bytes > self.max_total_bytes
+            ):
+                _, (_evicted_bundle, evicted_bytes) = self._items.popitem(last=False)
+                self._bytes -= evicted_bytes
                 self._evictions += 1
+
+            self._items[key] = (bundle, bundle_size_bytes)
+            self._items.move_to_end(key)
+            self._bytes += bundle_size_bytes
         return SnapshotAvailability.HIT
 
     def get(
@@ -12105,11 +12230,11 @@ class InMemoryCanonicalSnapshotCache:
             version_number=version_number,
         )
         with self._lock:
-            bundle = self._items.get(key)
-            if bundle is None:
+            entry = self._items.get(key)
+            if entry is None:
                 return SnapshotAvailability.MISS, None
             self._items.move_to_end(key)
-            return SnapshotAvailability.HIT, bundle
+            return SnapshotAvailability.HIT, entry[0]
 
     def invalidate(
         self,
@@ -12124,19 +12249,25 @@ class InMemoryCanonicalSnapshotCache:
             version_number=version_number,
         )
         with self._lock:
-            return self._items.pop(key, None) is not None
+            return self._invalidate_key(key)
+
+    def _invalidate_key(self, key: tuple[int, int | None, int | None]) -> bool:
+        existed = key in self._items
+        self._remove_key(key)
+        return existed
 
     def clear_workspace(self, workspace_id: int) -> int:
         with self._lock:
             keys = [key for key in self._items if key[0] == workspace_id]
             for key in keys:
-                del self._items[key]
+                self._remove_key(key)
             return len(keys)
 
     def clear(self) -> int:
         with self._lock:
             removed = len(self._items)
             self._items.clear()
+            self._bytes = 0
             return removed
 
     def size(self) -> int:
@@ -12147,6 +12278,9 @@ class InMemoryCanonicalSnapshotCache:
         with self._lock:
             return {
                 "entries": len(self._items),
+                "bytes": self._bytes,
+                "max_total_bytes": self.max_total_bytes,
+                "max_entry_bytes": self.max_entry_bytes,
                 "evictions": self._evictions,
                 "oversized_skips": self._oversized_skips,
             }
