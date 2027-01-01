@@ -98,6 +98,11 @@ from app.services.evidence_acquisition.desktop_trading_engine.adapters.mt5_adapt
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt5_bridge import MT5BridgeError
 
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt4_bridge import MT4BridgeError
+from app.services.evidence_acquisition.provider_identity import (
+    AmbiguousProviderIdentityError,
+    TransportIdentity,
+    resolve_provider_identity,
+)
 from app.services.evidence_acquisition.desktop_trading_engine.exceptions import SynchronizationError
 
 from app.services.provider_connections.models import (
