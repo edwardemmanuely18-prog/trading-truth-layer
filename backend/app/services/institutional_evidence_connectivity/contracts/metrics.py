@@ -86,6 +86,9 @@ class SourceMetric:
     source_system_id: str | None = None
     source_profile_id: str | None = None
     source_evidence_profile_version: int | None = None
+    source_adapter_ref: str | None = None
+    proof_alternative_group_id: str | None = None
+    proof_alternative_id: str | None = None
     source_native_payload: dict[str, Any] = field(default_factory=dict)
     # Canonical institutional runtime/deployment environment, separate from
     # trading-account environment. UNKNOWN is explicit when the source does not
@@ -143,8 +146,21 @@ class SourceMetric:
             if not isinstance(self.source_profile_id, str) or not self.source_profile_id.strip() or len(self.source_profile_id.strip()) > 256:
                 raise ContractValidationError("source metric profile ID must be a non-empty string of at most 256 characters")
             object.__setattr__(self, "source_profile_id", self.source_profile_id.strip())
-        if self.source_evidence_profile_version is not None and self.source_evidence_profile_version < 1:
-            raise ContractValidationError("source evidence profile version must be >= 1 when supplied")
+        if self.source_evidence_profile_version is not None and (
+            isinstance(self.source_evidence_profile_version, bool)
+            or not isinstance(self.source_evidence_profile_version, int)
+            or self.source_evidence_profile_version < 1
+        ):
+            raise ContractValidationError("source evidence profile version must be a positive integer when supplied")
+        if self.source_adapter_ref is not None and (
+            not isinstance(self.source_adapter_ref, str) or not self.source_adapter_ref.strip()
+        ):
+            raise ContractValidationError("source metric adapter reference must be a non-empty string when supplied")
+        if bool(self.proof_alternative_group_id) != bool(self.proof_alternative_id):
+            raise ContractValidationError("source metric proof alternative group and ID must be supplied together")
+        if self.proof_alternative_id is not None:
+            if not self.source_profile_id or not self.source_adapter_ref:
+                raise ContractValidationError("qualified source metrics require source profile and adapter identity")
         for ref in self.input_evidence_refs:
             if not isinstance(ref, str) or not ref.strip():
                 raise ContractValidationError("source metric canonical input evidence references must be non-empty strings")
