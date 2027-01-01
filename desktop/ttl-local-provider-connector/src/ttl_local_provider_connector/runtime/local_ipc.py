@@ -69,7 +69,10 @@ class LocalIPCError(RuntimeError):
 
 def default_ibkr_endpoint_file() -> Path:
     """Endpoint metadata shared by the Agent and Bridge for the current OS user."""
-    return application_data_dir() / "ipc" / "ibkr-bridge.endpoint.json"
+    # The Bridge profile and listener live under the same IBKR Bridge
+    # per-user application-data root. Using the LPC product root here would
+    # make the separately packaged Agent unable to discover the endpoint.
+    return application_data_dir(app_name="IBKR Bridge") / "ipc" / "ibkr-bridge.endpoint.json"
 
 
 @contextlib.contextmanager
