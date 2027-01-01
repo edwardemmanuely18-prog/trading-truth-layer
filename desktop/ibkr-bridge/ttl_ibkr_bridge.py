@@ -578,15 +578,33 @@ class TTLIBKRBridge:
             self.stop_event.set()
             ipc_drained = True
             if self.local_ipc_service is not None:
-                try:
-                    self.local_ipc_service.close()
-                except Exception:
-                    ipc_drained = False
-                    LOG.exception("Authenticated local provider IPC did not drain; leaving Gateway adapter untouched")
-                if ipc_drained:
-                    self.local_ipc_service = None
+                while True:
+                    try:
+                        self.local_ipc_service.close(drain_timeout_seconds=180.0)
+                        self.local_ipc_service = None
+                        break
+                    except LocalIPCError as exc:
+                        if exc.code != "ipc_shutdown_active_requests":
+                            ipc_drained = False
+                            LOG.error(
+                                "Authenticated local provider IPC shutdown failed; Gateway adapter remains open; error_code=%s",
+                                exc.code,
+                            )
+                            break
+                        LOG.warning(
+                            "Waiting for %s active authenticated local IPC request(s) to finish before Gateway shutdown",
+                            self.local_ipc_service._server._active_handlers,
+                        )
+                        time.sleep(1.0)
+                    except Exception:
+                        ipc_drained = False
+                        LOG.exception(
+                            "Authenticated local provider IPC shutdown failed; Gateway adapter remains open"
+                        )
+                        break
             # Never close the native IBKR adapter beneath an IPC handler which
-            # failed to drain. The process supervisor will tear it down on exit.
+            # failed to drain. The process owner remains alive until a clean
+            # drain completes; unexpected failures preserve the adapter.
             if ipc_drained:
                 with self.operation_lock:
                     if self.adapter is not None:
