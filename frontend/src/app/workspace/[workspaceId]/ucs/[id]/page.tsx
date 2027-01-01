@@ -811,7 +811,9 @@ export default function InternalClaimViewPage() {
   const [materializationProgress, setMaterializationProgress] =
     useState<UCSClaimMaterializationResponse | null>(null);
   const [planeBLoading, setPlaneBLoading] = useState(false);
+  const [planeBSettled, setPlaneBSettled] = useState(false);
   const [planeBError, setPlaneBError] = useState("");
+  const materializationRecoveryKeyRef = useRef<string | null>(null);
   // Live presentation follows the active V2 workspace preference. Snapshot
   // display-time metadata is retained separately for historical context and
   // never overrides the current workspace display setting.
@@ -837,6 +839,7 @@ export default function InternalClaimViewPage() {
     setLoadState("loading");
     setErrorMessage("");
     setPlaneBLoading(false);
+    setPlaneBSettled(false);
     setPlaneBError("");
 
     try {
@@ -862,6 +865,7 @@ export default function InternalClaimViewPage() {
           requestedType ?? undefined,
           requestedVersion,
           true,
+          true,
         );
         setResponse(full);
         setPlaneBError("");
@@ -873,6 +877,7 @@ export default function InternalClaimViewPage() {
         );
       } finally {
         setPlaneBLoading(false);
+        setPlaneBSettled(true);
       }
     } catch (error) {
       const message =
@@ -903,9 +908,10 @@ export default function InternalClaimViewPage() {
   // Refresh after a server-side action without doing a full browser reload.
   // Plane A updates immediately; the potentially slow Plane B hydration stays
   // visible as a localized loading state instead of replacing the whole page.
-  const refreshAfterAction = useCallback(async () => {
+  const refreshAfterAction = useCallback(async (): Promise<boolean> => {
     setPlaneBError("");
     setPlaneBLoading(true);
+    setPlaneBSettled(false);
 
     try {
       const planeA = await api.getUcsV2Claim(
@@ -919,23 +925,28 @@ export default function InternalClaimViewPage() {
       setResponse(planeA);
       setLoadState("ready");
 
-      const full = await api.getUcsV2Claim(
+      const compact = await api.getUcsV2Claim(
         workspaceId,
         claimId,
         requestedType ?? undefined,
         requestedVersion,
         true,
+        true,
       );
 
-      setResponse(full);
+      setResponse(compact);
+      setPlaneBError("");
+      return Boolean(compact.metadata?.snapshot_available);
     } catch (error) {
       setPlaneBError(
         error instanceof Error
           ? error.message
           : String(error),
       );
+      return false;
     } finally {
       setPlaneBLoading(false);
+      setPlaneBSettled(true);
     }
   }, [workspaceId, claimId, requestedType, requestedVersion]);
 
