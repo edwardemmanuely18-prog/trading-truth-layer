@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import csv
+import contextlib
 import hashlib
 import hmac
 import json
@@ -70,18 +71,79 @@ def default_ibkr_endpoint_file() -> Path:
     return application_data_dir() / "ipc" / "ibkr-bridge.endpoint.json"
 
 
+@contextlib.contextmanager
+def _credential_provision_lock(lock_file: Path):
+    """Cross-process advisory lock; the OS releases it automatically on crash."""
+    _ensure_private_directory(lock_file.parent)
+    if lock_file.is_symlink():
+        raise LocalIPCError("ipc_credential_lock_symlink_rejected")
+    flags = os.O_RDWR | os.O_CREAT
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        descriptor = os.open(lock_file, flags, 0o600)
+    except OSError as exc:
+        raise LocalIPCError("ipc_credential_lock_unavailable") from exc
+    acquired = False
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            if os.fstat(descriptor).st_size == 0:
+                os.write(descriptor, b"\\x00")
+                os.fsync(descriptor)
+            os.lseek(descriptor, 0, os.SEEK_SET)
+            try:
+                msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+                acquired = True
+            except OSError as exc:
+                raise LocalIPCError("ipc_credential_provision_in_progress") from exc
+            _apply_windows_acl(lock_file, directory=False)
+        else:
+            import fcntl
+
+            os.fchmod(descriptor, 0o600)
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                acquired = True
+            except BlockingIOError as exc:
+                raise LocalIPCError("ipc_credential_provision_in_progress") from exc
+        yield
+    finally:
+        if acquired:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    os.lseek(descriptor, 0, os.SEEK_SET)
+                    msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(descriptor, fcntl.LOCK_UN)
+            except OSError:
+                pass
+        os.close(descriptor)
+
+
 def provision_local_ipc_secret(
     credential_store: CredentialStore | None = None,
+    *,
+    lock_file: Path | None = None,
 ) -> None:
     """Create the shared IPC secret once; an existing key is never overwritten."""
     store = credential_store or OSCredentialStore(service_name=IPC_KEYRING_SERVICE)
-    existing = store.get_secret(IPC_CREDENTIAL_REFERENCE)
-    if existing is not None:
-        raise LocalIPCError("ipc_credential_already_provisioned")
-    secret = secrets.token_hex(32)
-    store.set_secret(IPC_CREDENTIAL_REFERENCE, secret)
-    if store.get_secret(IPC_CREDENTIAL_REFERENCE) != secret:
-        raise LocalIPCError("ipc_credential_store_verification_failed")
+    provision_lock = Path(lock_file or (
+        default_ibkr_endpoint_file().parent / "ipc-credential.provision.lock"
+    ))
+    with _credential_provision_lock(provision_lock):
+        existing = store.get_secret(IPC_CREDENTIAL_REFERENCE)
+        if existing is not None:
+            raise LocalIPCError("ipc_credential_already_provisioned")
+        secret = secrets.token_hex(32)
+        store.set_secret(IPC_CREDENTIAL_REFERENCE, secret)
+        if store.get_secret(IPC_CREDENTIAL_REFERENCE) != secret:
+            raise LocalIPCError("ipc_credential_store_verification_failed")
 
 
 def load_local_ipc_secret(
