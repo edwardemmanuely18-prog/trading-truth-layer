@@ -63,7 +63,7 @@ assert.ok(navbar.includes("flex flex-wrap items-center justify-start gap-3 xl:ju
 
 // Current-version preservation checks prevent accidental replacement with the older 01D-02 Navbar.
 for (const marker of [
-  "getMyWorkspaceAuthorizationV2",
+  "getWorkspaceNavigationEntitlementsV2",
   "formatWorkspaceRelationship",
   "data-ttl-iis-navbar=\"true\"",
   "data-iis-case-shell-aware=\"true\"",
