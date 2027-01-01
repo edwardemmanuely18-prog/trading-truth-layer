@@ -83,3 +83,85 @@ def test_emit_process_memory_snapshot_reports_stage_rss_and_module_counts(
     assert "stage=routeimportsloaded" in output
     assert "rss_mib=123.45" in output
     assert "pdf_modules=3" in output
+
+
+def test_request_memory_middleware_logs_only_significant_growth_or_high_rss(monkeypatch, capsys):
+    samples = iter([
+        {"rss_mib": 350.0, "peak_rss_mib": 355.0},
+        {"rss_mib": 358.0, "peak_rss_mib": 360.0},
+    ])
+    monkeypatch.setattr(
+        process_memory_diagnostics,
+        "process_memory_snapshot",
+        lambda: next(samples),
+    )
+
+    class Route:
+        path = "/api/workspaces/{workspace_id}/claims/{claim_id}/ucs"
+
+    async def app(scope, receive, send):
+        scope["route"] = Route()
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok", "more_body": False})
+
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    middleware = process_memory_diagnostics.ProcessMemoryRequestTelemetryMiddleware(
+        app,
+        min_delta_mib=4.0,
+        high_rss_mib=380.0,
+    )
+    import asyncio
+
+    asyncio.run(
+        middleware(
+            {"type": "http", "method": "GET", "path": "/api/workspaces/1/claims/23/ucs"},
+            None,
+            send,
+        )
+    )
+
+    output = capsys.readouterr().out
+    assert "rss_before_mib=350.0" in output
+    assert "rss_after_mib=358.0" in output
+    assert "rss_delta_mib=8.0" in output
+    assert "route=/api/workspaces/{workspace_id}/claims/{claim_id}/ucs" in output
+    assert "/api/workspaces/1/claims/23/ucs" not in output
+    assert sent[-1]["body"] == b"ok"
+
+
+def test_request_memory_middleware_logs_when_rss_is_high_even_without_growth(monkeypatch, capsys):
+    samples = iter([
+        {"rss_mib": 405.0, "peak_rss_mib": 420.0},
+        {"rss_mib": 405.5, "peak_rss_mib": 420.0},
+    ])
+    monkeypatch.setattr(
+        process_memory_diagnostics,
+        "process_memory_snapshot",
+        lambda: next(samples),
+    )
+
+    async def app(scope, receive, send):
+        await send({"type": "http.response.start", "status": 204, "headers": []})
+        await send({"type": "http.response.body", "body": b"", "more_body": False})
+
+    async def send(message):
+        return None
+
+    import asyncio
+    middleware = process_memory_diagnostics.ProcessMemoryRequestTelemetryMiddleware(
+        app,
+        min_delta_mib=4.0,
+        high_rss_mib=380.0,
+    )
+    asyncio.run(
+        middleware({"type": "http", "method": "GET", "path": "/health"}, None, send)
+    )
+
+    output = capsys.readouterr().out
+    assert "rss_after_mib=405.5" in output
+    assert "rss_delta_mib=0.5" in output
+
