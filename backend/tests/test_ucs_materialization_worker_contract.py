@@ -387,9 +387,30 @@ class UCSMaterializationWorkerContractTests(unittest.TestCase):
 
         self.assertIn("eligibility: ClaimEvidenceEligibilityResult | None", materializer)
         self.assertIn(
-            "eligibility=(eligibility if retain_evidence_details else None)",
+            "eligibility=eligibility,",
             materializer,
         )
+        engine_projection_start = materializer.index(
+            "registry_for_engines = self._build_engine_registry_context("
+        )
+        verification_projection_start = materializer.index(
+            "registry_for_verification = self._build_engine_registry_context(",
+            engine_projection_start,
+        )
+        compact_eligibility_release = materializer.index(
+            "eligibility = eligibility.without_detail_payloads()",
+            verification_projection_start,
+        )
+        engine_projection = materializer[
+            engine_projection_start:verification_projection_start
+        ]
+        verification_projection = materializer[
+            verification_projection_start:compact_eligibility_release
+        ]
+        self.assertIn("eligibility=eligibility", engine_projection)
+        self.assertIn("eligibility=eligibility", verification_projection)
+        self.assertLess(engine_projection_start, verification_projection_start)
+        self.assertLess(verification_projection_start, compact_eligibility_release)
         worker_start = route.index("def _run_materialization_operation(")
         worker_end = route.index("def _run_lifecycle_operation(", worker_start)
         worker = route[worker_start:worker_end]
@@ -410,7 +431,7 @@ class UCSMaterializationWorkerContractTests(unittest.TestCase):
     def test_background_compaction_does_not_change_synchronous_materialization_result(self) -> None:
         materializer = read("backend/app/services/claim_operations_v2/claim_materialization.py")
         route = read("backend/app/api/routes/claim_operations_v2.py")
-        self.assertIn("eligibility=(eligibility if retain_evidence_details else None)", materializer)
+        self.assertIn("eligibility=eligibility,", materializer)
         import ast
 
         route_tree = ast.parse(route)
