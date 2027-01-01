@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import csv
 import contextlib
+import ctypes
 import hashlib
 import hmac
 import json
@@ -505,6 +506,21 @@ def _validate_request(value: Mapping[str, Any]) -> tuple[str, str]:
 
 
 def _pid_is_alive(pid: int) -> bool:
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        return False
+    if os.name == "nt":
+        # OpenProcess(SYNCHRONIZE) is a non-invasive process-liveness check on
+        # Windows; os.kill(pid, 0) is not consistently implemented there.
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = [ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        handle = kernel32.OpenProcess(0x00100000, 0, pid)
+        if not handle:
+            error = ctypes.get_last_error()
+            return error == 5  # ERROR_ACCESS_DENIED means the process exists.
+        kernel32.CloseHandle(handle)
+        return True
     try:
         os.kill(pid, 0)
         return True
@@ -542,9 +558,11 @@ class _ThreadedIPCServer(socketserver.ThreadingTCPServer):
         except Exception:
             self.handle_error(request, client_address)
         finally:
-            self.shutdown_request(request)
-            self.ipc_owner._handler_finished()  # type: ignore[attr-defined]
-            self.ipc_owner._slots.release()  # type: ignore[attr-defined]
+            try:
+                self.shutdown_request(request)
+            finally:
+                self.ipc_owner._handler_finished()  # type: ignore[attr-defined]
+                self.ipc_owner._slots.release()  # type: ignore[attr-defined]
 
 
 class _IPCRequestHandler(socketserver.BaseRequestHandler):
@@ -601,7 +619,6 @@ class LocalIPCServer:
             self._handler_condition.notify_all()
 
     def _wait_for_handlers(self, timeout_seconds: float = 50.0) -> bool:
-        deadline = threading.Event()
         end = time.monotonic() + timeout_seconds
         with self._handler_condition:
             while self._active_handlers:
@@ -736,6 +753,8 @@ class LocalIPCServer:
             "server_nonce": base64.b64encode(server_nonce).decode("ascii"),
         }, limit=IPC_MAX_HANDSHAKE_BYTES)
         client_message = _receive_json_packet(connection, limit=IPC_MAX_HANDSHAKE_BYTES)
+        if set(client_message) != {"endpoint_id", "client_nonce", "proof"}:
+            raise LocalIPCError("ipc_authentication_failed")
         try:
             client_nonce = base64.b64decode(client_message["client_nonce"], validate=True)
             supplied_proof = str(client_message["proof"])
@@ -820,45 +839,45 @@ class LocalIPCServer:
             self._close_once(drain_timeout_seconds=drain_timeout_seconds)
 
     def _close_once(self, *, drain_timeout_seconds: float) -> None:
-            if (
-                isinstance(drain_timeout_seconds, bool)
-                or not isinstance(drain_timeout_seconds, (int, float))
-                or not 1.0 <= float(drain_timeout_seconds) <= 180.0
-            ):
-                raise ValueError("IPC drain timeout must be between 1 and 180 seconds.")
+        if (
+            isinstance(drain_timeout_seconds, bool)
+            or not isinstance(drain_timeout_seconds, (int, float))
+            or not 1.0 <= float(drain_timeout_seconds) <= 180.0
+        ):
+            raise ValueError("IPC drain timeout must be between 1 and 180 seconds.")
+        with self._lock:
+            if self._closed:
+                return
+            self._closing = True
+            server = self._server
+            thread = self._thread
+            shutdown_needed = server is not None and not self._shutdown_started
+            if shutdown_needed:
+                self._shutdown_started = True
+        if shutdown_needed and server is not None:
+            server.shutdown()
+            server.server_close()
             with self._lock:
-                if self._closed:
-                    return
-                self._closing = True
-                server = self._server
-                thread = self._thread
-                shutdown_needed = server is not None and not self._shutdown_started
-                if shutdown_needed:
-                    self._shutdown_started = True
-            if shutdown_needed and server is not None:
-                server.shutdown()
-                server.server_close()
-                with self._lock:
-                    self._server = None
-                    self._thread = None
-            if thread is not None and thread is not threading.current_thread():
-                thread.join(timeout=3.0)
+                self._server = None
+                self._thread = None
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=3.0)
 
-            if not self._wait_for_handlers(float(drain_timeout_seconds)):
-                # Leave the endpoint and lock file in place. A retry may finish the
-                # drain; a new instance must never take ownership while handlers run.
-                raise LocalIPCError("ipc_shutdown_active_requests")
+        if not self._wait_for_handlers(float(drain_timeout_seconds)):
+            # Leave endpoint/lock metadata intact until a later retry completes
+            # the drain; a competing instance must not claim this endpoint.
+            raise LocalIPCError("ipc_shutdown_active_requests")
 
-            try:
-                record = read_verified_endpoint(self.endpoint_file, secret=self._secret)
-                if record.get("instance_id") == self._instance_id:
-                    self.endpoint_file.unlink(missing_ok=True)
-            except LocalIPCError:
-                pass
-            self._release_instance_lock()
-            with self._lock:
-                self._closed = True
-                self._closing = False
+        try:
+            record = read_verified_endpoint(self.endpoint_file, secret=self._secret)
+            if record.get("instance_id") == self._instance_id:
+                self.endpoint_file.unlink(missing_ok=True)
+        except LocalIPCError:
+            pass
+        self._release_instance_lock()
+        with self._lock:
+            self._closed = True
+            self._closing = False
 
     def __enter__(self) -> "LocalIPCServer":
         self.start()
@@ -963,6 +982,8 @@ class LocalIPCClient:
 
     def _perform_handshake(self, connection: socket.socket, endpoint: Mapping[str, Any]) -> bytes:
         hello = _receive_json_packet(connection, limit=IPC_MAX_HANDSHAKE_BYTES)
+        if set(hello) != {"protocol_version", "endpoint_id", "server_nonce"}:
+            raise LocalIPCError("ipc_peer_identity_failed")
         if (
             isinstance(hello.get("protocol_version"), bool)
             or hello.get("protocol_version") != IPC_PROTOCOL_VERSION
@@ -988,6 +1009,8 @@ class LocalIPCClient:
             ),
         }, limit=IPC_MAX_HANDSHAKE_BYTES)
         server_message = _receive_json_packet(connection, limit=IPC_MAX_HANDSHAKE_BYTES)
+        if set(server_message) != {"server_proof"}:
+            raise LocalIPCError("ipc_server_authentication_failed")
         expected = _proof(
             self._secret,
             _SERVER_DOMAIN,
