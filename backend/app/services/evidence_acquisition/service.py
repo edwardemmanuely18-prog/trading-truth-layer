@@ -155,20 +155,53 @@ class EvidenceAcquisitionService:
             for engine, names in PROVIDER_NAMES_BY_ENGINE.items()
             for name in names
         ]
-        def canonical_provider_key(value: Any) -> str:
+        def canonical_provider_key(value: Any, engine: str) -> str:
+            """Use canonical provider/transport IDs, retaining unknown legacy keys."""
+            engine_id = normalize_engine_id(engine)
+            if engine_id:
+                identity = resolve_provider_identity(value, engine_hint=engine_id)
+                if identity is not None:
+                    if isinstance(identity, TransportIdentity):
+                        return f"transport:{identity.transport_id}"
+                    return f"provider:{identity.provider_id}"
             normalized = "".join(
                 character
                 for character in str(value or "").casefold()
                 if character.isalnum()
             )
+            return normalized
+
+        def identity_projection(value: Any, engine: str) -> dict[str, Any]:
+            engine_id = normalize_engine_id(engine)
+            if not engine_id:
+                return {}
+            identity = resolve_provider_identity(value, engine_hint=engine_id)
+            if identity is None:
+                return {}
+            if isinstance(identity, TransportIdentity):
+                return {
+                    "provider_id": None,
+                    "identity_kind": "transport",
+                    "transport_id": identity.transport_id,
+                    "engine_id": identity.engine_id,
+                    "target": False,
+                    "maturity": "transport_only",
+                    "pack": "transport",
+                    "legacy_provider_code": None,
+                }
             return {
-                "mt4": "metatrader4",
-                "mt5": "metatrader5",
-                "ibkr": "interactivebrokers",
-            }.get(normalized, normalized)
+                "provider_id": identity.provider_id,
+                "identity_kind": "provider",
+                "transport_id": None,
+                "engine_id": identity.engine_id,
+                "target": identity.target,
+                "maturity": identity.maturity,
+                "pack": identity.pack,
+                "legacy_provider_code": identity.legacy_provider_code,
+            }
 
         catalogue_display_names = {
-            (engine, canonical_provider_key(name)): str(name).strip()
+            (engine, canonical_provider_key(name, engine)): str(name).strip()
             for engine, name in catalogue_entries
             if str(name).strip()
         }
