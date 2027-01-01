@@ -35,6 +35,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from ttl_local_provider_connector.platform.credential_store import (
     CredentialStore,
+    CredentialStoreError,
     OSCredentialStore,
 )
 from ttl_local_provider_connector.platform.paths import application_data_dir
@@ -130,13 +131,22 @@ def _credential_provision_lock(lock_file: Path):
         os.close(descriptor)
 
 
+def _resolve_credential_store(credential_store: CredentialStore | None) -> CredentialStore:
+    try:
+        return credential_store or OSCredentialStore(service_name=IPC_KEYRING_SERVICE)
+    except CredentialStoreError as exc:
+        raise LocalIPCError("ipc_credential_store_unavailable") from exc
+    except Exception as exc:
+        raise LocalIPCError("ipc_credential_store_unavailable") from exc
+
+
 def provision_local_ipc_secret(
     credential_store: CredentialStore | None = None,
     *,
     lock_file: Path | None = None,
 ) -> None:
     """Create the shared IPC secret once; an existing key is never overwritten."""
-    store = credential_store or OSCredentialStore(service_name=IPC_KEYRING_SERVICE)
+    store = _resolve_credential_store(credential_store)
     provision_lock = Path(lock_file or (
         default_ibkr_endpoint_file().parent / "ipc-credential.provision.lock"
     ))
@@ -154,7 +164,7 @@ def load_local_ipc_secret(
     credential_store: CredentialStore | None = None,
 ) -> str:
     """Load and validate the shared key from the current user's OS credential store."""
-    store = credential_store or OSCredentialStore(service_name=IPC_KEYRING_SERVICE)
+    store = _resolve_credential_store(credential_store)
     secret = store.get_secret(IPC_CREDENTIAL_REFERENCE)
     if not isinstance(secret, str) or len(secret) != 64:
         raise LocalIPCError("ipc_credential_not_provisioned")
