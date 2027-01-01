@@ -5594,12 +5594,14 @@ class ClaimMaterializationService:
             supports_progress_callback = "progress_callback" in parameters or supports_kwargs
             supports_release_unmapped = "release_unmapped_evidence" in parameters or supports_kwargs
             supports_retain_details = "retain_detail_payloads" in parameters or supports_kwargs
+            supports_retain_records = "retain_record_details" in parameters or supports_kwargs
         except (TypeError, ValueError):
             supports_profile = False
             supports_temporal_scope = False
             supports_progress_callback = False
             supports_release_unmapped = False
             supports_retain_details = False
+            supports_retain_records = False
 
         if supports_profile:
             # Reuse the exact contract that was used for Registry retrieval.
@@ -5666,6 +5668,8 @@ class ClaimMaterializationService:
             kwargs["release_unmapped_evidence"] = True
         if supports_retain_details and not retain_detail_payloads:
             kwargs["retain_detail_payloads"] = False
+        if supports_retain_records and not retain_detail_payloads:
+            kwargs["retain_record_details"] = False
 
         print(
             "[UCS DEBUG][MATERIALIZE][TEMPORAL_SCOPE]",
