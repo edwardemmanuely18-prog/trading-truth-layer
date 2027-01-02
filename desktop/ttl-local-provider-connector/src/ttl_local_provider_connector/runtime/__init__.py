@@ -5,6 +5,14 @@ from ttl_local_provider_connector.runtime.manifest_registry import (
     ProviderManifestRegistry,
     RegisteredManifest,
 )
+from ttl_local_provider_connector.runtime.control_plane import (
+    AgentControlPlaneAdapter,
+    AgentControlPlaneError,
+    AgentControlPlanePort,
+    AgentControlPlaneSnapshot,
+    AgentIdentityProjection,
+    AgentTransportControlPlaneAdapter,
+)
 from ttl_local_provider_connector.runtime.integrations import (
     AgentProviderExecutorBinding,
     AgentProviderConnectorExecutor,
@@ -45,6 +53,12 @@ __all__ = [
     "ManifestRegistryError",
     "ProviderManifestRegistry",
     "RegisteredManifest",
+    "AgentControlPlaneAdapter",
+    "AgentControlPlaneError",
+    "AgentControlPlanePort",
+    "AgentControlPlaneSnapshot",
+    "AgentIdentityProjection",
+    "AgentTransportControlPlaneAdapter",
     "AgentProviderExecutorBinding",
     "AgentProviderConnectorExecutor",
     "IBKRBridgeRuntimeAdapter",
@@ -72,4 +86,5 @@ __all__ = [
     "TrustedSigningKey",
     "verify_installed_package_for_launch",
     "verify_signed_package",
+
 ]
