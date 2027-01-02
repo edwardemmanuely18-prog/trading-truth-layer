@@ -27,6 +27,11 @@ assert.match(form, /setSelectedRelatedSubjectIds\(\[\]\)/);
 assert.ok(form.includes('if (next === "CLAIM")') && form.includes('setIecProfileId("")'));
 assert.match(form, /if \(!iecProfileId\)[\s\S]*?setIecSystemsLoading\(false\)/);
 assert.ok(form.includes('setIecProfileId("")'));
+assert.match(form, /\$\{item\.name\} · \$\{formatIISLabel\(item\.claim_type\)\} · \$\{formatIISLabel\(item\.lifecycle\)\}/);
+assert.doesNotMatch(form, /v\$\{item\.version_number\}/);
+assert.ok(form.includes("Claim {selectedClaim.id} · {formatIISLabel(selectedClaim.claim_type)}"));
+assert.ok(!form.includes("Version {selectedClaim.version_number}"));
+assert.ok(form.includes('{claimVersionText || "—"}'));
 
 assert.match(ptlApi, /export function listPTLSubjects\([\s\S]*?subjectType\?: PTLSubjectType/);
 assert.match(ptlApi, /params\.set\("subject_type", subjectType\)/);
@@ -40,4 +45,4 @@ assert.match(resolver, /INSTITUTION_MANAGES_STRATEGY/);
 assert.match(resolver, /FUND_HAS_STRATEGY/);
 assert.match(resolver, /profile_status <> 'ARCHIVED'/);
 
-console.log("IIS primary / related subject source regression: 18 assertions PASS");
+console.log("IIS primary / related subject source regression: 23 assertions PASS");
