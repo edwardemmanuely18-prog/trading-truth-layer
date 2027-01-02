@@ -558,8 +558,19 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             catch
             {
-                denomination = Currency.UsDollar;
+                // Do not assume USD or expose amounts without a known denomination.
                 result["currency"] = null;
+                result["CashValue"] = null;
+                result["NetLiquidation"] = null;
+                result["BuyingPower"] = null;
+                result["InitialMargin"] = null;
+                result["IntradayMargin"] = null;
+                result["MaintenanceMargin"] = null;
+                result["RealizedProfitLoss"] = null;
+                result["UnrealizedProfitLoss"] = null;
+                result["GrossRealizedProfitLoss"] = null;
+                result["TotalCashBalance"] = null;
+                return result;
             }
 
             // Read each native value independently. One unsupported AccountItem
