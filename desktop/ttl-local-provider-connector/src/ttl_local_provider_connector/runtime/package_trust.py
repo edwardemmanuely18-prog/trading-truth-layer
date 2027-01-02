@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import csv
 import hashlib
 import json
 import os
@@ -123,16 +122,23 @@ def _hash_open_file(path: Path):
     flags = os.O_RDONLY
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
+    descriptor = None
     try:
         descriptor = os.open(path, flags)
         metadata = os.fstat(descriptor)
+        if metadata.st_size > _MAX_ARCHIVE_BYTES:
+            raise PackageTrustError("package_archive_file_limit_exceeded")
         if not stat.S_ISREG(metadata.st_mode):
-            os.close(descriptor)
             raise PackageTrustError("package_archive_not_regular_file")
         stream = os.fdopen(descriptor, "rb", closefd=True)
+        descriptor = None
     except PackageTrustError:
+        if descriptor is not None:
+            os.close(descriptor)
         raise
     except OSError as exc:
+        if descriptor is not None:
+            os.close(descriptor)
         raise PackageTrustError("package_archive_unavailable") from exc
 
     digest = hashlib.sha256()
@@ -248,7 +254,7 @@ def _safe_archive_name(name: str) -> tuple[str, ...]:
     if any(part.endswith((".", " ")) for part in parts):
         raise PackageTrustError("package_archive_path_invalid")
     reserved = {"install.json", "manifest.json", "package.zip"}
-    if parts[0].casefold() in reserved:
+    if parts[0].casefold() in reserved or any(part.casefold() == ".archive-input.tmp" for part in parts):
         raise PackageTrustError("package_archive_reserved_path")
     windows_reserved = {
         "CON", "PRN", "AUX", "NUL",
@@ -350,8 +356,6 @@ class SignedPackageInstaller:
         except ProviderManifestError as exc:
             raise PackageTrustError("package_manifest_invalid") from exc
 
-        if archive_path.stat().st_size > _MAX_ARCHIVE_BYTES:
-            raise PackageTrustError("package_archive_file_limit_exceeded")
         _ensure_secure_directory(self.install_root)
         provider_root = self.install_root / manifest.pack_id / manifest.provider_id
         _ensure_secure_directory(provider_root)
@@ -512,11 +516,15 @@ class SignedPackageInstaller:
             if candidate.is_symlink() or not candidate.is_file():
                 raise PackageTrustError("package_install_metadata_invalid")
 
+        if archive_path.stat().st_size > _MAX_ARCHIVE_BYTES:
+            raise PackageTrustError("package_archive_file_limit_exceeded")
         try:
             manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
             metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise PackageTrustError("package_install_metadata_invalid") from exc
+        if not isinstance(manifest_data, dict) or not isinstance(metadata, dict):
+            raise PackageTrustError("package_install_metadata_invalid")
         if expected_manifest is not None and manifest_data != dict(expected_manifest):
             raise PackageTrustError("package_install_manifest_mismatch")
 
@@ -558,6 +566,10 @@ class SignedPackageInstaller:
                     raise PackageTrustError("package_archive_size_limit_exceeded")
                 if entry.file_size > _MAX_FILE_UNCOMPRESSED:
                     raise PackageTrustError("package_archive_file_limit_exceeded")
+                if entry.file_size and entry.compress_size == 0:
+                    raise PackageTrustError("package_archive_compression_ratio_invalid")
+                if entry.compress_size and entry.file_size / entry.compress_size > _MAX_COMPRESSION_RATIO:
+                    raise PackageTrustError("package_archive_compression_ratio_exceeded")
                 if entry.is_dir():
                     continue
                 file_hash = hashlib.sha256()
