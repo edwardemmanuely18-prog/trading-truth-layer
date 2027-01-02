@@ -4183,20 +4183,11 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
             raise PTLArtifactSourceUnavailable(
                 "Allocator due-diligence reports require the independent AIV2 registration runtime."
             )
-        if not _public_verification_enabled():
-            raise PTLArtifactSourceUnavailable(
-                "Allocator due-diligence reports require enabled AIV2 public artifact verification."
-            )
-
     proof_eligible_type = artifact_type in {
         "VERIFICATION_CERTIFICATE",
         "INSTITUTIONAL_CLAIM_REPORT",
         "ALLOCATOR_DUE_DILIGENCE_REPORT",
     }
-    if proof_eligible_type and integrity_runtime is not None and not _public_verification_enabled():
-        raise PTLArtifactSourceUnavailable(
-            "Automatic public artifact-proof enrollment is required for eligible reports, but public verification is disabled by the approved AIV2 runtime configuration."
-        )
     proof_verification_id: UUID | None = uuid4() if proof_eligible_type and integrity_runtime is not None else None
     stored_key: str | None = None
     commit_state: dict[str, bool] = {'attempted': False}
