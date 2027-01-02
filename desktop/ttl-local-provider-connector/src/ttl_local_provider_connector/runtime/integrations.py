@@ -157,6 +157,9 @@ class WorkerHostThreadRunner:
         self._request_timeout = float(request_timeout_seconds)
         self._close_timeout = float(close_timeout_seconds)
         self._state_lock = threading.Lock()
+        self._close_lock = threading.Lock()
+        self._closing_requested = False
+        self._host_close_complete = False
         self._ready = threading.Event()
         self._thread = threading.Thread(
             target=self._run_loop,
@@ -197,7 +200,7 @@ class WorkerHostThreadRunner:
         if threading.current_thread() is self._thread:
             raise RuntimeIntegrationError("worker_host_runner_reentrant_call")
         with self._state_lock:
-            if self._closed or self._loop is None or self._loop.is_closed():
+            if self._closed or self._closing_requested or self._loop is None or self._loop.is_closed():
                 raise RuntimeIntegrationError("worker_host_runner_closed")
             loop = self._loop
             # Schedule while holding the same lock used by close(). This makes
@@ -215,54 +218,52 @@ class WorkerHostThreadRunner:
             raise RuntimeIntegrationError("worker_host_runner_failed") from exc
 
     def close(self) -> None:
-        current_thread = threading.current_thread()
-        if current_thread is self._thread:
+        """Close the worker host; failed close attempts remain retryable.
+
+        The runner stops accepting new work on the first attempt. If the host's
+        async close exceeds the deadline, the loop is kept alive and a later
+        close() call can retry cleanup rather than inheriting a permanent
+        terminal error from the first timeout.
+        """
+        if threading.current_thread() is self._thread:
             raise RuntimeIntegrationError("worker_host_runner_close_reentrant")
 
-        with self._state_lock:
-            owner = not self._closed
-            if owner:
-                self._closed = True
-            loop = self._loop
+        with self._close_lock:
+            with self._state_lock:
+                if self._closed:
+                    return
+                self._closing_requested = True
+                loop = self._loop
 
-        if not owner:
-            if not self._close_done.wait(timeout=self._close_timeout):
-                raise RuntimeIntegrationError("worker_host_runner_close_in_progress")
-            if self._close_error is not None:
-                raise RuntimeIntegrationError(self._close_error.code) from self._close_error
-            return
+            if loop is None or loop.is_closed():
+                if self._thread.is_alive():
+                    raise RuntimeIntegrationError("worker_host_runner_loop_unavailable")
+                with self._state_lock:
+                    self._closed = True
+                return
 
-        close_error: RuntimeIntegrationError | None = None
-        try:
-            if loop is not None and not loop.is_closed():
+            if not self._host_close_complete:
                 future = asyncio.run_coroutine_threadsafe(self._host.close(), loop)
                 try:
                     future.result(timeout=self._close_timeout)
+                    self._host_close_complete = True
                 except concurrent.futures.TimeoutError as exc:
                     future.cancel()
-                    close_error = RuntimeIntegrationError("worker_host_runner_close_timeout")
-                    close_error.__cause__ = exc
+                    raise RuntimeIntegrationError(
+                        "worker_host_runner_close_timeout"
+                    ) from exc
                 except BaseException as exc:
-                    close_error = RuntimeIntegrationError("worker_host_runner_close_failed")
-                    close_error.__cause__ = exc
-                finally:
-                    if not loop.is_closed():
-                        loop.call_soon_threadsafe(loop.stop)
+                    raise RuntimeIntegrationError(
+                        "worker_host_runner_close_failed"
+                    ) from exc
 
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(loop.stop)
             self._thread.join(timeout=self._close_timeout)
-            if self._thread.is_alive() and close_error is None:
-                close_error = RuntimeIntegrationError("worker_host_runner_thread_not_stopped")
-        except BaseException as exc:
-            if close_error is None:
-                close_error = RuntimeIntegrationError("worker_host_runner_close_failed")
-                close_error.__cause__ = exc
-        finally:
-            self._close_error = close_error
-            self._close_done.set()
-
-        if close_error is not None:
-            raise close_error
-
+            if self._thread.is_alive():
+                raise RuntimeIntegrationError("worker_host_runner_thread_not_stopped")
+            with self._state_lock:
+                self._closed = True
     def __enter__(self) -> "WorkerHostThreadRunner":
         return self
 
