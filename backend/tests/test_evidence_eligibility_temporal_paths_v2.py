@@ -8,6 +8,7 @@ import pytest
 from app.services.claim_operations_v2.evidence_eligibility import (
     ClaimEvidenceEligibilityResolver,
 )
+from app.services.claim_operations_v2.models import ClaimType
 
 
 @pytest.fixture
