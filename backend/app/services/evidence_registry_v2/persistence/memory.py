@@ -213,25 +213,46 @@ class MemoryEvidenceRegistryPersistence(
                                 continue
                             if native_id != str(account_filter.get("broker_account_id") or "").strip():
                                 continue
-                            allowed_sources = {
+                            allowed_psc_ids = {
                                 str(value).strip()
-                                for value in (
-                                    tuple(account_filter.get("provider_source_context_ids") or ())
-                                    + tuple(account_filter.get("provider_connection_ids") or ())
-                                )
+                                for value in (account_filter.get("provider_source_context_ids") or ())
                                 if str(value).strip()
                             }
-                            observed_sources = {
-                                str(metadata.get(key) or "").strip()
-                                for key in (
-                                    "provider_source_context_id",
-                                    "provider_connection_id",
-                                    "source_connection_id",
-                                    "connection_id",
-                                )
-                                if str(metadata.get(key) or "").strip()
+                            allowed_connection_ids = {
+                                str(value).strip()
+                                for value in (account_filter.get("provider_connection_ids") or ())
+                                if str(value).strip()
                             }
-                            if allowed_sources.intersection(observed_sources):
+                            source_holders: list[dict[str, Any]] = [metadata]
+                            for payload_key in ("__ttl_canonical_payload", "__ttl_provenance_payload"):
+                                payload = metadata.get(payload_key)
+                                if isinstance(payload, dict):
+                                    source_holders.append(payload)
+                                    for nested_key in ("metadata", "custom_fields"):
+                                        nested = payload.get(nested_key)
+                                        if isinstance(nested, dict):
+                                            source_holders.append(nested)
+                            for holder in tuple(source_holders):
+                                for nested_key in ("metadata", "custom_fields"):
+                                    nested = holder.get(nested_key)
+                                    if isinstance(nested, dict):
+                                        source_holders.append(nested)
+                            observed_psc_ids = {
+                                str(holder.get(key) or "").strip()
+                                for holder in source_holders
+                                for key in ("provider_source_context_id", "psc_id", "source_context_id")
+                                if str(holder.get(key) or "").strip()
+                            }
+                            observed_connection_ids = {
+                                str(holder.get(key) or "").strip()
+                                for holder in source_holders
+                                for key in ("provider_connection_id", "source_connection_id", "connection_id")
+                                if str(holder.get(key) or "").strip()
+                            }
+                            if (
+                                allowed_psc_ids.intersection(observed_psc_ids)
+                                or allowed_connection_ids.intersection(observed_connection_ids)
+                            ):
                                 return True
                         return False
 
