@@ -290,8 +290,7 @@ def test_installed_package_modification_is_rejected_before_activation(tmp_path):
     archive, manifest, trust = _signed_fixture(tmp_path)
     installer = SignedPackageInstaller(tmp_path / "installed", trust)
     installed = installer.install(archive, manifest)
-    (installed / "worker.py").write_text("print('modified')
-")
+    (installed / "worker.py").write_text("print('modified')\\n")
     from ttl_local_provider_connector.contracts.provider_manifest import ProviderManifest
     parsed = ProviderManifest.from_mapping(manifest)
 
