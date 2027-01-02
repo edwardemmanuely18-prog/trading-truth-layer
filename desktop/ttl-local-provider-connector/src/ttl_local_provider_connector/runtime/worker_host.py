@@ -94,6 +94,10 @@ def _create_worker_containment():
 def _assert_worker_execution_allowed(host: "WorkerProcessHost") -> None:
     """Fail closed unless package trust and a complete OS sandbox are available."""
     readiness = host.readiness()
+    if readiness.containment_mode == "unavailable":
+        raise WorkerExecutionError("worker_os_sandbox_unavailable")
+    if readiness.containment_mode == "windows_job_object_partial":
+        raise WorkerExecutionError("worker_full_sandbox_policy_unavailable")
     if not readiness.execution_ready:
         code = readiness.issues[0] if readiness.issues else "worker_execution_not_ready"
         # Issue strings may be provider-prefixed; expose only a stable reason code.
