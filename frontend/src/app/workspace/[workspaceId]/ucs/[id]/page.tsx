@@ -15,6 +15,7 @@ import {
 } from "@/lib/api";
 import {
   clearMaterializationRecovery,
+  completedMaterializationProgress,
   createImmediateUcsMaterializationProgress,
   expiredMaterializationLease,
   isRetryableMaterializationStatusError,
@@ -1100,11 +1101,16 @@ export default function InternalClaimViewPage() {
         materializationIdempotencyKeyRef.current = null;
         materializationRecoveryStartedRef.current = null;
         setMaterializationError("");
-        // Completion and read-model hydration are separate UI activities.
-        // Dismiss progress immediately; Plane B presents its own refresh state.
-        setMaterializationProgress(null);
+        // Render the authoritative terminal result at 100%, while Plane B
+        // begins refreshing independently. The completed banner then closes.
+        setMaterializationProgress(
+          completedMaterializationProgress(status, normalizedStatus),
+        );
         setMaterializing(false);
-        await refreshAfterAction(true);
+        const refreshed = refreshAfterAction(true);
+        await new Promise((resolve) => setTimeout(resolve, 450));
+        setMaterializationProgress(null);
+        await refreshed;
         return;
       }
 

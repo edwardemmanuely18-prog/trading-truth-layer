@@ -88,7 +88,7 @@ assert.doesNotMatch(terminalSuccess, /persistRecovery\(operationId\)/,
   "terminal success must not persist a completed banner for the next refresh");
 assert(
   terminalSuccess.indexOf("setMaterializationProgress(null)") <
-    terminalSuccess.indexOf("await refreshAfterAction(true)"),
+    terminalSuccess.indexOf("const refreshed = refreshAfterAction(true)"),
   "the banner must disappear as soon as durable completion is confirmed",
 );
 assert.match(terminalSuccess, /refreshAfterAction\(true\)/,
@@ -109,10 +109,18 @@ assert.ok(refresh.includes("maximumAttempts = requireMaterializedSnapshot ? 6 : 
   "post-completion read retries must be bounded");
 assert.ok(refresh.includes("materializationRefreshRetryDelay(attempt)"),
   "post-completion read retries must back off");
+assert.ok(terminalSuccess.includes("completedMaterializationProgress(status, normalizedStatus)"),
+  "durable terminal success must render 100 percent before dismissal");
 assert.ok(terminalSuccess.includes("setMaterializing(false)"),
   "the Updating 0% state must end as soon as durable completion is confirmed");
-assert.ok(terminalSuccess.includes("await refreshAfterAction(true)"),
-  "the completed operation must verify that the committed Plane B snapshot was reloaded");
+assert.ok(terminalSuccess.includes("const refreshed = refreshAfterAction(true)"),
+  "the completed operation must start a verified Plane B refresh immediately");
+assert.ok(terminalSuccess.includes("setTimeout(resolve, 450)"),
+  "the terminal 100 percent banner must remain visible long enough to render");
+assert.ok(terminalSuccess.includes("setMaterializationProgress(null)"),
+  "the terminal progress banner must dismiss automatically after 100 percent");
+assert.ok(terminalSuccess.includes("await refreshed"),
+  "the monitor must await the final claim refresh before it returns");
 assert.ok(page.includes("disabled={materializing || planeBLoading}"),
   "the materialize action must remain guarded while the sections are refreshing");
 assert.ok(page.includes("Refreshing sections…"),
