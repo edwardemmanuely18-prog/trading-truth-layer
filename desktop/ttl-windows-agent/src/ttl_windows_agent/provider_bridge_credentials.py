@@ -25,7 +25,19 @@ _NINJATRADER_KEY_ENTROPY = b"TradingTruthLayer.NinjaTrader.LocalBridge.ApiKey.v1
 _TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43}$")
 _FILE_VERSION = 1
 _FILE_PROVIDER = "ninjatrader"
+_MAX_CREDENTIAL_FILE_BYTES = 8192
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
 _STORE_LOCK = threading.RLock()
+
+
+def _is_reparse_or_symlink(path: Path) -> bool:
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError:
+        return False
+    return stat.S_ISLNK(metadata.st_mode) or bool(
+        getattr(metadata, "st_file_attributes", 0) & _FILE_ATTRIBUTE_REPARSE_POINT
+    )
 
 
 class NinjaTraderBridgeCredentialError(RuntimeError):
@@ -73,11 +85,19 @@ class NinjaTraderBridgeCredentialStore:
         path = self._path
         try:
             metadata = path.lstat()
-            if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
+            if _is_reparse_or_symlink(path) or not stat.S_ISREG(metadata.st_mode):
                 raise NinjaTraderBridgeCredentialError(
                     "ninjatrader_bridge_credential_file_unsafe"
                 )
+            if metadata.st_size <= 0 or metadata.st_size > _MAX_CREDENTIAL_FILE_BYTES:
+                raise NinjaTraderBridgeCredentialError(
+                    "ninjatrader_bridge_credential_file_invalid"
+                )
             raw = path.read_bytes()
+            if len(raw) > _MAX_CREDENTIAL_FILE_BYTES:
+                raise NinjaTraderBridgeCredentialError(
+                    "ninjatrader_bridge_credential_file_invalid"
+                )
         except FileNotFoundError:
             raise
         except NinjaTraderBridgeCredentialError:
@@ -130,7 +150,7 @@ class NinjaTraderBridgeCredentialStore:
         directory = path.parent
         try:
             directory.mkdir(parents=True, exist_ok=True)
-            if directory.is_symlink():
+            if _is_reparse_or_symlink(directory) or not directory.is_dir():
                 raise NinjaTraderBridgeCredentialError(
                     "ninjatrader_bridge_credential_directory_unsafe"
                 )
