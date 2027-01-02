@@ -1007,3 +1007,35 @@ def test_ctrader_historical_records_fail_closed_when_query_window_budget_is_exha
             from_timestamp=0,
             to_timestamp=3,
         )
+
+def test_ctrader_empty_history_retains_collection_completeness_as_diagnostic():
+    diagnostics = {
+        "ORDER": {
+            "query_complete": True,
+            "query_window_count": 3,
+            "query_interval_basis": "PROVIDER_QUERY_INTERVAL",
+        },
+        "DEAL": {
+            "query_complete": True,
+            "query_window_count": 5,
+            "query_chunk_limit": 1000,
+            "query_interval_basis": "PROVIDER_QUERY_INTERVAL",
+        },
+    }
+    translated = DesktopTranslator()._translate_history(
+        {
+            "records": [],
+            "query_from_time": datetime(2026, 1, 1, tzinfo=timezone.utc),
+            "query_to_time": datetime(2027, 1, 2, tzinfo=timezone.utc),
+            "query_interval_basis": "PROVIDER_QUERY_INTERVAL",
+            "source_collection_completeness": diagnostics,
+        }
+    )
+
+    assert translated is not None
+    assert translated.history_status == "synchronized"
+    assert translated.from_time is None
+    assert translated.to_time is None
+    assert translated.period_basis is None
+    assert translated.summary["source_collection_completeness"] == diagnostics
+    assert translated.query_interval_basis == "PROVIDER_QUERY_INTERVAL"
