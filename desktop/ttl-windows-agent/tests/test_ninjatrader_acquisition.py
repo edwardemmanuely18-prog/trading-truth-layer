@@ -120,48 +120,33 @@ def test_ninjatrader_unknown_environment_is_never_eligible(monkeypatch, tmp_path
     assert result["accounts"][0]["eligible"] is False
 
 
-def test_ninjatrader_verify_requires_exact_account_installation_inventory_and_environment(
+def test_ninjatrader_binding_requires_exact_account_installation_and_environment(
     monkeypatch, tmp_path
 ):
     store, report, digest, account = _fixture(tmp_path, environment="demo")
-    monkeypatch.setattr(acquisition, "_fresh_discovery_report", lambda: report)
-    command = {
-        "command_type": "verify_connection",
-        "payload": {
-            "provider_key": "ninjatrader",
-            "account_ref": account["account_ref"],
-            "installation_id": account["installation_ref"],
-            "inventory_sha256": digest,
-            "environment": "demo",
-        },
-    }
-
-    result = acquisition.execute_ninjatrader_connector_command(command, store)
-
-    assert result["success"] is True
-    assert result["verified"] is True
-    assert result["environment"] == "demo"
-    assert all(item["passed"] for item in result["checks"])
+    bindings, actual_digest, _readiness = acquisition._current_account_bindings(
+        report,
+        store,
+        expected_inventory_sha256=digest,
+        expected_environment="demo",
+    )
+    assert actual_digest == digest
+    assert len(bindings) == 1
+    assert bindings[0]["agent_account_ref"] == account["account_ref"]
+    assert bindings[0]["agent_installation_ref"] == account["installation_ref"]
+    assert bindings[0]["eligible"] is True
 
 
-def test_ninjatrader_verify_fails_when_selected_inventory_is_stale(monkeypatch, tmp_path):
-    store, report, _digest, account = _fixture(tmp_path, environment="demo")
-    monkeypatch.setattr(acquisition, "_fresh_discovery_report", lambda: report)
-    command = {
-        "command_type": "verify_connection",
-        "payload": {
-            "provider_key": "ninjatrader",
-            "account_ref": account["account_ref"],
-            "installation_id": account["installation_ref"],
-            "inventory_sha256": "f" * 64,
-            "environment": "demo",
-        },
-    }
-
-    result = acquisition.execute_ninjatrader_connector_command(command, store)
-
-    assert result["success"] is False
-    assert result["error_code"] == "ninjatrader_inventory_changed"
+def test_ninjatrader_binding_fails_when_selected_inventory_is_stale(tmp_path):
+    store, report, _digest, _account = _fixture(tmp_path, environment="demo")
+    with pytest.raises(acquisition.NinjaTraderAcquisitionError) as raised:
+        acquisition._current_account_bindings(
+            report,
+            store,
+            expected_inventory_sha256="f" * 64,
+            expected_environment="demo",
+        )
+    assert raised.value.code == "ninjatrader_inventory_changed"
 
 
 def test_ninjatrader_fails_closed_when_multiple_terminals_are_running(monkeypatch, tmp_path):
