@@ -1057,3 +1057,93 @@ def test_host_close_remains_retryable_after_worker_runner_close_failure(monkeypa
     host.close()
     assert host.lifecycle_state == "stopped"
     assert host.worker_runner._thread.is_alive() is False
+
+
+
+def test_host_readiness_is_ready_for_healthy_control_plane_only_host():
+    transport = type(
+        "FakeAgentTransport",
+        (),
+        {
+            "identity": FakeDeviceIdentity(),
+            "state_store": FakeAgentStateStore({
+                "status": "running",
+                "heartbeat_at": "2027-01-02T07:59:30Z",
+                "cloud_connection_state": "connected",
+            }),
+        },
+    )()
+    host = LocalProviderConnectorHost(
+        worker_definitions={},
+        canonical_engine_resolver=lambda _provider: "desktop_trading",
+    )
+    try:
+        host.attach_agent_transport(transport)
+        readiness = host.readiness(
+            now=datetime(2027, 1, 2, 8, 0, tzinfo=timezone.utc)
+        )
+        assert readiness.status == "ready"
+        assert readiness.ready is True
+        assert readiness.control_plane_ready is True
+        assert readiness.provider_execution_ready is False
+        assert readiness.agent_executor_binding_state == "control_plane_only"
+        assert readiness.warnings == ("no_provider_workers_registered",)
+    finally:
+        host.close()
+
+
+def test_host_execution_readiness_stays_blocked_even_with_active_package_trust(tmp_path):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives import serialization
+    from ttl_local_provider_connector.runtime.package_trust import (
+        PackageTrustStore, TrustedSigningKey,
+    )
+
+    key = Ed25519PrivateKey.generate()
+    public_key = key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    trust = PackageTrustStore({
+        "runtime-key": TrustedSigningKey(
+            key_id="runtime-key", public_key=public_key, status="active",
+            allowed_packs=frozenset({"gateway"}),
+        )
+    })
+    host = LocalProviderConnectorHost(
+        worker_definitions={},
+        canonical_engine_resolver=lambda _provider: "desktop_trading",
+        package_trust_store=trust,
+    )
+    try:
+        readiness = host.readiness(
+            now=datetime(2027, 1, 2, 8, 0, tzinfo=timezone.utc)
+        )
+        assert readiness.provider_execution_ready is False
+        assert readiness.package_trust.install_ready is True
+        assert readiness.ready is False
+    finally:
+        host.close()
+
+
+def test_host_close_detaches_agent_before_worker_runner_closes(monkeypatch):
+    events = []
+    transport = FakeAgentExecutorPort()
+    host = LocalProviderConnectorHost(
+        worker_definitions={},
+        canonical_engine_resolver=lambda _provider: "desktop_trading",
+    )
+    host.agent_provider_executors["mt5"] = lambda command, state: {"success": True}
+    original_close = host.worker_runner.close
+
+    def tracked_close():
+        events.append(("worker_close", dict(transport.handlers)))
+        original_close()
+
+    monkeypatch.setattr(host.worker_runner, "close", tracked_close)
+    host.attach_agent_transport(transport)
+    host.close()
+
+    assert events == [("worker_close", {})]
+    assert transport.handlers == {}
+    assert host.lifecycle_state == "stopped"
