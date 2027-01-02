@@ -264,6 +264,9 @@ def register_successful_provider_connection_validation(
     elif authorization_valid_until < authorization_valid_from:
         authorization_valid_from = None
         authorization_valid_until = None
+    registered_at = datetime.now(timezone.utc)
+    observed_at = registered_at.isoformat()
+    registered_at_iso = observed_at
     source_timestamp = authorization_valid_from or _iso_timestamp(authorization_observed_at) or observed_at
     checks = result.get("checks")
     safe_checks = sorted({
@@ -273,9 +276,6 @@ def register_successful_provider_connection_validation(
         if (name := _first_nonempty(item_data.get("name")))
     })
     verification_scope = _first_nonempty(result.get("verification_scope"), "provider_connection")
-    registered_at = datetime.now(timezone.utc)
-    observed_at = registered_at.isoformat()
-    registered_at_iso = observed_at
     provider_name = provider_key
     provider_platform = provider_key
     evidence_ids: list[str] = []
@@ -359,7 +359,8 @@ def register_successful_provider_connection_validation(
             "authentication_method": "provider_connection_validation",
             "authenticated": True,
             "provider": str(connection.provider or provider_name),
-            "organization": _first_nonempty(account_name, connection.connection_name, connection.provider),
+            **({"organization": organization}
+               if (organization := _first_nonempty(snapshot.get("organization"), account_projection.get("organization"))) else {}),
             "api_key_present": False,
             "certificate_present": False,
             "token_present": bool(authorization_id and scopes),
