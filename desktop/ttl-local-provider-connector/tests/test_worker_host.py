@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 import ttl_local_provider_connector.runtime.worker_host as worker_module
 
+_PRODUCTION_WORKER_EXECUTION_GATE = worker_module._assert_worker_execution_allowed
+
 @pytest.fixture(autouse=True)
 def _test_process_only_sandbox(monkeypatch):
     # Process groups make the test fixtures clean up descendants; they are not
@@ -452,10 +454,17 @@ def test_worker_readiness_reports_partial_windows_job_boundary_or_missing_helper
 
 
 @pytest.mark.asyncio
+async @pytest.mark.asyncio
 async def test_production_worker_execution_fails_closed_before_process_creation(tmp_path, monkeypatch):
     host = make_host(tmp_path)
     definition = host._definitions["ibkr"]
     production_host = WorkerProcessHost({"ibkr": definition})
+    monkeypatch.setattr(worker_module, "_worker_containment_mode", lambda: "unavailable")
+    monkeypatch.setattr(
+        worker_module,
+        "_assert_worker_execution_allowed",
+        _PRODUCTION_WORKER_EXECUTION_GATE,
+    )
     calls = []
     async def forbidden_spawn(*_args, **_kwargs):
         calls.append(True)
@@ -477,3 +486,31 @@ def test_worker_readiness_is_blocked_without_complete_sandbox_even_with_trust_st
     assert readiness.full_security_boundary is False
     assert readiness.containment_mode in {"unavailable", "windows_job_object_partial"}
     assert "worker_full_sandbox_policy_unavailable" in readiness.issues
+
+
+@pytest.mark.asyncio
+async def test_worker_host_execution_gate_rejects_partial_windows_job_isolation(tmp_path, monkeypatch):
+    host = make_host(tmp_path)
+    definition = host._definitions["ibkr"]
+    partial_windows_host = WorkerProcessHost({"ibkr": definition})
+    monkeypatch.setattr(
+        worker_module,
+        "_worker_containment_mode",
+        lambda: "windows_job_object_partial",
+    )
+    monkeypatch.setattr(
+        worker_module,
+        "_assert_worker_execution_allowed",
+        _PRODUCTION_WORKER_EXECUTION_GATE,
+    )
+    spawned = []
+
+    async def forbidden_spawn(*_args, **_kwargs):
+        spawned.append(True)
+        raise AssertionError("partial Job Object policy must not run provider code")
+
+    monkeypatch.setattr(worker_module.asyncio, "create_subprocess_exec", forbidden_spawn)
+    with pytest.raises(WorkerExecutionError, match="worker_full_sandbox_policy_unavailable"):
+        await partial_windows_host.execute(make_request())
+    assert spawned == []
+    assert partial_windows_host.health().active_processes == 0
