@@ -21,6 +21,7 @@ import {
   isRetryableMaterializationStatusError,
   isMissingMaterializationOperationError,
   materializationRecoveryStorageKey,
+  waitForBrowserPaint,
   readMaterializationRecovery,
   type MaterializationRecoveryRecord,
   writeMaterializationRecovery,
@@ -28,7 +29,6 @@ import {
 import { readV2SnapshotDisplayTimezone } from "@/components/claim-operations/v2WorkspaceTimezone";
 import { useWorkspaceTime } from "@/components/WorkspaceTimeProvider";
 import { formatWorkspaceDateOnly, formatWorkspaceDateTime } from "@/lib/workspace-time";
-import { waitForBrowserPaint } from "@/lib/ucsMaterializationProgress";
 
 import ClaimOperationsPageShell, {
   Badge,
