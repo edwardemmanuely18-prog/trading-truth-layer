@@ -70,3 +70,14 @@ def test_bridge_and_connector_share_the_same_application_data_root(system, home,
         environ=environ,
         app_name="IBKR Bridge",
     ) == expected
+
+
+@pytest.mark.parametrize("app_name", ["../outside", "nested/name", r"nested\\name", "bad\\x00name", ".", ".."])
+def test_application_data_dir_rejects_path_components(app_name):
+    with pytest.raises(ValueError, match="Application data directory name is invalid"):
+        application_data_dir(
+            system="Windows",
+            home=Path("C:/Users/test"),
+            environ={"LOCALAPPDATA": "C:/Users/test/AppData/Local"},
+            app_name=app_name,
+        )
