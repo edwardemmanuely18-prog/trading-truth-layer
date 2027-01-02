@@ -6,6 +6,7 @@ from ttl_local_provider_connector.runtime.manifest_registry import (
     RegisteredManifest,
 )
 from ttl_local_provider_connector.runtime.integrations import (
+    AgentProviderExecutorBinding,
     AgentProviderConnectorExecutor,
     IBKRBridgeRuntimeAdapter,
     IBKRLocalIPCRuntimeAdapter,
@@ -44,6 +45,7 @@ __all__ = [
     "ManifestRegistryError",
     "ProviderManifestRegistry",
     "RegisteredManifest",
+    "AgentProviderExecutorBinding",
     "AgentProviderConnectorExecutor",
     "IBKRBridgeRuntimeAdapter",
     "IBKRLocalIPCRuntimeAdapter",
