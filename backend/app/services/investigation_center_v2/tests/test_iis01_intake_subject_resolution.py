@@ -19,18 +19,52 @@ def test_reported_subject_without_canonical_id_is_pending_and_has_no_fake_id():
     assert "id" not in subject
 
 
-def test_user_supplied_canonical_id_is_only_a_candidate_until_owner_verifies_it():
+def test_user_supplied_institution_id_is_only_a_candidate_until_owner_verifies_it():
     subject, status = normalize_intake_subject_reference({
-        "type": "fund",
-        "id": "fund-canonical-001",
-        "reported_label": "Aurum Macro Fund",
+        "type": "institution",
+        "id": "institution-profile-001",
+        "reported_label": "Aurum Capital Management",
     })
     assert status == "PENDING"
     assert subject == {
-        "type": "FUND",
-        "reported_label": "Aurum Macro Fund",
-        "candidate_id": "fund-canonical-001",
+        "type": "INSTITUTION",
+        "reported_label": "Aurum Capital Management",
+        "candidate_id": "institution-profile-001",
     }
+
+
+def test_fund_and_strategy_are_not_primary_intake_subject_types():
+    for subject_type in ("FUND", "STRATEGY", "MANAGER", "PORTFOLIO", "PROVIDER", "MARKET", "OTHER"):
+        with pytest.raises(ValueError, match="primary subject type"):
+            normalize_intake_subject_reference({
+                "type": subject_type,
+                "reported_label": "Reported related entity",
+            })
+
+
+def test_related_ptl_subject_ids_are_limited_to_institution_primary_subjects():
+    subject, status = normalize_intake_subject_reference({
+        "type": "INSTITUTION",
+        "id": "institution-profile-001",
+        "reported_label": "Aurum Capital Management",
+        "related_subject_ids": ["fund-ptl-001", "strategy-ptl-001"],
+    })
+    assert status == "PENDING"
+    assert subject["related_subject_ids"] == ["fund-ptl-001", "strategy-ptl-001"]
+
+    with pytest.raises(ValueError, match="only be attached to an Institution"):
+        normalize_intake_subject_reference({
+            "type": "ACCOUNT",
+            "reported_label": "Verified workspace account",
+            "related_subject_ids": ["fund-ptl-001"],
+        })
+
+    with pytest.raises(ValueError, match="before related PTL Funds"):
+        normalize_intake_subject_reference({
+            "type": "INSTITUTION",
+            "reported_label": "Reported institution",
+            "related_subject_ids": ["fund-ptl-001"],
+        })
 
 
 def test_subject_requires_a_canonical_id_or_reported_label():
@@ -100,3 +134,113 @@ def test_service_intake_payload_retains_a_pending_subject_without_inventing_an_i
         "institutional_profile_id": "profile-001",
         "parent_system_connection_ids": ["parent-connection-001"],
     }
+
+
+
+def test_related_ptl_subjects_are_verified_against_workspace_and_current_relationships():
+    from uuid import UUID
+    from app.services.investigation_center_v2.services.canonical_subject_resolution import (
+        _verify_related_ptl_subjects,
+    )
+
+    institution_id = UUID("10000000-0000-4000-8000-000000000001")
+    fund_id = UUID("20000000-0000-4000-8000-000000000002")
+    strategy_id = UUID("30000000-0000-4000-8000-000000000003")
+
+    class _Mappings:
+        def __init__(self, first=None, all_rows=None):
+            self._first = first
+            self._all = all_rows or []
+
+        def first(self):
+            return self._first
+
+        def all(self):
+            return self._all
+
+    class _Result:
+        def __init__(self, mappings):
+            self._mappings = mappings
+
+        def mappings(self):
+            return self._mappings
+
+    class _DB:
+        def __init__(self):
+            self.results = [
+                _Result(_Mappings(first={"subject_id": institution_id})),
+                _Result(_Mappings(all_rows=[
+                    {"subject_id": fund_id, "subject_type": "FUND", "display_name": "Aurum Macro Fund", "profile_status": "DRAFT"},
+                    {"subject_id": strategy_id, "subject_type": "STRATEGY", "display_name": "Global Macro", "profile_status": "ACTIVE"},
+                ])),
+                _Result(_Mappings(all_rows=[
+                    {"target_subject_id": fund_id, "relationship_type": "INSTITUTION_MANAGES_FUND", "source_subject_id": institution_id},
+                    {"target_subject_id": strategy_id, "relationship_type": "FUND_HAS_STRATEGY", "source_subject_id": fund_id},
+                ])),
+            ]
+
+        def execute(self, statement, params=None):
+            return self.results.pop(0)
+
+    verified = _verify_related_ptl_subjects(
+        _DB(),
+        workspace_id=7,
+        iec_institutional_profile_id="profile-001",
+        related_subject_ids=[str(fund_id), str(strategy_id)],
+    )
+    assert [item["id"] for item in verified] == [str(fund_id), str(strategy_id)]
+    assert [item["relationship_type"] for item in verified] == [
+        "INSTITUTION_MANAGES_FUND",
+        "FUND_HAS_STRATEGY",
+    ]
+    assert verified[0]["profile_status"] == "DRAFT"
+
+
+def test_related_ptl_subject_without_current_institution_relationship_is_rejected():
+    from uuid import UUID
+    from app.services.investigation_center_v2.services.canonical_subject_resolution import (
+        CanonicalSubjectResolutionError,
+        _verify_related_ptl_subjects,
+    )
+
+    institution_id = UUID("10000000-0000-4000-8000-000000000001")
+    fund_id = UUID("20000000-0000-4000-8000-000000000002")
+
+    class _Mappings:
+        def __init__(self, first=None, all_rows=None):
+            self._first = first
+            self._all = all_rows or []
+
+        def first(self):
+            return self._first
+
+        def all(self):
+            return self._all
+
+    class _Result:
+        def __init__(self, mappings):
+            self._mappings = mappings
+
+        def mappings(self):
+            return self._mappings
+
+    class _DB:
+        def __init__(self):
+            self.results = [
+                _Result(_Mappings(first={"subject_id": institution_id})),
+                _Result(_Mappings(all_rows=[
+                    {"subject_id": fund_id, "subject_type": "FUND", "display_name": "Unlinked Fund", "profile_status": "DRAFT"},
+                ])),
+                _Result(_Mappings(all_rows=[])),
+            ]
+
+        def execute(self, statement, params=None):
+            return self.results.pop(0)
+
+    with pytest.raises(CanonicalSubjectResolutionError, match="current PTL relationship"):
+        _verify_related_ptl_subjects(
+            _DB(),
+            workspace_id=7,
+            iec_institutional_profile_id="profile-001",
+            related_subject_ids=[str(fund_id)],
+        )
