@@ -198,3 +198,44 @@ def test_live_account_cannot_bind_to_demo_connection() -> None:
 def test_unknown_account_environment_does_not_claim_a_verified_environment() -> None:
     agent, inventory = valid_rows(account_environment="unknown")
     assert bind(agent, inventory)["account"]["environment"] == "unknown"
+
+def test_connection_detail_projects_only_desktop_agent_binding_from_psc_authorization() -> None:
+    from app.api.routes.provider_connections import _project_desktop_agent_binding
+
+    safe_binding = {
+        "schema_version": 1,
+        "binding_status": "discovery_bound",
+        "provider_verification_status": "not_verified",
+        "provider_key": "mt5",
+        "agent": {"agent_id": AGENT_ID, "agent_label": "Trading Computer", "last_seen_at": NOW.isoformat()},
+        "installation": {"installation_id": INSTALLATION_ID, "display_name": "MetaTrader 5"},
+        "account": {"account_ref": ACCOUNT_REF, "account_label": "Account ••••7654"},
+        "inventory": {"sha256": INVENTORY_SHA},
+    }
+    psc_binding = {
+        "credential_reference": "must-not-leak",
+        "authorization": {
+            "desktop_agent_binding": safe_binding,
+            "provider_secret": "must-not-leak",
+        },
+    }
+
+    result = _project_desktop_agent_binding(
+        {"id": "connection-1", "provider": "MetaTrader 5"},
+        psc_binding,
+    )
+
+    assert result["desktop_agent_binding"] == safe_binding
+    assert "authorization" not in result
+    assert "credential_reference" not in result
+    assert "must-not-leak" not in repr(result)
+
+
+def test_connection_detail_returns_no_desktop_agent_binding_when_psc_has_none() -> None:
+    from app.api.routes.provider_connections import _project_desktop_agent_binding
+
+    assert _project_desktop_agent_binding(
+        {"id": "connection-1"},
+        {"authorization": {"other_authorization": "preserved privately"}},
+    ) == {"id": "connection-1", "desktop_agent_binding": None}
+
