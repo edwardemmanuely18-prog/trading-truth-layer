@@ -18,6 +18,7 @@ from ttl_local_provider_connector.runtime.package_trust import (
     TrustedSigningKey,
     canonical_manifest_payload,
     verify_signed_package,
+    verify_installed_package_for_launch,
 )
 
 
@@ -264,3 +265,35 @@ def test_installer_rejects_symlinked_install_root(tmp_path):
 
     with pytest.raises(PackageTrustError, match="directory_symlink_rejected"):
         installer.install(archive, manifest)
+
+
+def test_installed_package_is_reverified_at_launch_and_revocation_blocks_it(tmp_path):
+    archive, manifest, trust = _signed_fixture(tmp_path)
+    installer = SignedPackageInstaller(tmp_path / "installed", trust)
+    installed = installer.install(archive, manifest)
+
+    parsed, digest = verify_installed_package_for_launch(installed, "ibkr", trust)
+    assert parsed.provider_id == "ibkr"
+    assert digest == manifest["artifact"]["sha256"]
+
+    record = trust._keys["lpc-test-2027"]
+    revoked = PackageTrustStore({
+        record.key_id: TrustedSigningKey(
+            key_id=record.key_id, public_key=record.public_key, status="revoked"
+        )
+    })
+    with pytest.raises(PackageTrustError, match="revoked_or_unknown"):
+        verify_installed_package_for_launch(installed, "ibkr", revoked)
+
+
+def test_installed_package_modification_is_rejected_before_activation(tmp_path):
+    archive, manifest, trust = _signed_fixture(tmp_path)
+    installer = SignedPackageInstaller(tmp_path / "installed", trust)
+    installed = installer.install(archive, manifest)
+    (installed / "worker.py").write_text("print('modified')
+")
+    from ttl_local_provider_connector.contracts.provider_manifest import ProviderManifest
+    parsed = ProviderManifest.from_mapping(manifest)
+
+    with pytest.raises(PackageTrustError, match="file_integrity_mismatch"):
+        installer.activate(parsed, installed, manifest)
