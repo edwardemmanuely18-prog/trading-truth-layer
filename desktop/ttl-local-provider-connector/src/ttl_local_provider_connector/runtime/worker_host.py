@@ -316,12 +316,9 @@ class WorkerProcessHost:
         creation_options: dict[str, object] = {}
         if os.name == "nt":
             try:
-                from ttl_local_provider_connector.platform.windows_job import (
-                    WindowsJobError,
-                    WindowsJobObject,
-                )
+                from ttl_local_provider_connector.platform.windows_job import WindowsJobObject
                 job = WindowsJobObject()
-            except (ImportError, OSError, WindowsJobError) as exc:
+            except Exception as exc:
                 raise WorkerExecutionError("worker_job_object_unavailable") from exc
             creation_options["creationflags"] = (
                 subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_SUSPENDED
@@ -372,9 +369,18 @@ class WorkerProcessHost:
             if job is not None and process is None:
                 job.close()
             raise
-        except (OSError, ValueError) as exc:
+        except asyncio.CancelledError:
+            if job is not None:
+                job.close()
+            if process is not None:
+                await self._terminate(process)
+                self._processes.discard(process)
+            raise
+        except Exception as exc:
             if job is not None and process is None:
                 job.close()
+            if isinstance(exc, WorkerExecutionError):
+                raise
             raise WorkerExecutionError("worker_spawn_failed") from exc
         stdout_task = asyncio.create_task(self._read_response(process))
         stderr_task = asyncio.create_task(self._drain_stderr(process))
