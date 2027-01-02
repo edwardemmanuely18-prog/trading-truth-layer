@@ -116,11 +116,24 @@ The source file is an implementation candidate until it has been imported, compi
 
 ## Stage 5 — TTL connection lifecycle integration
 
-- [ ] Explicit customer selection of discovered terminal/account.
-- [ ] Existing Provider Connections service remains authoritative for connection creation.
-- [ ] Existing engine adapters remain authoritative for connect/verify/acquire.
-- [ ] Existing UEA remains authoritative for canonical evidence handling.
-- [ ] Existing PSC remains authoritative for source context, scope, binding and provenance.
+### Implemented for MT4 and MT5 setup
+
+- [x] Explicit customer selection of an approved Windows Agent, exact provider installation and (when reported) account from the latest inventory snapshot.
+- [x] Bind the selected Agent, installation and account to the canonical Provider Source Context from the existing MT4/MT5 setup lifecycle, using the inventory digest and existing desktop-agent-binding API.
+- [x] Inspect any existing binding before replacement and require explicit operator confirmation; failed binding leaves the created Provider Connection intact and retryable.
+
+### Canonical lifecycle boundaries
+
+- [x] Existing Provider Connections service remains authoritative for connection creation.
+- [x] Existing engine adapters remain authoritative for connect/verify/acquire.
+- [x] Existing UEA remains authoritative for canonical evidence handling.
+- [x] Existing PSC remains authoritative for source context, scope, binding and provenance.
+
+### Remaining Stage 5 coverage
+
+- [ ] Extend and validate the same lifecycle selection/binding contract for the other Agent-integrated providers where their existing OAuth, SDK or native bridge boundary permits it; do not introduce parallel credential stores or OAuth flows.
+- [ ] Add route-level integration coverage for the complete connection-create → Agent-binding → detail-projection transaction and replacement conflict path.
+- [ ] Complete live Windows acceptance, reconnect/revocation, multi-installation/account isolation and provider-specific evidence-scope validation before enabling any provider for customers.
 
 ## Stage 6 — Validation and release
 
