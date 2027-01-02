@@ -6699,9 +6699,15 @@ class ClaimMaterializationService:
             empty_filter["missing_workspace_account_ids"] = tuple(accounts_without_bindings)
             return empty_filter
 
-        psc_ids: set[str] = set()
-        connection_ids: set[str] = set()
-        for rows in active_bindings_by_account.values():
+        account_source_filters: list[dict[str, Any]] = []
+        all_psc_ids: set[str] = set()
+        all_connection_ids: set[str] = set()
+        for account_id, rows in active_bindings_by_account.items():
+            native_id = str(
+                getattr(accounts_by_id[account_id], "provider_account_id", "") or ""
+            ).strip()
+            psc_ids: set[str] = set()
+            connection_ids: set[str] = set()
             for binding in rows:
                 source_type = str(getattr(
                     getattr(binding, "source_type", None),
@@ -6716,6 +6722,7 @@ class ClaimMaterializationService:
                     ).strip()
                     if source_id:
                         psc_ids.add(source_id)
+                        all_psc_ids.add(source_id)
                 elif source_type == "PROVIDER_CONNECTION":
                     source_id = str(
                         getattr(binding, "provider_connection_id", None)
@@ -6724,9 +6731,22 @@ class ClaimMaterializationService:
                     ).strip()
                     if source_id:
                         connection_ids.add(source_id)
+                        all_connection_ids.add(source_id)
 
-        if not psc_ids and not connection_ids:
-            empty_filter["reason"] = "ACTIVE_BINDING_HAS_NO_REGISTRY_SOURCE_ID"
+            if not native_id or (not psc_ids and not connection_ids):
+                empty_filter["reason"] = "ACTIVE_BINDING_HAS_NO_NATIVE_ACCOUNT_OR_REGISTRY_SOURCE_ID"
+                empty_filter["missing_workspace_account_ids"] = (account_id,)
+                return empty_filter
+
+            account_source_filters.append({
+                "workspace_account_id": account_id,
+                "broker_account_id": native_id,
+                "provider_source_context_ids": tuple(sorted(psc_ids)),
+                "provider_connection_ids": tuple(sorted(connection_ids)),
+            })
+
+        if not account_source_filters:
+            empty_filter["reason"] = "NO_RESOLVED_ACCOUNT_SOURCE_FILTERS"
             return empty_filter
 
         return {
@@ -6735,8 +6755,9 @@ class ClaimMaterializationService:
             "reason": None,
             "workspace_account_ids": canonical_ids,
             "broker_account_ids": tuple(sorted(native_ids)),
-            "provider_source_context_ids": tuple(sorted(psc_ids)),
-            "provider_connection_ids": tuple(sorted(connection_ids)),
+            "provider_source_context_ids": tuple(sorted(all_psc_ids)),
+            "provider_connection_ids": tuple(sorted(all_connection_ids)),
+            "account_source_filters": tuple(account_source_filters),
         }
 
     @staticmethod
