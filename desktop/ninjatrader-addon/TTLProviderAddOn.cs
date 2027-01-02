@@ -540,14 +540,30 @@ namespace NinjaTrader.NinjaScript.AddOns
             {
                 // These are read-only AccountItem values from the existing session.
                 Currency denomination = account.Denomination;
-                result["cash"] = SafeNumber(account.Get(AccountItem.CashValue, denomination));
-                result["net_liquidation"] = SafeNumber(account.Get(AccountItem.NetLiquidation, denomination));
+                result["CashValue"] = SafeNumber(account.Get(AccountItem.CashValue, denomination));
+                result["NetLiquidation"] = SafeNumber(account.Get(AccountItem.NetLiquidation, denomination));
+                result["BuyingPower"] = SafeNumber(account.Get(AccountItem.BuyingPower, denomination));
+                result["InitialMargin"] = SafeNumber(account.Get(AccountItem.InitialMargin, denomination));
+                result["IntradayMargin"] = SafeNumber(account.Get(AccountItem.IntradayMargin, denomination));
+                result["MaintenanceMargin"] = SafeNumber(account.Get(AccountItem.MaintenanceMargin, denomination));
+                result["RealizedProfitLoss"] = SafeNumber(account.Get(AccountItem.RealizedProfitLoss, denomination));
+                result["UnrealizedProfitLoss"] = SafeNumber(account.Get(AccountItem.UnrealizedProfitLoss, denomination));
+                result["GrossRealizedProfitLoss"] = SafeNumber(account.Get(AccountItem.GrossRealizedProfitLoss, denomination));
+                result["TotalCashBalance"] = SafeNumber(account.Get(AccountItem.TotalCashBalance, denomination));
                 result["currency"] = denomination.ToString();
             }
             catch
             {
-                result["cash"] = null;
-                result["net_liquidation"] = null;
+                result["CashValue"] = null;
+                result["NetLiquidation"] = null;
+                result["BuyingPower"] = null;
+                result["InitialMargin"] = null;
+                result["IntradayMargin"] = null;
+                result["MaintenanceMargin"] = null;
+                result["RealizedProfitLoss"] = null;
+                result["UnrealizedProfitLoss"] = null;
+                result["GrossRealizedProfitLoss"] = null;
+                result["TotalCashBalance"] = null;
                 result["currency"] = null;
             }
             return result;
