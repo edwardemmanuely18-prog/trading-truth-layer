@@ -88,8 +88,8 @@ jobs:
             app/services/investigation_center_v2/tests/test_iis01_intake_source_context_sql_contract.py \
             app/services/investigation_center_v2/tests/test_iis01_contracts.py \
             app/services/investigation_center_v2/tests/test_iis01_route_contract.py \
-            ../../backend/tests/test_iis_case_repository_institution_subject_matching.py \
-            ../../backend/tests/test_ptl_institutional_iis_subject_filter.py
+            tests/test_iis_case_repository_institution_subject_matching.py \
+            tests/test_ptl_institutional_iis_subject_filter.py
 
   frontend-iis-regressions:
     name: IIS primary and related subject frontend regressions
