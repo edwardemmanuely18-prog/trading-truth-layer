@@ -534,39 +534,46 @@ namespace NinjaTrader.NinjaScript.AddOns
             return "unknown";
         }
 
+        private static object ReadAccountItem(Account account, AccountItem item, Currency denomination)
+        {
+            try
+            {
+                return SafeNumber(account.Get(item, denomination));
+            }
+            catch
+            {
+                // Some brokers do not publish every AccountItem value.
+                return null;
+            }
+        }
+
         private static Dictionary<string, object> FinancialSummary(Account account)
         {
             Dictionary<string, object> result = new Dictionary<string, object>();
+            Currency denomination;
             try
             {
-                // These are read-only AccountItem values from the existing session.
-                Currency denomination = account.Denomination;
-                result["CashValue"] = SafeNumber(account.Get(AccountItem.CashValue, denomination));
-                result["NetLiquidation"] = SafeNumber(account.Get(AccountItem.NetLiquidation, denomination));
-                result["BuyingPower"] = SafeNumber(account.Get(AccountItem.BuyingPower, denomination));
-                result["InitialMargin"] = SafeNumber(account.Get(AccountItem.InitialMargin, denomination));
-                result["IntradayMargin"] = SafeNumber(account.Get(AccountItem.IntradayMargin, denomination));
-                result["MaintenanceMargin"] = SafeNumber(account.Get(AccountItem.MaintenanceMargin, denomination));
-                result["RealizedProfitLoss"] = SafeNumber(account.Get(AccountItem.RealizedProfitLoss, denomination));
-                result["UnrealizedProfitLoss"] = SafeNumber(account.Get(AccountItem.UnrealizedProfitLoss, denomination));
-                result["GrossRealizedProfitLoss"] = SafeNumber(account.Get(AccountItem.GrossRealizedProfitLoss, denomination));
-                result["TotalCashBalance"] = SafeNumber(account.Get(AccountItem.TotalCashBalance, denomination));
+                denomination = account.Denomination;
                 result["currency"] = denomination.ToString();
             }
             catch
             {
-                result["CashValue"] = null;
-                result["NetLiquidation"] = null;
-                result["BuyingPower"] = null;
-                result["InitialMargin"] = null;
-                result["IntradayMargin"] = null;
-                result["MaintenanceMargin"] = null;
-                result["RealizedProfitLoss"] = null;
-                result["UnrealizedProfitLoss"] = null;
-                result["GrossRealizedProfitLoss"] = null;
-                result["TotalCashBalance"] = null;
+                denomination = Currency.UsDollar;
                 result["currency"] = null;
             }
+
+            // Read each native value independently. One unsupported AccountItem
+            // must not erase other values that this broker does publish.
+            result["CashValue"] = ReadAccountItem(account, AccountItem.CashValue, denomination);
+            result["NetLiquidation"] = ReadAccountItem(account, AccountItem.NetLiquidation, denomination);
+            result["BuyingPower"] = ReadAccountItem(account, AccountItem.BuyingPower, denomination);
+            result["InitialMargin"] = ReadAccountItem(account, AccountItem.InitialMargin, denomination);
+            result["IntradayMargin"] = ReadAccountItem(account, AccountItem.IntradayMargin, denomination);
+            result["MaintenanceMargin"] = ReadAccountItem(account, AccountItem.MaintenanceMargin, denomination);
+            result["RealizedProfitLoss"] = ReadAccountItem(account, AccountItem.RealizedProfitLoss, denomination);
+            result["UnrealizedProfitLoss"] = ReadAccountItem(account, AccountItem.UnrealizedProfitLoss, denomination);
+            result["GrossRealizedProfitLoss"] = ReadAccountItem(account, AccountItem.GrossRealizedProfitLoss, denomination);
+            result["TotalCashBalance"] = ReadAccountItem(account, AccountItem.TotalCashBalance, denomination);
             return result;
         }
 
