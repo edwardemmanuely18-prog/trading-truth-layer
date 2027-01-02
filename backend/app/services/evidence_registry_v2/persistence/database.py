@@ -21,7 +21,7 @@ from collections.abc import Callable, Iterator, Mapping
 
 from sqlalchemy.orm import Session, defer
 
-from sqlalchemy import and_, case, cast, func, or_, tuple_, Text, select, literal
+from sqlalchemy import and_, case, cast, func, or_, tuple_, Text, select, literal, false
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -100,6 +100,53 @@ def _apply_workspace_registry_filters(
         else:
             query = query.filter(func.upper(func.trim(metadata_class)) == normalized_class)
     return query
+
+
+def _apply_claim_account_scope_filter(query, account_scope_filter: dict[str, Any] | None):
+    """Apply exact active-source lineage filters to a claim Registry query.
+
+    Only active topology bindings are passed by Claim Operations. An unresolved
+    canonical ACCOUNT boundary is deliberately converted to an always-false
+    predicate; the Registry must never silently fall back to workspace-wide
+    evidence for an explicitly account-scoped claim.
+    """
+    if account_scope_filter is None:
+        return query
+
+    status = str(account_scope_filter.get("status") or "").strip().upper()
+    if status != "RESOLVED":
+        return query.filter(false())
+
+    psc_ids = tuple(dict.fromkeys(
+        str(value).strip()
+        for value in (account_scope_filter.get("provider_source_context_ids") or ())
+        if str(value).strip()
+    ))
+    connection_ids = tuple(dict.fromkeys(
+        str(value).strip()
+        for value in (account_scope_filter.get("provider_connection_ids") or ())
+        if str(value).strip()
+    ))
+    if not psc_ids and not connection_ids:
+        return query.filter(false())
+
+    predicates = []
+    if psc_ids:
+        predicates.append(
+            EvidenceRegistryModel.metadata_payload["provider_source_context_id"]
+            .as_string()
+            .in_(psc_ids)
+        )
+    if connection_ids:
+        predicates.extend(
+            EvidenceRegistryModel.metadata_payload[field].as_string().in_(connection_ids)
+            for field in (
+                "provider_connection_id",
+                "source_connection_id",
+                "connection_id",
+            )
+        )
+    return query.filter(or_(*predicates))
 
 
 def _registry_keyset_cursor_expression(
@@ -1715,6 +1762,7 @@ class DatabaseEvidenceRegistryPersistence(
         preserve_order: bool = True,
         registered_at_start: datetime | None = None,
         registered_at_end: datetime | None = None,
+        account_scope_filter: dict[str, Any] | None = None,
     ) -> list[EvidenceRegistryRecord]:
         """
         Return workspace registry records, optionally bounded by evidence type
@@ -1787,6 +1835,8 @@ class DatabaseEvidenceRegistryPersistence(
                     EvidenceRegistryModel.evidence_type
                     == str(evidence_type).strip().upper()
                 )
+
+            query = _apply_claim_account_scope_filter(query, account_scope_filter)
 
             if preserve_order:
                 query = query.order_by(
@@ -2016,6 +2066,7 @@ class DatabaseEvidenceRegistryPersistence(
         registered_at_start: datetime | None = None,
         registered_at_end: datetime | None = None,
         batch_size: int = 100,
+        account_scope_filter: dict[str, Any] | None = None,
     ) -> Iterator[EvidenceRegistryRecord]:
         """Yield claim-scoped Registry records from bounded keyset pages.
 
@@ -2056,7 +2107,8 @@ class DatabaseEvidenceRegistryPersistence(
                 query = query.filter(EvidenceRegistryModel.registered_at >= registered_at_start)
             if registered_at_end is not None:
                 query = query.filter(EvidenceRegistryModel.registered_at <= registered_at_end)
-            return query.filter(_evidence_type_filter_expression(normalized_types))
+            query = query.filter(_evidence_type_filter_expression(normalized_types))
+            return _apply_claim_account_scope_filter(query, account_scope_filter)
 
         db = self._session()
         cursor_registered_at: datetime | None = None
