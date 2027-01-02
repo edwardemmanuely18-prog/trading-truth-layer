@@ -143,6 +143,7 @@ class NotificationDeliveryOutboxV2(Base):
         CheckConstraint("max_attempts BETWEEN 1 AND 12", name="ck_ttl_notification_delivery_max_attempts_v2"),
         CheckConstraint("attempt_count <= max_attempts", name="ck_ttl_notification_delivery_attempt_count_max_v2"),
         CheckConstraint("provider_status_code IS NULL OR provider_status_code BETWEEN 100 AND 599", name="ck_ttl_notification_delivery_status_code_v2"),
+        CheckConstraint("provider_delivery_status IS NULL OR provider_delivery_status IN ('DELIVERED','DELIVERY_DELAYED','BOUNCED','COMPLAINED','SUPPRESSED')", name="ck_ttl_notification_provider_delivery_status_v2"),
         CheckConstraint("provider_message_id IS NULL OR provider_message_id ~ '^[A-Za-z0-9._:-]{1,128}$'", name="ck_ttl_notification_delivery_provider_message_v2"),
         CheckConstraint("last_error_type IS NULL OR last_error_type ~ '^[a-z0-9_]{1,80}$'", name="ck_ttl_notification_delivery_error_type_v2"),
         CheckConstraint(
@@ -161,7 +162,7 @@ class NotificationDeliveryOutboxV2(Base):
             name="ck_ttl_notification_delivery_suppression_state_v2",
         ),
         CheckConstraint(
-            "suppression_reason IS NULL OR suppression_reason IN ('WORKSPACE_NOTIFICATIONS_DISABLED','WORKSPACE_EMAIL_DISABLED','RECIPIENT_EMAIL_DISABLED','RECIPIENT_EMAIL_UNVERIFIED','RECIPIENT_MEMBERSHIP_INACTIVE')",
+            "suppression_reason IS NULL OR suppression_reason IN ('WORKSPACE_NOTIFICATIONS_DISABLED','WORKSPACE_EMAIL_DISABLED','RECIPIENT_EMAIL_DISABLED','RECIPIENT_EMAIL_UNVERIFIED','RECIPIENT_MEMBERSHIP_INACTIVE','RECIPIENT_EMAIL_SUPPRESSED')",
             name="ck_ttl_notification_delivery_suppression_v2",
         ),
         Index(
@@ -190,6 +191,8 @@ class NotificationDeliveryOutboxV2(Base):
     lease_expires_at = Column(DateTime(timezone=True), nullable=True)
     provider_message_id = Column(String(128), nullable=True)
     provider_status_code = Column(Integer, nullable=True)
+    provider_delivery_status = Column(String(24), nullable=True)
+    provider_delivery_event_at = Column(DateTime(timezone=True), nullable=True)
     accepted_at = Column(DateTime(timezone=True), nullable=True)
     last_error_type = Column(String(80), nullable=True)
     suppression_reason = Column(String(48), nullable=True)

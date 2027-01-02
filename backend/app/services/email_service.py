@@ -42,18 +42,29 @@ def _provider_message_id(response: Any) -> str | None:
     return safe_value or None
 
 
-def send_email(to_email: str, subject: str, html_body: str) -> EmailDeliveryResult:
+def send_email(
+    to_email: str,
+    subject: str,
+    html_body: str,
+    *,
+    tags: list[dict[str, str]] | None = None,
+) -> EmailDeliveryResult:
     if not _RESEND_API_KEY:
         logger.error("Email delivery unavailable (provider=resend, reason=api_key_missing)")
         return EmailDeliveryResult(accepted=False, error_type="api_key_missing")
 
     try:
-        response = resend.Emails.send({
+        message = {
             "from": EMAIL_FROM,
             "to": [to_email],
             "subject": subject,
             "html": html_body,
-        })
+        }
+        # Only the Notifications V2 worker supplies tags. Authentication emails
+        # keep their established provider request shape and semantics.
+        if tags:
+            message["tags"] = tags
+        response = resend.Emails.send(message)
         message_id = _provider_message_id(response)
         if message_id:
             logger.info(
