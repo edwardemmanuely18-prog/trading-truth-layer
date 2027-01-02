@@ -503,6 +503,49 @@ def set_rls_public_verification_context(
     )
 
 
+def set_rls_authorized_public_verification_context(
+    session: Session,
+    *,
+    workspace_id: Any,
+    claim_id: Any,
+    version_number: Any,
+    certificate_id: Any,
+) -> dict[str, str]:
+    """Add one exact public-claim read capability to an authenticated workspace session.
+
+    This helper is for internal PTL verification only. It requires an existing
+    human user/workspace context for the same workspace, rejects API-client
+    identities and every unrelated bootstrap/elevated scope, and retains the
+    authenticated context while adding the exact claim/version/certificate
+    locator. It does not authorize access by itself; the caller must already
+    have passed the workspace and PTL artifact-read policy.
+    """
+    if _ACTIVE_WORKSPACE_RLS_SCOPE.get() is not None:
+        raise RuntimeError("AUTHORIZED_PUBLIC_VERIFICATION_SCOPE_CANNOT_OVERLAP_ACTIVE_REPOSITORY_SCOPE")
+
+    values = context_values(session)
+    expected_workspace_id = _positive_id(workspace_id, "workspace_id")
+    if not values.get("user_id"):
+        raise RuntimeError("AUTHORIZED_PUBLIC_VERIFICATION_SCOPE_REQUIRES_HUMAN_USER")
+    if values.get("workspace_id") != expected_workspace_id:
+        raise RuntimeError("AUTHORIZED_PUBLIC_VERIFICATION_SCOPE_WORKSPACE_MISMATCH")
+    if values.get("api_client_id"):
+        raise RuntimeError("AUTHORIZED_PUBLIC_VERIFICATION_SCOPE_REJECTS_API_CLIENT_IDENTITY")
+
+    allowed = {"user_id", "workspace_id"}
+    unrelated = {key: value for key, value in values.items() if key not in allowed and value}
+    if unrelated:
+        raise RuntimeError("AUTHORIZED_PUBLIC_VERIFICATION_SCOPE_REJECTS_UNRELATED_RLS_CONTEXT")
+
+    return set_rls_context(
+        session,
+        public_verification_workspace_id=workspace_id,
+        public_verification_claim_id=claim_id,
+        public_verification_version_number=version_number,
+        public_verification_certificate_id=certificate_id,
+    )
+
+
 def set_rls_context(
     session: Session,
     *,
