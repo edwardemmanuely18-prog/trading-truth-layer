@@ -233,8 +233,20 @@ function workspaceRoot(workspaceId: number): string {
   return `/workspaces/${workspaceId}/public-trust-layer`;
 }
 
-export function listPTLSubjects(workspaceId: number): Promise<PTLSubjectList> {
-  return apiFetch<PTLSubjectList>(`${workspaceRoot(workspaceId)}/subjects?page=1&page_size=100`, {
+export function listPTLSubjects(
+  workspaceId: number,
+  page = 1,
+  pageSize = 100,
+  subjectType?: PTLSubjectType,
+): Promise<PTLSubjectList> {
+  if (!Number.isInteger(page) || page < 1) throw new Error("PTL subject page must be a positive integer.");
+  if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) throw new Error("PTL subject page size must be between 1 and 100.");
+  const params = new URLSearchParams({
+    page: String(page),
+    page_size: String(pageSize),
+  });
+  if (subjectType) params.set("subject_type", subjectType);
+  return apiFetch<PTLSubjectList>(`${workspaceRoot(workspaceId)}/subjects?${params.toString()}`, {
     method: "GET",
     cache: "no-store",
   });
