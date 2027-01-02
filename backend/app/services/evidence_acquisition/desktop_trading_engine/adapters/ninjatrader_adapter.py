@@ -601,9 +601,13 @@ class NinjaTraderAdapter(BaseDesktopAdapter):
             normalized.setdefault("metadata", {})
             normalized["metadata"].update(
                 {
-                    "bridge_account_count": diagnostics.get("accounts")
-                    and len(diagnostics.get("accounts", []))
-                    or 0,
+                    "bridge_account_count": (
+                        diagnostics.get("account_count")
+                        if isinstance(diagnostics.get("account_count"), int)
+                        else len(diagnostics.get("accounts", []))
+                        if isinstance(diagnostics.get("accounts"), list)
+                        else 0
+                    ),
                     "bridge_runtime_ready": diagnostics.get("runtime_ready"),
                     "bridge_port": diagnostics.get("port"),
                     "bridge_version": diagnostics.get("bridge_version"),
