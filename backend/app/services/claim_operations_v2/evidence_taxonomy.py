@@ -331,14 +331,21 @@ def raw_evidence_types_for_semantic_type(
     }
     if semantic == "source_metric":
         return ("SOURCE_METRIC",)
-    if semantic in institutional_record_semantics:
-        return ("INSTITUTIONAL_SOURCE_RECORD",)
-    matches = tuple(
+
+    # A semantic class may be represented by both a provider-native Registry
+    # row (for example ORDER / DEAL / TRADE / POSITION) and an IEC
+    # INSTITUTIONAL_SOURCE_RECORD whose native record type maps to the same
+    # semantic. These are distinct storage representations, not alternatives.
+    # Include both in bounded Registry retrieval; claim eligibility still
+    # validates each record's own origin, source and mapping contract.
+    matches = {
         raw_type
         for raw_type, semantic_types in EVIDENCE_TYPE_SEMANTIC_MAP.items()
         if semantic in semantic_types
-    )
-    return tuple(sorted(set(matches)))
+    }
+    if semantic in institutional_record_semantics:
+        matches.add("INSTITUTIONAL_SOURCE_RECORD")
+    return tuple(sorted(matches))
 
 
 def primary_semantic_evidence_type(
