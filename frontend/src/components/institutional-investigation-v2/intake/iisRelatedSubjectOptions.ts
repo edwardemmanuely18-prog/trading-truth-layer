@@ -1,7 +1,28 @@
-import type {
-  PTLRelationshipGraph,
-  PTLSubject,
-} from "@/lib/public-trust-layer-api";
+export type IISRelatedPTLSubject = {
+  subject_id: string;
+  workspace_id: number;
+  subject_type: "INSTITUTION" | "FUND" | "STRATEGY" | "ACCOUNT";
+  display_name: string;
+  profile_status: "DRAFT" | "ACTIVE" | "ARCHIVED";
+};
+
+export type IISRelatedPTLRelationship = {
+  workspace_id: number;
+  source_subject_id: string;
+  target_subject_id: string;
+  relationship_type: string;
+  effective_from: string;
+  effective_to: string | null;
+  status: "ACTIVE" | "ENDED";
+};
+
+export type IISRelatedPTLRelationshipGraph = {
+  workspace_id: number;
+  subject_id: string;
+  items: IISRelatedPTLRelationship[];
+  subjects: IISRelatedPTLSubject[];
+  scan: { edge_limit: number; edges_returned: number; truncated: boolean };
+};
 
 export type IISRelatedPTLSubjectOption = Pick<
   PTLSubject,
@@ -11,7 +32,7 @@ export type IISRelatedPTLSubjectOption = Pick<
 };
 
 function isCurrentRelationship(
-  relationship: PTLRelationshipGraph["items"][number],
+  relationship: IISRelatedPTLRelationship,
   asOfDate: string,
 ): boolean {
   return relationship.status === "ACTIVE"
@@ -25,8 +46,8 @@ function isCurrentRelationship(
  * filtering only; the IIS backend revalidates every submitted ID at intake.
  */
 export function buildIISRelatedPTLSubjectOptions(
-  institution: PTLSubject,
-  graph: PTLRelationshipGraph,
+  institution: IISRelatedPTLSubject,
+  graph: IISRelatedPTLRelationshipGraph,
   asOfDate = new Date().toISOString().slice(0, 10),
 ): IISRelatedPTLSubjectOption[] {
   if (
