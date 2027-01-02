@@ -1852,7 +1852,7 @@ class _CTraderOpenApiClient:
         # corresponds 1:1 with the TTL canonical trade collection.
         return []
 
-    def history(self) -> list[dict[str, Any]]:
+    def history(self) -> dict[str, Any]:
         records, order_query = self._history_order_records()
         _, deal_query = self._history_deal_records()
         return {
