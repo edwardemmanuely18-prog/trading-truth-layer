@@ -91,6 +91,18 @@ def _create_worker_containment():
         raise WorkerExecutionError("worker_job_object_unavailable") from exc
 
 
+def _assert_worker_execution_allowed(host: "WorkerProcessHost") -> None:
+    """Fail closed unless package trust and a complete OS sandbox are available."""
+    readiness = host.readiness()
+    if not readiness.execution_ready:
+        code = readiness.issues[0] if readiness.issues else "worker_execution_not_ready"
+        # Issue strings may be provider-prefixed; expose only a stable reason code.
+        code = code.split(":", 1)[-1]
+        if not re.fullmatch(r"[a-z0-9_]{1,96}", code):
+            code = "worker_execution_not_ready"
+        raise WorkerExecutionError(code)
+
+
 def _is_reparse_or_symlink(path: Path) -> bool:
     try:
         metadata = path.lstat()
@@ -347,6 +359,12 @@ class WorkerProcessHost:
         if request.operation not in definition.allowed_operations:
             self._record_failure("operation_not_enabled")
             raise WorkerExecutionError("operation_not_enabled")
+
+        try:
+            _assert_worker_execution_allowed(self)
+        except WorkerExecutionError as exc:
+            self._record_failure(exc.code)
+            raise
 
         async with self._admission:
             if self._closed:
