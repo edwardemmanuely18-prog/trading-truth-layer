@@ -205,15 +205,25 @@ def _apply_windows_install_acl(path: Path) -> None:
 
 
 def _ensure_secure_directory(path: Path) -> None:
+    """Create and secure only the managed leaf; never chmod unrelated parents."""
     absolute = path.absolute()
     cursor = Path(absolute.anchor)
     for part in absolute.parts[1:]:
         cursor = cursor / part
         if cursor.exists() and cursor.is_symlink():
             raise PackageTrustError("package_install_directory_symlink_rejected")
-        cursor.mkdir(exist_ok=True, mode=0o700)
+        try:
+            cursor.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+        except OSError as exc:
+            raise PackageTrustError("package_install_directory_invalid") from exc
         if cursor.is_symlink() or not cursor.is_dir():
             raise PackageTrustError("package_install_directory_invalid")
+
+    # The caller passes only directories owned by this installer (install
+    # root, pack/provider roots, staging or extracted package subdirectories).
+    # Ancestors such as /tmp or the user's home are deliberately untouched.
     if os.name != "nt":
         os.chmod(absolute, 0o700)
     else:
