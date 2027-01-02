@@ -182,6 +182,7 @@ class MemoryEvidenceRegistryPersistence(
         preserve_order: bool = True,
         registered_at_start: datetime | None = None,
         registered_at_end: datetime | None = None,
+        account_scope_filter: dict[str, Any] | None = None,
     ) -> list[EvidenceRegistryRecord]:
 
         records = [
@@ -195,6 +196,32 @@ class MemoryEvidenceRegistryPersistence(
             for value in (evidence_types or ())
             if str(value).strip()
         }
+
+        if account_scope_filter is not None:
+            status = str(account_scope_filter.get("status") or "").strip().upper()
+            if status != "RESOLVED":
+                records = []
+            else:
+                allowed_source_ids = {
+                    str(value).strip()
+                    for value in (
+                        tuple(account_scope_filter.get("provider_source_context_ids") or ())
+                        + tuple(account_scope_filter.get("provider_connection_ids") or ())
+                    )
+                    if str(value).strip()
+                }
+                if not allowed_source_ids:
+                    records = []
+                else:
+                    records = [
+                        record for record in records
+                        if str((record.metadata or {}).get("provider_source_context_id") or "").strip()
+                        in allowed_source_ids
+                        or any(
+                            str((record.metadata or {}).get(key) or "").strip() in allowed_source_ids
+                            for key in ("provider_connection_id", "source_connection_id", "connection_id")
+                        )
+                    ]
 
         if normalized_types:
             records = [
