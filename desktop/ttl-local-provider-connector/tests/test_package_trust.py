@@ -341,3 +341,46 @@ def test_empty_package_trust_store_is_not_install_ready():
     assert readiness.active_keys == 0
     assert readiness.install_ready is False
     assert readiness.active_packs == ()
+
+
+
+def test_package_trust_readiness_reports_aggregate_key_states_without_key_material():
+    key = Ed25519PrivateKey.generate()
+    public_key = key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    trust = PackageTrustStore({
+        "active-key": TrustedSigningKey(
+            key_id="active-key", public_key=public_key,
+            status="active", allowed_packs=frozenset({"gateway"}),
+        ),
+        "verify-key": TrustedSigningKey(
+            key_id="verify-key", public_key=public_key,
+            status="verify_only", allowed_packs=frozenset({"desktop"}),
+        ),
+        "revoked-key": TrustedSigningKey(
+            key_id="revoked-key", public_key=public_key,
+            status="revoked",
+        ),
+    })
+    readiness = trust.readiness()
+    assert readiness.total_keys == 3
+    assert readiness.active_keys == 1
+    assert readiness.verify_only_keys == 1
+    assert readiness.revoked_keys == 1
+    assert readiness.active_packs == ("gateway",)
+    assert readiness.install_ready is True
+    assert trust.can_install("gateway") is True
+    assert trust.can_install("desktop") is False
+    assert trust.can_install("unknown") is False
+    assert "active-key" not in repr(readiness)
+    assert public_key.hex() not in repr(readiness)
+
+
+def test_empty_package_trust_store_is_not_install_ready():
+    readiness = PackageTrustStore({}).readiness()
+    assert readiness.total_keys == 0
+    assert readiness.active_keys == 0
+    assert readiness.install_ready is False
+    assert readiness.active_packs == ()
