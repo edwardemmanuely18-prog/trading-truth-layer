@@ -865,11 +865,58 @@ def get_ptl_artifacts(
     artifact_type: str | None = Query(default=None, max_length=48),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
+    verification_reference: str | None = Query(default=None, max_length=80),
     db: Session = Depends(get_db),
     access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.artifacts.list")),
     commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_REPORTS_PAGE),
 ):
+    from app.models.public_trust_layer_v2 import PTLArtifactV2
     from app.services.public_trust_layer_v2.services.artifact_service import list_artifacts
+
+    if verification_reference is not None:
+        reference = verification_reference.strip()
+        if not (
+            re.fullmatch(r"TVS2-[0-9a-fA-F]{32}", reference)
+            or re.fullmatch(r"[0-9a-fA-F-]{36}", reference)
+        ):
+            raise HTTPException(status_code=422, detail={"code": "invalid_verification_reference"})
+        # A legacy QR contains only an opaque reference. Resolve it exclusively
+        # inside the already-authorized workspace, and return the unique PTL
+        # artifact locator—not its metadata, proof, or document bytes.
+        base_query = db.query(PTLArtifactV2).filter(
+            PTLArtifactV2.workspace_id == workspace_id,
+            PTLArtifactV2.artifact_status == "GENERATED_INTERNAL_PREVIEW",
+            PTLArtifactV2.publication_authorized.is_(False),
+            PTLArtifactV2.external_access_enabled.is_(False),
+        )
+        if reference.upper().startswith("TVS2-"):
+            rows = base_query.filter(
+                PTLArtifactV2.artifact_type.in_(("VERIFICATION_CERTIFICATE", "INSTITUTIONAL_CLAIM_REPORT")),
+                PTLArtifactV2.source_lineage_json["internal_source_refs"]["verification_certificate_id"].as_string() == reference,
+            ).order_by(PTLArtifactV2.created_at.desc()).limit(2).all()
+        else:
+            rows = base_query.filter(
+                PTLArtifactV2.artifact_type == "ALLOCATOR_DUE_DILIGENCE_REPORT",
+                PTLArtifactV2.artifact_metadata_json["public_artifact_proof_reference_id"].as_string() == reference,
+            ).order_by(PTLArtifactV2.created_at.desc()).limit(2).all()
+        if len(rows) != 1:
+            raise HTTPException(
+                status_code=404 if not rows else 409,
+                detail={"code": "internal_verification_reference_not_found" if not rows else "internal_verification_reference_ambiguous"},
+            )
+        row = rows[0]
+        return {
+            "verification_target": {
+                "workspace_id": int(workspace_id),
+                "artifact_id": str(row.artifact_id),
+                "artifact_version": int(row.artifact_version),
+                "artifact_type": str(row.artifact_type),
+                "certificate_id": reference if reference.upper().startswith("TVS2-") else None,
+            },
+            "publication_authorized": False,
+            "external_access_enabled": False,
+            "document_access": "NOT_AUTHORIZED",
+        }
 
     try:
         return list_artifacts(db, workspace_id=workspace_id, page=page, page_size=page_size, artifact_type=artifact_type)
