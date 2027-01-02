@@ -1,8 +1,9 @@
-"""One-shot, hash-pinned provider worker host using private process pipes.
+"""One-shot provider worker host with platform-enforced process containment.
 
-This host provides process lifecycle, bounded JSON-lines IPC and diagnostics.
-It is not an OS sandbox: provider packages must be trusted by a separate
-installer/signature-verification layer before a WorkerLaunchSpec is registered.
+Windows workers are assigned to a kill-on-close Job Object before their
+suspended primary thread is resumed. Other platforms fail closed until a
+separately signed and provisioned sandbox helper is integrated. The explicit
+unsafe test switch is for isolated CI fixtures only.
 """
 
 from __future__ import annotations
@@ -167,6 +168,7 @@ class WorkerProcessHost:
         *,
         max_concurrency: int = 4,
         max_queued_requests: int | None = None,
+        allow_unsafe_test_workers: bool = False,
     ) -> None:
         if isinstance(max_concurrency, bool) or not 1 <= max_concurrency <= 16:
             raise ValueError("Worker host concurrency must be between 1 and 16.")
@@ -188,6 +190,8 @@ class WorkerProcessHost:
         self._active = 0
         self._lifecycle_lock = asyncio.Lock()
         self._processes: set[asyncio.subprocess.Process] = set()
+        self._jobs: dict[asyncio.subprocess.Process, object] = {}
+        self._allow_unsafe_test_workers = bool(allow_unsafe_test_workers)
         self._closed = False
         self._queued = 0
         self._succeeded = 0
@@ -304,10 +308,27 @@ class WorkerProcessHost:
         ]
         environment = self._build_environment(definition)
 
+        if os.name != "nt" and not self._allow_unsafe_test_workers:
+            raise WorkerExecutionError("worker_os_sandbox_unavailable")
+
+        job = None
+        process = None
         creation_options: dict[str, object] = {}
         if os.name == "nt":
-            creation_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+            try:
+                from ttl_local_provider_connector.platform.windows_job import (
+                    WindowsJobError,
+                    WindowsJobObject,
+                )
+                job = WindowsJobObject()
+            except (ImportError, OSError, WindowsJobError) as exc:
+                raise WorkerExecutionError("worker_job_object_unavailable") from exc
+            creation_options["creationflags"] = (
+                subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_SUSPENDED
+            )
         else:
+            # Only enabled by explicit test fixtures. Production never treats a
+            # POSIX process group as an OS security sandbox.
             creation_options["start_new_session"] = True
 
         try:
@@ -327,16 +348,33 @@ class WorkerProcessHost:
                 try:
                     process = await asyncio.shield(spawn_task)
                 except asyncio.CancelledError:
-                    # Shield process creation so cancellation cannot orphan a
-                    # child between OS creation and registration in _processes.
                     process = await spawn_task
                     self._processes.add(process)
+                    if job is not None:
+                        job.close()
                     await self._terminate(process)
                     raise
                 self._processes.add(process)
+                if job is not None:
+                    try:
+                        # Assign while the primary thread is still suspended:
+                        # worker code cannot execute outside the Job Object.
+                        job.assign_suspended_process(process.pid)
+                        self._jobs[process] = job
+                    except Exception as exc:
+                        job.close()
+                        if process.returncode is None:
+                            process.kill()
+                        await process.wait()
+                        self._processes.discard(process)
+                        raise WorkerExecutionError("worker_job_assignment_failed") from exc
         except WorkerExecutionError:
+            if job is not None and process is None:
+                job.close()
             raise
         except (OSError, ValueError) as exc:
+            if job is not None and process is None:
+                job.close()
             raise WorkerExecutionError("worker_spawn_failed") from exc
         stdout_task = asyncio.create_task(self._read_response(process))
         stderr_task = asyncio.create_task(self._drain_stderr(process))
@@ -393,6 +431,9 @@ class WorkerProcessHost:
                     task.cancel()
             await asyncio.gather(stdout_task, stderr_task, wait_task, return_exceptions=True)
             self._processes.discard(process)
+            job = self._jobs.pop(process, None)
+            if job is not None:
+                job.close()
 
     def _verify_artifacts(self, definition: WorkerLaunchSpec) -> tuple[Path, Path, Path]:
         try:
@@ -469,23 +510,28 @@ class WorkerProcessHost:
             if total > _MAX_STDERR_BYTES:
                 raise WorkerExecutionError("worker_stderr_limit_exceeded")
 
-    @staticmethod
-    async def _terminate(process: asyncio.subprocess.Process) -> None:
-        # On POSIX, signal the whole process group even when the direct worker
-        # has exited: a descendant could still hold the stdout/stderr pipe open.
-        # Windows currently terminates the direct worker only; Job Object based
-        # descendant containment is deliberately deferred to the Windows host.
-        try:
-            if os.name != "nt":
-                os.killpg(process.pid, signal.SIGKILL)
-            elif process.returncode is None:
-                process.kill()
-        except (ProcessLookupError, PermissionError, OSError):
-            if process.returncode is None:
-                try:
+    async def _terminate(self, process: asyncio.subprocess.Process) -> None:
+        # On Windows closing the assigned Job Object handle kills every member,
+        # including descendants. Other platforms are test-only process groups
+        # until the signed sandbox helper is shipped and verified.
+        job = self._jobs.pop(process, None)
+        if job is not None:
+            try:
+                job.close()
+            except Exception:
+                pass
+        else:
+            try:
+                if os.name != "nt":
+                    os.killpg(process.pid, signal.SIGKILL)
+                elif process.returncode is None:
                     process.kill()
-                except (ProcessLookupError, PermissionError, OSError):
-                    pass
+            except (ProcessLookupError, PermissionError, OSError):
+                if process.returncode is None:
+                    try:
+                        process.kill()
+                    except (ProcessLookupError, PermissionError, OSError):
+                        pass
         try:
             await asyncio.wait_for(process.wait(), timeout=2.0)
         except (asyncio.TimeoutError, ProcessLookupError):
