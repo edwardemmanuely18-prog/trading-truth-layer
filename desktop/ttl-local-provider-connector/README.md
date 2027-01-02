@@ -166,6 +166,39 @@ trust are still required before untrusted provider workers can be enabled.
 The current worker process host and runtime adapters are executable primitives
 and test targets; no provider is automatically registered or activated.
 
+## Windows Agent host binding (LPC-02D)
+
+The shared host can be attached explicitly to an already-created
+`AgentTransportClient` by calling `LocalProviderConnectorHost.attach_agent_transport`.
+This is an opt-in library binding, not an Agent startup change. It registers
+only the host's already-constructed, canonical-engine-checked provider
+executors in the Agent's existing `provider_connector_executors` dispatch map.
+
+The Agent remains the exclusive owner of:
+- device identity, bearer token and DPAPI-protected device state;
+- enrollment-specific Ed25519 connector keys and DPAPI-protected connector credentials;
+- enrollment discovery, pairing, connector heartbeats and credential repair;
+- outbound authenticated WebSocket transport, command claiming and acknowledgements;
+- retry, revocation and Agent diagnostics/update lifecycle.
+
+No Agent identity, private key, bearer, pairing token or connector credential is
+copied into LPC. The caller-supplied request factory still receives the
+already-claimed command and Agent state, and remains responsible for applying
+the existing provider-consent and account-reference rules. Request UUID and
+provider/engine correlation remain enforced by the LPC executor.
+
+The Agent transport exposes duplicate-safe registration and exact-owner
+unregistration. The LPC binding attaches transactionally and rolls back partial
+registration. During shutdown it detaches each exact executor and waits for
+active claimed batches and their acknowledgements to drain before closing the
+worker host. A drain timeout leaves the binding retryable; it does not close
+the worker runtime underneath an active command.
+
+Nothing is attached automatically in the packaged Agent. No new polling loop,
+identity authority, credential store, Provider Connection lifecycle or
+provider activation is introduced. MT4, MT5 and cTrader acquisition paths
+remain unchanged.
+
 ## Development
 
     cd desktop/ttl-local-provider-connector

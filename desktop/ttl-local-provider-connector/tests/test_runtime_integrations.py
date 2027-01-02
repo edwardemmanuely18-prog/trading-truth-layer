@@ -12,6 +12,7 @@ from ttl_local_provider_connector.contracts.worker_protocol import (
     WorkerResponse,
 )
 from ttl_local_provider_connector.runtime.integrations import (
+    AgentProviderExecutorBinding,
     AgentProviderConnectorExecutor,
     IBKRBridgeRuntimeAdapter,
     IBKRLocalIPCRuntimeAdapter,
@@ -466,3 +467,124 @@ def test_local_provider_connector_host_does_not_create_gateway_adapter_by_defaul
         assert host.ibkr_gateway_adapter is None
     finally:
         host.close()
+
+
+
+class FakeAgentExecutorPort:
+    def __init__(self, *, fail_register_key: str | None = None):
+        self.handlers = {}
+        self.calls = []
+        self.fail_register_key = fail_register_key
+
+    def register_provider_executor(self, provider_key, executor):
+        self.calls.append(("register", provider_key))
+        if provider_key == self.fail_register_key:
+            raise RuntimeError("registration rejected")
+        if provider_key in self.handlers:
+            raise RuntimeError("already registered")
+        self.handlers[provider_key] = executor
+
+    def unregister_provider_executor(
+        self, provider_key, executor, *, drain_timeout_seconds=30.0
+    ):
+        self.calls.append(("unregister", provider_key, drain_timeout_seconds))
+        if self.handlers.get(provider_key) is not executor:
+            return False
+        del self.handlers[provider_key]
+        return True
+
+
+def test_agent_executor_binding_attaches_and_detaches_only_its_own_handlers():
+    transport = FakeAgentExecutorPort()
+    first = lambda command, state: {"success": True}
+    second = lambda command, state: {"success": True}
+    binding = AgentProviderExecutorBinding(
+        transport,
+        {"mt5": first, "ninjatrader": second},
+        drain_timeout_seconds=4.0,
+    )
+
+    binding.attach()
+    assert binding.registered_provider_keys == ("mt5", "ninjatrader")
+    assert transport.handlers == {"mt5": first, "ninjatrader": second}
+
+    binding.close()
+    assert binding.drained is True
+    assert transport.handlers == {}
+    assert [call[:2] for call in transport.calls] == [
+        ("register", "mt5"),
+        ("register", "ninjatrader"),
+        ("unregister", "ninjatrader"),
+        ("unregister", "mt5"),
+    ]
+
+
+def test_agent_executor_binding_rolls_back_partial_registration():
+    transport = FakeAgentExecutorPort(fail_register_key="ninjatrader")
+    first = lambda command, state: {"success": True}
+    binding = AgentProviderExecutorBinding(
+        transport,
+        {"mt5": first, "ninjatrader": lambda command, state: {"success": True}},
+    )
+
+    with pytest.raises(RuntimeIntegrationError, match="attach_failed"):
+        binding.attach()
+
+    assert binding.drained is True
+    assert transport.handlers == {}
+    assert transport.calls == [
+        ("register", "mt5"),
+        ("register", "ninjatrader"),
+        ("unregister", "mt5", 30.0),
+    ]
+
+
+def test_agent_executor_binding_preserves_a_conflicting_existing_owner():
+    existing = lambda command, state: {"success": True}
+    transport = FakeAgentExecutorPort()
+    transport.handlers["mt5"] = existing
+    proposed = lambda command, state: {"success": True}
+    binding = AgentProviderExecutorBinding(transport, {"mt5": proposed})
+
+    with pytest.raises(RuntimeIntegrationError, match="attach_failed"):
+        binding.attach()
+
+    assert transport.handlers["mt5"] is existing
+    assert binding.drained is True
+
+
+def test_local_provider_host_detaches_agent_before_worker_shutdown(monkeypatch):
+    events = []
+    transport = FakeAgentExecutorPort()
+    host = LocalProviderConnectorHost(
+        worker_definitions={},
+        canonical_engine_resolver=lambda _provider: "desktop_trading",
+    )
+    host.agent_provider_executors["mt5"] = lambda command, state: {"success": True}
+    original_close = host.worker_runner.close
+
+    def tracked_close():
+        events.append("worker_close")
+        original_close()
+
+    monkeypatch.setattr(host.worker_runner, "close", tracked_close)
+    host.attach_agent_transport(transport)
+    assert transport.handlers["mt5"] is host.agent_provider_executors["mt5"]
+
+    host.close()
+    host.close()
+
+    assert events == ["worker_close"]
+    assert transport.handlers == {}
+    assert transport.calls[-1][0] == "unregister"
+    assert host.worker_runner._thread.is_alive() is False
+
+
+def test_local_provider_host_rejects_attach_after_shutdown():
+    host = LocalProviderConnectorHost(
+        worker_definitions={},
+        canonical_engine_resolver=lambda _provider: "desktop_trading",
+    )
+    host.close()
+    with pytest.raises(RuntimeIntegrationError, match="host_closed"):
+        host.attach_agent_transport(FakeAgentExecutorPort())

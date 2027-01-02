@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 import asyncio
 import logging
 import threading
@@ -14,7 +16,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from ttl_windows_agent.device_identity import DeviceIdentity
 from ttl_windows_agent.provider_connector_identity import ProviderConnectorIdentityError
 from ttl_windows_agent.state import AgentStateStore
-from ttl_windows_agent.transport import AgentTransportClient
+from ttl_windows_agent.transport import AgentTransportClient, AgentTransportError
 
 
 class FakeResponse:
@@ -304,3 +306,82 @@ def test_transport_runs_only_an_explicitly_registered_adapter_executor(tmp_path:
         "response": expected,
         "failed": False,
     }]
+
+
+
+def test_agent_transport_registers_and_unregisters_exact_provider_handlers(tmp_path):
+    transport = AgentTransportClient(
+        identity=_device_identity(),
+        state_store=AgentStateStore(tmp_path / "agent-state.json"),
+    )
+    original = lambda command, state: {"success": True}
+    replacement = lambda command, state: {"success": False}
+
+    transport.register_provider_executor("mt5", original)
+    with pytest.raises(AgentTransportError, match="already registered"):
+        transport.register_provider_executor("MT5", replacement)
+    assert transport.provider_connector_executors["mt5"] is original
+
+    assert transport.unregister_provider_executor("mt5", replacement) is False
+    assert transport.unregister_provider_executor("mt5", original) is True
+    assert transport.provider_connector_executors == {}
+
+
+def test_agent_transport_executor_keys_are_validated(tmp_path):
+    transport = AgentTransportClient(
+        identity=_device_identity(),
+        state_store=AgentStateStore(tmp_path / "agent-state.json"),
+    )
+    with pytest.raises(AgentTransportError, match="key is invalid"):
+        transport.register_provider_executor("../mt5", lambda command, state: {})
+
+
+def test_agent_transport_unregistration_waits_for_claimed_commands_to_finish(tmp_path):
+    enrollment_id = str(uuid.uuid4())
+    command_id = str(uuid.uuid4())
+    started = threading.Event()
+    release = threading.Event()
+    command_client = FakeCommandClient(
+        str(uuid.uuid4()),
+        commands=[{
+            "command_id": command_id,
+            "command_type": "mt5.verify",
+            "payload": {},
+        }],
+    )
+
+    def executor(command, state_store):
+        started.set()
+        release.wait(timeout=3.0)
+        return {"success": True, "verified": False}
+
+    transport = AgentTransportClient(
+        identity=_device_identity(),
+        state_store=AgentStateStore(tmp_path / "agent-state.json"),
+        provider_connector_command_client=command_client,
+    )
+    transport.register_provider_executor("mt5", executor)
+    result = []
+    worker = threading.Thread(
+        target=lambda: result.append(asyncio.run(
+            transport._process_provider_connector_commands(
+                enrollment_id=enrollment_id,
+                provider_key="mt5",
+            )
+        ))
+    )
+    worker.start()
+    assert started.wait(timeout=2.0)
+
+    with pytest.raises(AgentTransportError, match="did not drain"):
+        transport.unregister_provider_executor(
+            "mt5", executor, drain_timeout_seconds=0.1
+        )
+    assert "mt5" not in transport.provider_connector_executors
+
+    release.set()
+    worker.join(timeout=3.0)
+    assert not worker.is_alive()
+    assert result == [1]
+    assert command_client.completions[0]["command_id"] == command_id
+    assert transport.unregister_provider_executor("mt5", executor) is True
