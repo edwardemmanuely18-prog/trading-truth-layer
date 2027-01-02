@@ -96,6 +96,7 @@ def process_one(worker_id: str | None = None) -> bool:
         template_key=str(claim["out_template_key"]),
         title_text=str(claim["out_title_text"]),
         summary_text=str(claim["out_summary_text"]),
+        delivery_id=str(claim["out_delivery_id"]),
     )
 
     result_db = SessionLocal()

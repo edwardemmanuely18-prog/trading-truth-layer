@@ -92,6 +92,7 @@ from app.api.routes.auth import router as auth_router
 from app.api.routes.workspaces import router as workspaces_router
 from app.api.routes.workspace_settings_v2 import router as workspace_settings_v2_router
 from app.api.routes.notifications_v2 import router as notifications_v2_router
+from app.api.routes.resend_webhooks_v2 import router as resend_notifications_webhooks_v2_router
 from app.api.routes.feedback_centre_v1 import router as feedback_centre_v1_router
 from app.api.routes.trades import router as trades_router
 from app.api.routes.claim_schemas import router as claim_schemas_router
@@ -450,6 +451,10 @@ def _assert_p0b_database_schema_ready() -> None:
 
 @app.middleware("http")
 async def p0b_cookie_csrf_guard(request: Request, call_next):
+    # Resend is a server-to-server caller. The endpoint is not browser-authenticated;
+    # Svix signature verification on the route is its mandatory authentication boundary.
+    if request.url.path == "/api/webhooks/resend/notifications-v2":
+        return await call_next(request)
     if request.method.upper() in {"GET", "HEAD", "OPTIONS", "TRACE"}:
         return await call_next(request)
 
@@ -792,6 +797,8 @@ app.include_router(invites_router, prefix="/api")
 app.include_router(workspaces_router, prefix="/api")
 app.include_router(workspace_settings_v2_router, prefix="/api")
 app.include_router(notifications_v2_router, prefix="/api")
+# Resend callbacks are provider-authenticated, not browser-session routes.
+app.include_router(resend_notifications_webhooks_v2_router, prefix="/api")
 # Register Feedback Centre routes for route-coverage inventory and schema checks.
 # A router-level dependency returns 404 while the feature flag is disabled; the
 # OpenAPI schema also omits these operations until acceptance enables the flag.
