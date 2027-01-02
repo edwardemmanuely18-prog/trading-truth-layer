@@ -12,6 +12,8 @@ import asyncio
 import concurrent.futures
 import threading
 import uuid
+import weakref
+from datetime import datetime, timezone
 from collections.abc import Callable, Mapping, MutableMapping
 from typing import Any, Protocol
 
@@ -28,6 +30,9 @@ from ttl_local_provider_connector.runtime.control_plane import (
 )
 from ttl_local_provider_connector.runtime.worker_host import (
     WorkerExecutionError,
+)
+from ttl_local_provider_connector.runtime.readiness import (
+    LocalProviderConnectorReadiness,
 )
 
 
@@ -157,6 +162,9 @@ class WorkerHostThreadRunner:
         self._request_timeout = float(request_timeout_seconds)
         self._close_timeout = float(close_timeout_seconds)
         self._state_lock = threading.Lock()
+        self._close_lock = threading.Lock()
+        self._closing_requested = False
+        self._host_close_complete = False
         self._ready = threading.Event()
         self._thread = threading.Thread(
             target=self._run_loop,
@@ -197,7 +205,7 @@ class WorkerHostThreadRunner:
         if threading.current_thread() is self._thread:
             raise RuntimeIntegrationError("worker_host_runner_reentrant_call")
         with self._state_lock:
-            if self._closed or self._loop is None or self._loop.is_closed():
+            if self._closed or self._closing_requested or self._loop is None or self._loop.is_closed():
                 raise RuntimeIntegrationError("worker_host_runner_closed")
             loop = self._loop
             # Schedule while holding the same lock used by close(). This makes
@@ -215,54 +223,52 @@ class WorkerHostThreadRunner:
             raise RuntimeIntegrationError("worker_host_runner_failed") from exc
 
     def close(self) -> None:
-        current_thread = threading.current_thread()
-        if current_thread is self._thread:
+        """Close the worker host; failed close attempts remain retryable.
+
+        The runner stops accepting new work on the first attempt. If the host's
+        async close exceeds the deadline, the loop is kept alive and a later
+        close() call can retry cleanup rather than inheriting a permanent
+        terminal error from the first timeout.
+        """
+        if threading.current_thread() is self._thread:
             raise RuntimeIntegrationError("worker_host_runner_close_reentrant")
 
-        with self._state_lock:
-            owner = not self._closed
-            if owner:
-                self._closed = True
-            loop = self._loop
+        with self._close_lock:
+            with self._state_lock:
+                if self._closed:
+                    return
+                self._closing_requested = True
+                loop = self._loop
 
-        if not owner:
-            if not self._close_done.wait(timeout=self._close_timeout):
-                raise RuntimeIntegrationError("worker_host_runner_close_in_progress")
-            if self._close_error is not None:
-                raise RuntimeIntegrationError(self._close_error.code) from self._close_error
-            return
+            if loop is None or loop.is_closed():
+                if self._thread.is_alive():
+                    raise RuntimeIntegrationError("worker_host_runner_loop_unavailable")
+                with self._state_lock:
+                    self._closed = True
+                return
 
-        close_error: RuntimeIntegrationError | None = None
-        try:
-            if loop is not None and not loop.is_closed():
+            if not self._host_close_complete:
                 future = asyncio.run_coroutine_threadsafe(self._host.close(), loop)
                 try:
                     future.result(timeout=self._close_timeout)
+                    self._host_close_complete = True
                 except concurrent.futures.TimeoutError as exc:
                     future.cancel()
-                    close_error = RuntimeIntegrationError("worker_host_runner_close_timeout")
-                    close_error.__cause__ = exc
+                    raise RuntimeIntegrationError(
+                        "worker_host_runner_close_timeout"
+                    ) from exc
                 except BaseException as exc:
-                    close_error = RuntimeIntegrationError("worker_host_runner_close_failed")
-                    close_error.__cause__ = exc
-                finally:
-                    if not loop.is_closed():
-                        loop.call_soon_threadsafe(loop.stop)
+                    raise RuntimeIntegrationError(
+                        "worker_host_runner_close_failed"
+                    ) from exc
 
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(loop.stop)
             self._thread.join(timeout=self._close_timeout)
-            if self._thread.is_alive() and close_error is None:
-                close_error = RuntimeIntegrationError("worker_host_runner_thread_not_stopped")
-        except BaseException as exc:
-            if close_error is None:
-                close_error = RuntimeIntegrationError("worker_host_runner_close_failed")
-                close_error.__cause__ = exc
-        finally:
-            self._close_error = close_error
-            self._close_done.set()
-
-        if close_error is not None:
-            raise close_error
-
+            if self._thread.is_alive():
+                raise RuntimeIntegrationError("worker_host_runner_thread_not_stopped")
+            with self._state_lock:
+                self._closed = True
     def __enter__(self) -> "WorkerHostThreadRunner":
         return self
 
@@ -649,14 +655,19 @@ class AgentProviderExecutorBinding:
                     "agent_executor_binding_attach_failed"
                 ) from exc
 
-    def _detach_locked(self) -> None:
+    def _detach_locked(self, drain_timeout_seconds: float | None = None) -> None:
+        timeout = (
+            self._drain_timeout_seconds
+            if drain_timeout_seconds is None
+            else float(drain_timeout_seconds)
+        )
         while self._registered:
             provider_key, executor = self._registered[-1]
             try:
                 detached = self._transport.unregister_provider_executor(
                     provider_key,
                     executor,
-                    drain_timeout_seconds=self._drain_timeout_seconds,
+                    drain_timeout_seconds=timeout,
                 )
             except Exception as exc:
                 raise RuntimeIntegrationError(
@@ -669,20 +680,21 @@ class AgentProviderExecutorBinding:
             self._registered.pop()
         self._closed = True
 
-    def close(self) -> None:
+    def close(self, *, drain_timeout_seconds: float | None = None) -> None:
+        if drain_timeout_seconds is not None and (
+            isinstance(drain_timeout_seconds, bool)
+            or not isinstance(drain_timeout_seconds, (int, float))
+            or not 0.1 <= float(drain_timeout_seconds) <= 180.0
+        ):
+            raise RuntimeIntegrationError("agent_executor_drain_timeout_invalid")
         with self._lock:
             if self._closed:
                 return
-            self._detach_locked()
+            self._detach_locked(drain_timeout_seconds)
 
 
 class LocalProviderConnectorHost:
-    """Own worker processes, Agent executor bindings and optional IBKR IPC client.
-
-    Definitions and request factories are supplied only by trusted host code.
-    The local manifest registry is not an executable package loader. An empty
-    definition/factory set is valid and enables no provider.
-    """
+    """Own shared workers and opt-in bindings while preserving Agent/Bridge ownership."""
 
     def __init__(
         self,
@@ -701,6 +713,12 @@ class LocalProviderConnectorHost:
         factories = dict(agent_request_factories or {})
         if set(factories) - set(worker_definitions):
             raise RuntimeIntegrationError("agent_factory_without_worker_definition")
+        if agent_control_plane is not None and not callable(
+            getattr(agent_control_plane, "snapshot", None)
+        ):
+            raise RuntimeIntegrationError("agent_control_plane_adapter_invalid")
+
+        self.package_trust_store = package_trust_store
         self.worker_host = WorkerProcessHost(
             worker_definitions,
             package_trust_store=package_trust_store,
@@ -711,11 +729,10 @@ class LocalProviderConnectorHost:
         ] = {}
         self.ibkr_gateway_adapter: IBKRLocalIPCRuntimeAdapter | None = None
         self._agent_executor_binding: AgentProviderExecutorBinding | None = None
+        self._agent_transport_ref = None
         self._lifecycle_lock = threading.RLock()
-        if agent_control_plane is not None and not callable(getattr(agent_control_plane, "snapshot", None)):
-            self.worker_runner.close()
-            raise RuntimeIntegrationError("agent_control_plane_adapter_invalid")
         self.agent_control_plane = agent_control_plane
+        self._lifecycle_state = "starting"
         self._closed = False
         try:
             for provider_id, request_factory in factories.items():
@@ -732,19 +749,77 @@ class LocalProviderConnectorHost:
                     canonical_engine_resolver=canonical_engine_resolver,
                 )
         except Exception:
-            self.worker_runner.close()
+            try:
+                self.worker_runner.close()
+            finally:
+                if self.ibkr_gateway_adapter is not None:
+                    self.ibkr_gateway_adapter.close()
+            self._lifecycle_state = "failed"
             raise
+        self._lifecycle_state = "running"
+
+    @property
+    def lifecycle_state(self) -> str:
+        with self._lifecycle_lock:
+            return self._lifecycle_state
+
+    @property
+    def agent_executor_binding_state(self) -> str:
+        with self._lifecycle_lock:
+            if self._agent_executor_binding is not None and not self._agent_executor_binding.drained:
+                return "attached"
+            if self._agent_transport_ref is not None and self._agent_transport_ref() is not None:
+                return "control_plane_only"
+            return "detached"
 
     def attach_agent_transport(
         self,
         agent_transport: Any,
         *,
         drain_timeout_seconds: float = 30.0,
-    ) -> AgentProviderExecutorBinding:
-        """Register the host's approved executors in the existing Agent dispatch map."""
+    ) -> AgentProviderExecutorBinding | None:
+        """Bind identity/status and (when present) executor dispatch to one Agent owner."""
         with self._lifecycle_lock:
-            if self._closed:
+            if self._closed or self._lifecycle_state == "stopped":
                 raise RuntimeIntegrationError("local_provider_connector_host_closed")
+            if self._lifecycle_state != "running":
+                raise RuntimeIntegrationError("local_provider_connector_host_not_running")
+            current_transport = (
+                self._agent_transport_ref()
+                if self._agent_transport_ref is not None
+                else None
+            )
+            if current_transport is agent_transport and (
+                self.agent_control_plane is not None
+            ):
+                raise RuntimeIntegrationError("agent_transport_already_attached")
+            if current_transport is not None and current_transport is not agent_transport:
+                raise RuntimeIntegrationError("different_agent_transport_already_attached")
+
+            if self.agent_control_plane is not None:
+                if not isinstance(self.agent_control_plane, AgentTransportControlPlaneAdapter):
+                    raise RuntimeIntegrationError("agent_control_plane_transport_binding_required")
+                if not self.agent_control_plane.is_bound_to(agent_transport):
+                    raise RuntimeIntegrationError("agent_control_plane_transport_mismatch")
+                projection = self.agent_control_plane
+            else:
+                try:
+                    projection = AgentTransportControlPlaneAdapter(agent_transport)
+                except Exception as exc:
+                    code = getattr(exc, "code", "agent_control_plane_adapter_invalid")
+                    raise RuntimeIntegrationError(str(code)) from exc
+
+            try:
+                transport_ref = weakref.ref(agent_transport)
+            except TypeError as exc:
+                raise RuntimeIntegrationError("agent_transport_reference_unavailable") from exc
+
+            # No executor means attach only the read-only control-plane port.
+            if not self.agent_provider_executors:
+                self.agent_control_plane = projection
+                self._agent_transport_ref = transport_ref
+                return None
+
             if self._agent_executor_binding is not None:
                 raise RuntimeIntegrationError("agent_executor_binding_already_attached")
             binding = AgentProviderExecutorBinding(
@@ -752,16 +827,44 @@ class LocalProviderConnectorHost:
                 self.agent_provider_executors,
                 drain_timeout_seconds=drain_timeout_seconds,
             )
-            # Keep the reference before attaching so partial rollback timeouts
-            # remain retryable and cannot be followed by premature host close.
+            # Save the exact owner before registration; incomplete rollback can
+            # then be retried via detach_agent_transport().
             self._agent_executor_binding = binding
+            self._agent_transport_ref = transport_ref
+            self.agent_control_plane = projection
             try:
                 binding.attach()
-            except Exception:
+            except Exception as exc:
                 if binding.drained:
                     self._agent_executor_binding = None
+                    self._agent_transport_ref = None
+                    self.agent_control_plane = None
+                else:
+                    self._lifecycle_state = "degraded"
                 raise
             return binding
+
+    def detach_agent_transport(
+        self,
+        *,
+        drain_timeout_seconds: float | None = None,
+        clear_control_plane: bool = True,
+    ) -> bool:
+        """Detach the exact Agent owner; a drain failure remains retryable."""
+        with self._lifecycle_lock:
+            if self._lifecycle_state == "stopped":
+                return True
+            if self._agent_executor_binding is not None:
+                self._agent_executor_binding.close(
+                    drain_timeout_seconds=drain_timeout_seconds
+                )
+                self._agent_executor_binding = None
+            if clear_control_plane:
+                self.agent_control_plane = None
+                self._agent_transport_ref = None
+            if clear_control_plane and self._lifecycle_state == "degraded" and not self._closed:
+                self._lifecycle_state = "running"
+            return True
 
     @classmethod
     def from_os_credentials(
@@ -773,7 +876,7 @@ class LocalProviderConnectorHost:
         enable_ibkr_ipc: bool = False,
         endpoint_file: Any | None = None,
         package_trust_store: Any | None = None,
-        agent_control_plane: AgentControlPlaneAdapter | None = None,
+        agent_control_plane: AgentControlPlanePort | None = None,
     ) -> "LocalProviderConnectorHost":
         client = None
         if enable_ibkr_ipc:
@@ -794,26 +897,171 @@ class LocalProviderConnectorHost:
         *,
         now: Any | None = None,
     ) -> AgentControlPlaneSnapshot:
-        """Return a sanitized read-only snapshot; no identity or credentials are exported."""
+        """Return a sanitized read-only snapshot from the configured Agent owner."""
         if self.agent_control_plane is None:
             raise RuntimeIntegrationError("agent_control_plane_not_configured")
-        return self.agent_control_plane.snapshot(now=now)
+        try:
+            return self.agent_control_plane.snapshot(now=now)
+        except Exception as exc:
+            code = getattr(exc, "code", "agent_control_plane_unavailable")
+            raise RuntimeIntegrationError(str(code)) from exc
+
+    def readiness(
+        self,
+        *,
+        now: datetime | None = None,
+    ) -> LocalProviderConnectorReadiness:
+        """Compose safe Agent, lifecycle, package, worker and sandbox readiness."""
+        current_time = now or datetime.now(timezone.utc)
+        if current_time.tzinfo is None or current_time.utcoffset() is None:
+            raise RuntimeIntegrationError("host_readiness_time_must_be_timezone_aware")
+        checked_at = current_time.astimezone(timezone.utc).isoformat()
+        issues: list[str] = []
+        warnings: list[str] = []
+
+        with self._lifecycle_lock:
+            lifecycle_state = self._lifecycle_state
+            binding = self._agent_executor_binding
+            transport = self._agent_transport_ref() if self._agent_transport_ref else None
+            attached = transport is not None
+            binding_state = (
+                "attached"
+                if binding is not None and not binding.drained
+                else "control_plane_only" if attached else "detached"
+            )
+            binding_verified = bool(
+                attached
+                and (
+                    self.agent_control_plane is None
+                    or (
+                        isinstance(self.agent_control_plane, AgentTransportControlPlaneAdapter)
+                        and self.agent_control_plane.is_bound_to(transport)
+                    )
+                )
+            )
+            closed = self._closed
+
+        if lifecycle_state != "running" or closed:
+            issues.append(f"host_lifecycle_{lifecycle_state}")
+        if not attached:
+            issues.append("agent_transport_not_attached")
+        if not binding_verified and attached:
+            issues.append("agent_control_plane_transport_mismatch")
+
+        agent_snapshot: AgentControlPlaneSnapshot | None = None
+        if self.agent_control_plane is None:
+            issues.append("agent_control_plane_not_configured")
+        else:
+            try:
+                agent_snapshot = self.agent_control_plane.snapshot(now=current_time)
+            except Exception as exc:
+                code = getattr(exc, "code", "agent_control_plane_unavailable")
+                issues.append(str(code)[:96])
+
+        agent_ok = False
+        if agent_snapshot is not None:
+            if agent_snapshot.identity_state != "paired":
+                issues.append("agent_identity_not_paired")
+            if agent_snapshot.runtime_state != "running":
+                issues.append(f"agent_runtime_{agent_snapshot.runtime_state}")
+            if agent_snapshot.cloud_connection_state != "connected":
+                issues.append(f"agent_cloud_{agent_snapshot.cloud_connection_state}")
+            if agent_snapshot.heartbeat_state != "fresh":
+                issues.append(f"agent_heartbeat_{agent_snapshot.heartbeat_state}")
+            if not agent_snapshot.state_available:
+                issues.append("agent_state_unavailable")
+            agent_ok = (
+                agent_snapshot.identity_state == "paired"
+                and agent_snapshot.runtime_state == "running"
+                and agent_snapshot.cloud_connection_state == "connected"
+                and agent_snapshot.heartbeat_state == "fresh"
+                and agent_snapshot.state_available
+            )
+
+        worker_health = self.worker_host.health()
+        worker_readiness = self.worker_host.readiness()
+        if not worker_readiness.registered_workers:
+            if self.agent_provider_executors:
+                issues.append("agent_executors_without_worker_definitions")
+            else:
+                warnings.append("no_provider_workers_registered")
+        if worker_readiness.issues:
+            issues.extend(worker_readiness.issues)
+
+        package_readiness = None
+        if self.package_trust_store is not None:
+            try:
+                package_readiness = self.package_trust_store.readiness()
+            except Exception:
+                issues.append("package_trust_readiness_unavailable")
+        elif worker_readiness.registered_workers:
+            issues.append("package_trust_store_unavailable")
+
+        if worker_readiness.containment_mode == "windows_job_object_partial":
+            warnings.append("windows_job_object_is_partial_containment")
+        elif worker_readiness.containment_mode == "unavailable" and worker_readiness.registered_workers:
+            issues.append("worker_os_sandbox_unavailable")
+
+        provider_execution_ready = bool(
+            worker_readiness.execution_ready
+            and worker_readiness.registered_workers > 0
+            and package_readiness is not None
+            and package_readiness.install_ready
+        )
+        if worker_readiness.registered_workers and not provider_execution_ready:
+            issues.append("provider_execution_not_ready")
+
+        control_plane_ready = bool(
+            attached and binding_verified and agent_ok and lifecycle_state == "running"
+        )
+        ibkr_state = "configured" if self.ibkr_gateway_adapter is not None else "not_configured"
+        configured_provider_workers = worker_readiness.registered_workers > 0
+        ready = (
+            control_plane_ready
+            and (provider_execution_ready if configured_provider_workers else True)
+            and not issues
+        )
+        status = "ready" if ready else ("degraded" if lifecycle_state == "degraded" else "blocked")
+        return LocalProviderConnectorReadiness(
+            checked_at=checked_at,
+            lifecycle_state=lifecycle_state,
+            status=status,
+            ready=ready,
+            control_plane_ready=control_plane_ready,
+            provider_execution_ready=provider_execution_ready,
+            agent_transport_attached=attached,
+            agent_control_plane_binding_verified=binding_verified,
+            agent_executor_binding_state=binding_state,
+            registered_agent_executors=len(self.agent_provider_executors),
+            agent=agent_snapshot,
+            worker=worker_health,
+            worker_readiness=worker_readiness,
+            package_trust=package_readiness,
+            ibkr_gateway_state=ibkr_state,
+            issues=tuple(dict.fromkeys(issues)),
+            warnings=tuple(dict.fromkeys(warnings)),
+        )
 
     def close(self) -> None:
         with self._lifecycle_lock:
             if self._closed:
                 return
-            # Do not stop the worker loop while the Agent may still be executing
-            # a claimed provider command through one of these executor callables.
-            if self._agent_executor_binding is not None:
-                self._agent_executor_binding.close()
-                self._agent_executor_binding = None
+            self._lifecycle_state = "draining"
             try:
+                if self._agent_executor_binding is not None:
+                    self._agent_executor_binding.close()
+                    self._agent_executor_binding = None
+                self._agent_transport_ref = None
+                self.agent_control_plane = None
                 self.worker_runner.close()
-            finally:
                 if self.ibkr_gateway_adapter is not None:
                     self.ibkr_gateway_adapter.close()
-            self._closed = True
+                    self.ibkr_gateway_adapter = None
+                self._closed = True
+                self._lifecycle_state = "stopped"
+            except Exception:
+                self._lifecycle_state = "degraded"
+                raise
 
     def __enter__(self) -> "LocalProviderConnectorHost":
         return self

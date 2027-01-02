@@ -220,6 +220,43 @@ completion, retry and revocation remain owned by the Windows Agent. The
 projection is opt-in and does not attach transports, start polling, or activate
 providers.
 
+## Shared identity, readiness and lifecycle (LPC-02F)
+
+The host can bind to the exact, already-running `AgentTransportClient` through
+`attach_agent_transport`. The transport remains the owner of device identity,
+credentials, pairing, outbound connectivity, command claiming, completion,
+retry and revocation. LPC keeps only a weak reference to the transport, derives
+a public Agent UUID/key fingerprint projection, and reads the Agent's existing
+read-only state port. It does not start or poll the Agent.
+
+The Agent projection distinguishes heartbeat states (`fresh`, `stale`,
+`missing`, `invalid` and `future`), runtime state and cloud state. It
+normalizes unknown values and exposes sanitized error codes only; bearer
+tokens, private keys, pairing tokens, connector credentials and local process
+paths are not part of the projection.
+
+`LocalProviderConnectorHost.readiness()` returns one immutable snapshot of
+host lifecycle, exact Agent binding, Agent health, package-trust readiness,
+worker-host health and OS containment. `control_plane_ready` and
+`provider_execution_ready` are separate signals. A control-plane-only host
+with no worker definitions may report `ready=true` while
+`provider_execution_ready=false`; the warning
+`no_provider_workers_registered` makes the scope explicit. When workers are
+registered, provider execution remains blocked until package trust and a
+complete OS sandbox are available. The current Windows Job Object is partial
+containment, and non-Windows production execution remains fail-closed.
+
+Lifecycle transitions are observable as `starting`, `running`, `draining`,
+`degraded` and `stopped` (or `failed` on construction failure). Shutdown
+unregisters only LPC's exact Agent executors and drains claimed work before
+closing the worker runner and optional Bridge client. A failed drain or close
+leaves cleanup retryable rather than closing the worker runtime underneath
+active work.
+
+These readiness signals do not authorize providers, establish vendor
+connectivity, grant account consent, verify imported evidence or assert TTL
+verification. No provider activation or production deployment is performed.
+
 ## Development
 
     cd desktop/ttl-local-provider-connector

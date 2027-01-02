@@ -71,6 +71,11 @@ def _verify_package_for_launch(package_root: Path, provider_id: str, trust_store
         raise WorkerExecutionError("worker_package_untrusted") from exc
 
 
+def _worker_containment_mode() -> str:
+    """Describe only the current process containment implementation."""
+    return "windows_job_object_partial" if os.name == "nt" else "unavailable"
+
+
 def _create_worker_containment():
     """Return an OS-enforced containment handle or fail closed.
 
@@ -84,6 +89,22 @@ def _create_worker_containment():
         return WindowsJobObject()
     except Exception as exc:
         raise WorkerExecutionError("worker_job_object_unavailable") from exc
+
+
+def _assert_worker_execution_allowed(host: "WorkerProcessHost") -> None:
+    """Fail closed unless package trust and a complete OS sandbox are available."""
+    readiness = host.readiness()
+    if readiness.containment_mode == "unavailable":
+        raise WorkerExecutionError("worker_os_sandbox_unavailable")
+    if readiness.containment_mode == "windows_job_object_partial":
+        raise WorkerExecutionError("worker_full_sandbox_policy_unavailable")
+    if not readiness.execution_ready:
+        code = readiness.issues[0] if readiness.issues else "worker_execution_not_ready"
+        # Issue strings may be provider-prefixed; expose only a stable reason code.
+        code = code.split(":", 1)[-1]
+        if not re.fullmatch(r"[a-z0-9_]{1,96}", code):
+            code = "worker_execution_not_ready"
+        raise WorkerExecutionError(code)
 
 
 def _is_reparse_or_symlink(path: Path) -> bool:
@@ -189,6 +210,18 @@ class WorkerLaunchSpec:
 
 
 @dataclass(frozen=True, slots=True)
+class WorkerHostReadiness:
+    status: str
+    registered_workers: int
+    verified_workers: int
+    trust_store_configured: bool
+    containment_mode: str
+    full_security_boundary: bool
+    execution_ready: bool
+    issues: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class WorkerHostHealth:
     status: str
     ready: bool
@@ -246,6 +279,60 @@ class WorkerProcessHost:
         self._last_completed: str | None = None
         self._last_error: str | None = None
 
+    def readiness(self) -> WorkerHostReadiness:
+        """Preflight immutable worker definitions without launching provider code.
+
+        Windows Job Objects provide descendant/resource containment only. Until
+        a restricted token plus filesystem/network policy is enforced, this
+        method never reports a worker as fully execution-ready.
+        """
+        if not self._definitions:
+            return WorkerHostReadiness(
+                status="not_configured",
+                registered_workers=0,
+                verified_workers=0,
+                trust_store_configured=self._package_trust_store is not None,
+                containment_mode="not_required",
+                full_security_boundary=False,
+                execution_ready=False,
+                issues=(),
+            )
+
+        issues: list[str] = []
+        verified = 0
+        if self._package_trust_store is None:
+            issues.append("package_trust_store_unavailable")
+        else:
+            for provider_id, definition in self._definitions.items():
+                try:
+                    self._verify_artifacts(definition)
+                    verified += 1
+                except WorkerExecutionError as exc:
+                    issues.append(f"{provider_id}:{exc.code}")
+
+        containment_mode = _worker_containment_mode()
+        if containment_mode == "unavailable":
+            issues.append("worker_os_sandbox_unavailable")
+        # Current Windows implementation lacks restricted-token/AppContainer,
+        # filesystem allowlisting and network denial; do not overstate safety.
+        full_security_boundary = False
+        issues.append("worker_full_sandbox_policy_unavailable")
+        execution_ready = (
+            verified == len(self._definitions)
+            and full_security_boundary
+            and not issues
+        )
+        return WorkerHostReadiness(
+            status="ready" if execution_ready else "blocked",
+            registered_workers=len(self._definitions),
+            verified_workers=verified,
+            trust_store_configured=self._package_trust_store is not None,
+            containment_mode=containment_mode,
+            full_security_boundary=full_security_boundary,
+            execution_ready=execution_ready,
+            issues=tuple(dict.fromkeys(issues)),
+        )
+
     def health(self) -> WorkerHostHealth:
         status = "closed" if self._closed else ("degraded" if self._last_error else "ready")
         return WorkerHostHealth(
@@ -276,6 +363,12 @@ class WorkerProcessHost:
         if request.operation not in definition.allowed_operations:
             self._record_failure("operation_not_enabled")
             raise WorkerExecutionError("operation_not_enabled")
+
+        try:
+            _assert_worker_execution_allowed(self)
+        except WorkerExecutionError as exc:
+            self._record_failure(exc.code)
+            raise
 
         async with self._admission:
             if self._closed:

@@ -484,6 +484,12 @@ class FakeAgentExecutorPort:
         self.handlers = {}
         self.calls = []
         self.fail_register_key = fail_register_key
+        self.identity = FakeDeviceIdentity()
+        self.state_store = FakeAgentStateStore({
+            "status": "running",
+            "heartbeat_at": datetime.now(timezone.utc).isoformat(),
+            "cloud_connection_state": "connected",
+        })
 
     def register_provider_executor(self, provider_key, executor):
         self.calls.append(("register", provider_key))
@@ -816,3 +822,334 @@ def test_paired_agent_without_cloud_status_reports_unknown_not_unpaired():
     )
     assert snapshot.identity_state == "paired"
     assert snapshot.cloud_connection_state == "unknown"
+
+
+
+def test_agent_transport_control_plane_refreshes_identity_without_retaining_identity_object():
+    transport = type(
+        "FakeAgentTransport",
+        (),
+        {
+            "identity": FakeDeviceIdentity(),
+            "state_store": FakeAgentStateStore({
+                "status": "running",
+                "cloud_connection_state": "connected",
+                "heartbeat_at": "2027-01-02T07:59:30Z",
+            }),
+        },
+    )()
+    adapter = AgentTransportControlPlaneAdapter(transport)
+    first = adapter.snapshot(now=datetime(2027, 1, 2, 8, 0, tzinfo=timezone.utc))
+
+    replacement = FakeDeviceIdentity()
+    replacement.agent_id = "22222222-2222-4222-8222-222222222222"
+    replacement.public_key_hex = "cd" * 32
+    transport.identity = replacement
+    second = adapter.snapshot(now=datetime(2027, 1, 2, 8, 0, tzinfo=timezone.utc))
+
+    assert first.agent_id == "11111111-1111-4111-8111-111111111111"
+    assert second.agent_id == "22222222-2222-4222-8222-222222222222"
+    assert first.public_key_fingerprint != second.public_key_fingerprint
+    assert adapter.is_bound_to(transport)
+    assert "TOP-SECRET-BEARER" not in repr(second)
+
+
+def test_agent_control_plane_reports_missing_invalid_future_and_stale_heartbeat_states():
+    identity = AgentIdentityProjection(
+        "11111111-1111-4111-8111-111111111111",
+        "a" * 64,
+        "paired",
+    )
+    now = datetime(2027, 1, 2, 8, 0, tzinfo=timezone.utc)
+
+    missing = AgentControlPlaneAdapter(identity, FakeAgentStateStore({"status": "running"}))
+    assert missing.snapshot(now=now).heartbeat_state == "missing"
+
+    invalid = AgentControlPlaneAdapter(identity, FakeAgentStateStore({
+        "status": "running", "heartbeat_at": "not-a-timestamp"
+    }))
+    assert invalid.snapshot(now=now).heartbeat_state == "invalid"
+
+    future = AgentControlPlaneAdapter(identity, FakeAgentStateStore({
+        "status": "running", "heartbeat_at": "2027-01-02T09:00:00Z"
+    }))
+    assert future.snapshot(now=now).heartbeat_state == "future"
+
+    stale = AgentControlPlaneAdapter(identity, FakeAgentStateStore({
+        "status": "running", "heartbeat_at": "2027-01-02T07:58:00Z"
+    }))
+    stale_snapshot = stale.snapshot(now=now)
+    assert stale_snapshot.heartbeat_state == "stale"
+    assert stale_snapshot.runtime_state == "stale"
+    assert stale_snapshot.heartbeat_age_seconds == 120.0
+
+
+def test_agent_control_plane_reports_missing_agent_state_store_data():
+    class MissingStateStore:
+        def read(self):
+            return None
+
+    adapter = AgentControlPlaneAdapter(
+        AgentIdentityProjection(
+            "11111111-1111-4111-8111-111111111111",
+            "a" * 64,
+            "paired",
+        ),
+        MissingStateStore(),
+    )
+    snapshot = adapter.snapshot(now=datetime(2027, 1, 2, tzinfo=timezone.utc))
+    assert snapshot.state_available is False
+    assert snapshot.heartbeat_state == "missing"
+
+
+def test_host_readiness_distinguishes_control_plane_from_provider_execution():
+    transport = type(
+        "FakeAgentTransport",
+        (),
+        {
+            "identity": FakeDeviceIdentity(),
+            "state_store": FakeAgentStateStore({
+                "status": "running",
+                "heartbeat_at": "2027-01-02T07:59:30Z",
+                "cloud_connection_state": "connected",
+            }),
+        },
+    )()
+    host = LocalProviderConnectorHost(
+        worker_definitions={},
+        canonical_engine_resolver=lambda _provider: "desktop_trading",
+    )
+    try:
+        assert host.attach_agent_transport(transport) is None
+        assert host.agent_executor_binding_state == "control_plane_only"
+        readiness = host.readiness(now=datetime(2027, 1, 2, 8, 0, tzinfo=timezone.utc))
+
+        assert readiness.lifecycle_state == "running"
+        assert readiness.agent_transport_attached is True
+        assert readiness.agent_control_plane_binding_verified is True
+        assert readiness.control_plane_ready is True
+        assert readiness.provider_execution_ready is False
+        assert readiness.ready is True
+        assert readiness.worker_readiness.status == "not_configured"
+        assert readiness.agent.heartbeat_state == "fresh"
+        assert "no_provider_workers_registered" in readiness.warnings
+    finally:
+        host.close()
+
+
+def test_host_readiness_fails_closed_for_stale_or_revoked_agent_transport():
+    transport = type(
+        "FakeAgentTransport",
+        (),
+        {
+            "identity": FakeDeviceIdentity(),
+            "state_store": FakeAgentStateStore({
+                "status": "running",
+                "heartbeat_at": "2027-01-02T07:58:00Z",
+                "cloud_connection_state": "revoked",
+                "cloud_last_error_code": "DEVICE_REVOKED",
+            }),
+        },
+    )()
+    host = LocalProviderConnectorHost(
+        worker_definitions={},
+        canonical_engine_resolver=lambda _provider: "desktop_trading",
+    )
+    try:
+        host.attach_agent_transport(transport)
+        readiness = host.readiness(now=datetime(2027, 1, 2, 8, 0, tzinfo=timezone.utc))
+        assert readiness.control_plane_ready is False
+        assert readiness.agent.cloud_connection_state == "revoked"
+        assert readiness.agent.heartbeat_state == "stale"
+        assert "agent_cloud_revoked" in readiness.issues
+        assert "agent_heartbeat_stale" in readiness.issues
+    finally:
+        host.close()
+
+
+def test_host_rejects_control_plane_adapter_bound_to_a_different_agent_transport():
+    first_transport = type(
+        "FakeAgentTransport",
+        (),
+        {
+            "identity": FakeDeviceIdentity(),
+            "state_store": FakeAgentStateStore({"status": "running"}),
+        },
+    )()
+    second_transport = type(
+        "FakeAgentTransport",
+        (),
+        {
+            "identity": FakeDeviceIdentity(),
+            "state_store": FakeAgentStateStore({"status": "running"}),
+        },
+    )()
+    host = LocalProviderConnectorHost(
+        worker_definitions={},
+        canonical_engine_resolver=lambda _provider: "desktop_trading",
+        agent_control_plane=AgentTransportControlPlaneAdapter(first_transport),
+    )
+    try:
+        with pytest.raises(RuntimeIntegrationError, match="transport_mismatch"):
+            host.attach_agent_transport(second_transport)
+        assert host.agent_executor_binding_state == "detached"
+    finally:
+        host.close()
+
+
+def test_host_detach_is_retryable_after_agent_executor_drain_failure():
+    class RetryAgentPort(FakeAgentExecutorPort):
+        def __init__(self):
+            super().__init__()
+            self.failures_remaining = 1
+
+        def unregister_provider_executor(
+            self, provider_key, executor, *, drain_timeout_seconds=30.0
+        ):
+            if self.failures_remaining:
+                self.failures_remaining -= 1
+                self.calls.append(("unregister_failed", provider_key, drain_timeout_seconds))
+                raise RuntimeError("simulated drain timeout")
+            return super().unregister_provider_executor(
+                provider_key, executor, drain_timeout_seconds=drain_timeout_seconds
+            )
+
+    transport = RetryAgentPort()
+    host = LocalProviderConnectorHost(
+        worker_definitions={},
+        canonical_engine_resolver=lambda _provider: "desktop_trading",
+    )
+    host.agent_provider_executors["mt5"] = lambda command, state: {"success": True}
+    host.attach_agent_transport(transport)
+
+    with pytest.raises(RuntimeIntegrationError, match="drain_failed"):
+        host.detach_agent_transport(drain_timeout_seconds=0.5)
+
+    assert host.agent_executor_binding_state == "attached"
+    assert transport.handlers.get("mt5") is host.agent_provider_executors["mt5"]
+
+    assert host.detach_agent_transport(drain_timeout_seconds=2.0) is True
+    assert host.agent_executor_binding_state == "detached"
+    assert transport.handlers == {}
+    assert host.lifecycle_state == "running"
+    host.close()
+
+
+def test_host_close_remains_retryable_after_worker_runner_close_failure(monkeypatch):
+    transport = FakeAgentExecutorPort()
+    host = LocalProviderConnectorHost(
+        worker_definitions={},
+        canonical_engine_resolver=lambda _provider: "desktop_trading",
+    )
+    host.agent_provider_executors["mt5"] = lambda command, state: {"success": True}
+    host.attach_agent_transport(transport)
+    original_close = host.worker_runner.close
+    calls = {"count": 0}
+
+    def fail_once():
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise RuntimeIntegrationError("simulated_worker_close_failure")
+        original_close()
+
+    monkeypatch.setattr(host.worker_runner, "close", fail_once)
+    with pytest.raises(RuntimeIntegrationError, match="simulated_worker_close_failure"):
+        host.close()
+
+    assert host.lifecycle_state == "degraded"
+    assert transport.handlers == {}
+    assert host.worker_runner._thread.is_alive()
+
+    host.close()
+    assert host.lifecycle_state == "stopped"
+    assert host.worker_runner._thread.is_alive() is False
+
+
+
+def test_host_readiness_is_ready_for_healthy_control_plane_only_host():
+    transport = type(
+        "FakeAgentTransport",
+        (),
+        {
+            "identity": FakeDeviceIdentity(),
+            "state_store": FakeAgentStateStore({
+                "status": "running",
+                "heartbeat_at": "2027-01-02T07:59:30Z",
+                "cloud_connection_state": "connected",
+            }),
+        },
+    )()
+    host = LocalProviderConnectorHost(
+        worker_definitions={},
+        canonical_engine_resolver=lambda _provider: "desktop_trading",
+    )
+    try:
+        host.attach_agent_transport(transport)
+        readiness = host.readiness(
+            now=datetime(2027, 1, 2, 8, 0, tzinfo=timezone.utc)
+        )
+        assert readiness.status == "ready"
+        assert readiness.ready is True
+        assert readiness.control_plane_ready is True
+        assert readiness.provider_execution_ready is False
+        assert readiness.agent_executor_binding_state == "control_plane_only"
+        assert readiness.warnings == ("no_provider_workers_registered",)
+    finally:
+        host.close()
+
+
+def test_host_execution_readiness_stays_blocked_even_with_active_package_trust(tmp_path):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives import serialization
+    from ttl_local_provider_connector.runtime.package_trust import (
+        PackageTrustStore, TrustedSigningKey,
+    )
+
+    key = Ed25519PrivateKey.generate()
+    public_key = key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    trust = PackageTrustStore({
+        "runtime-key": TrustedSigningKey(
+            key_id="runtime-key", public_key=public_key, status="active",
+            allowed_packs=frozenset({"gateway"}),
+        )
+    })
+    host = LocalProviderConnectorHost(
+        worker_definitions={},
+        canonical_engine_resolver=lambda _provider: "desktop_trading",
+        package_trust_store=trust,
+    )
+    try:
+        readiness = host.readiness(
+            now=datetime(2027, 1, 2, 8, 0, tzinfo=timezone.utc)
+        )
+        assert readiness.provider_execution_ready is False
+        assert readiness.package_trust.install_ready is True
+        assert readiness.ready is False
+    finally:
+        host.close()
+
+
+def test_host_close_detaches_agent_before_worker_runner_closes(monkeypatch):
+    events = []
+    transport = FakeAgentExecutorPort()
+    host = LocalProviderConnectorHost(
+        worker_definitions={},
+        canonical_engine_resolver=lambda _provider: "desktop_trading",
+    )
+    host.agent_provider_executors["mt5"] = lambda command, state: {"success": True}
+    original_close = host.worker_runner.close
+
+    def tracked_close():
+        events.append(("worker_close", dict(transport.handlers)))
+        original_close()
+
+    monkeypatch.setattr(host.worker_runner, "close", tracked_close)
+    host.attach_agent_transport(transport)
+    host.close()
+
+    assert events == [("worker_close", {})]
+    assert transport.handlers == {}
+    assert host.lifecycle_state == "stopped"
