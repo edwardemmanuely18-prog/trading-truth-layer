@@ -320,14 +320,26 @@ namespace NinjaTrader.NinjaScript.AddOns
             return difference == 0;
         }
 
+        private static void RejectReparseDirectory(string path)
+        {
+            DirectoryInfo directory = new DirectoryInfo(path);
+            if (!directory.Exists)
+                return;
+            if ((directory.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("bridge_key_directory_unsafe");
+        }
+
         private static string LoadLocalBearerKey()
         {
             string localAppData = Environment.GetFolderPath(
                 Environment.SpecialFolder.LocalApplicationData);
             if (String.IsNullOrWhiteSpace(localAppData))
                 throw new InvalidOperationException("local_app_data_unavailable");
-            string path = Path.Combine(localAppData, "Trading Truth Layer",
-                "Windows Agent", KeyFileName);
+            string rootDirectory = Path.Combine(localAppData, "Trading Truth Layer");
+            string agentDirectory = Path.Combine(rootDirectory, "Windows Agent");
+            RejectReparseDirectory(rootDirectory);
+            RejectReparseDirectory(agentDirectory);
+            string path = Path.Combine(agentDirectory, KeyFileName);
             FileInfo info = new FileInfo(path);
             if (!info.Exists || info.Length <= 0 || info.Length > 8192)
                 throw new FileNotFoundException("bridge_key_not_provisioned");
@@ -534,15 +546,19 @@ namespace NinjaTrader.NinjaScript.AddOns
             return "unknown";
         }
 
-        private static object ReadAccountItem(Account account, AccountItem item, Currency denomination)
+        private static object ReadAccountItem(Account account, string itemName, Currency denomination)
         {
             try
             {
+                // Resolve optional enum values by name so a vendor build that
+                // omits an optional AccountItem can still compile the AddOn.
+                AccountItem item = (AccountItem)Enum.Parse(
+                    typeof(AccountItem), itemName, false);
                 return SafeNumber(account.Get(item, denomination));
             }
             catch
             {
-                // Some brokers do not publish every AccountItem value.
+                // Some brokers/platform builds do not publish every AccountItem.
                 return null;
             }
         }
@@ -575,16 +591,16 @@ namespace NinjaTrader.NinjaScript.AddOns
 
             // Read each native value independently. One unsupported AccountItem
             // must not erase other values that this broker does publish.
-            result["CashValue"] = ReadAccountItem(account, AccountItem.CashValue, denomination);
-            result["NetLiquidation"] = ReadAccountItem(account, AccountItem.NetLiquidation, denomination);
-            result["BuyingPower"] = ReadAccountItem(account, AccountItem.BuyingPower, denomination);
-            result["InitialMargin"] = ReadAccountItem(account, AccountItem.InitialMargin, denomination);
-            result["IntradayMargin"] = ReadAccountItem(account, AccountItem.IntradayMargin, denomination);
-            result["MaintenanceMargin"] = ReadAccountItem(account, AccountItem.MaintenanceMargin, denomination);
-            result["RealizedProfitLoss"] = ReadAccountItem(account, AccountItem.RealizedProfitLoss, denomination);
-            result["UnrealizedProfitLoss"] = ReadAccountItem(account, AccountItem.UnrealizedProfitLoss, denomination);
-            result["GrossRealizedProfitLoss"] = ReadAccountItem(account, AccountItem.GrossRealizedProfitLoss, denomination);
-            result["TotalCashBalance"] = ReadAccountItem(account, AccountItem.TotalCashBalance, denomination);
+            result["CashValue"] = ReadAccountItem(account, "CashValue", denomination);
+            result["NetLiquidation"] = ReadAccountItem(account, "NetLiquidation", denomination);
+            result["BuyingPower"] = ReadAccountItem(account, "BuyingPower", denomination);
+            result["InitialMargin"] = ReadAccountItem(account, "InitialMargin", denomination);
+            result["IntradayMargin"] = ReadAccountItem(account, "IntradayMargin", denomination);
+            result["MaintenanceMargin"] = ReadAccountItem(account, "MaintenanceMargin", denomination);
+            result["RealizedProfitLoss"] = ReadAccountItem(account, "RealizedProfitLoss", denomination);
+            result["UnrealizedProfitLoss"] = ReadAccountItem(account, "UnrealizedProfitLoss", denomination);
+            result["GrossRealizedProfitLoss"] = ReadAccountItem(account, "GrossRealizedProfitLoss", denomination);
+            result["TotalCashBalance"] = ReadAccountItem(account, "TotalCashBalance", denomination);
             return result;
         }
 
