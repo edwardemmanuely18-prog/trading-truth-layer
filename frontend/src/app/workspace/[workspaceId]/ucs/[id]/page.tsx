@@ -15,7 +15,6 @@ import {
 } from "@/lib/api";
 import {
   clearMaterializationRecovery,
-  completedMaterializationProgress,
   createImmediateUcsMaterializationProgress,
   expiredMaterializationLease,
   isRetryableMaterializationStatusError,
@@ -1053,19 +1052,20 @@ export default function InternalClaimViewPage() {
         normalizedStatus === "COMPLETED" ||
         normalizedStatus === "COMPLETED_WITH_WARNINGS"
       ) {
-        // The durable request ledger is authoritative. Keep the terminal
-        // receipt visible at 100% while rehydrating the canonical claim view.
-        const completed = completedMaterializationProgress(
-          status,
-          normalizedStatus === "COMPLETED_WITH_WARNINGS"
-            ? "COMPLETED_WITH_WARNINGS"
-            : "COMPLETED",
-        ) as UCSClaimMaterializationResponse;
-        setMaterializationProgress(completed);
-        setMaterializationError("");
-        persistRecovery(operationId);
-        await refreshAfterAction();
+        // A terminal success is no longer an active progress activity.
+        // Clear the session locator so a refresh cannot resurrect the banner.
+        try {
+          if (typeof window !== "undefined") {
+            clearMaterializationRecovery(window.sessionStorage, storageKey);
+          }
+        } catch {
+          // Session storage may be unavailable; the confirmed UI state still closes.
+        }
         materializationIdempotencyKeyRef.current = null;
+        materializationRecoveryStartedRef.current = null;
+        setMaterializationError("");
+        setMaterializationProgress(null);
+        await refreshAfterAction();
         return;
       }
 

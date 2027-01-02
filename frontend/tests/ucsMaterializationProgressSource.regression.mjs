@@ -68,12 +68,33 @@ assert.match(monitor, /getUcsV2MaterializationStatus\(/,
   "existing durable server status polling must remain");
 assert.match(monitor, /normalizedStatus === "FAILED"/,
   "durable failure handling must remain");
-assert.match(monitor, /completedMaterializationProgress\(\s*status/,
-  "durable success must normalize to the final progress stage");
-assert.match(monitor, /refreshAfterAction\(\)/,
+const terminalSuccessStart = monitor.indexOf(
+  'if (\n        normalizedStatus === "COMPLETED"',
+);
+assert.notEqual(terminalSuccessStart, -1, "durable terminal success branch must exist");
+const terminalSuccessEnd = monitor.indexOf(
+  "\n      setMaterializationProgress(status);",
+  terminalSuccessStart,
+);
+assert.notEqual(terminalSuccessEnd, -1, "terminal success branch must end before active progress updates");
+const terminalSuccess = monitor.slice(terminalSuccessStart, terminalSuccessEnd);
+assert.match(terminalSuccess, /clearMaterializationRecovery\(window\.sessionStorage, storageKey\)/,
+  "terminal success must clear the session recovery locator");
+assert.match(terminalSuccess, /setMaterializationProgress\(null\)/,
+  "terminal success must dismiss the visible materialization banner");
+assert.match(terminalSuccess, /materializationRecoveryStartedRef\.current = null/,
+  "terminal success must release its refresh-recovery marker");
+assert.doesNotMatch(terminalSuccess, /persistRecovery\(operationId\)/,
+  "terminal success must not persist a completed banner for the next refresh");
+assert(
+  terminalSuccess.indexOf("setMaterializationProgress(null)") <
+    terminalSuccess.indexOf("await refreshAfterAction()"),
+  "the banner must disappear as soon as durable completion is confirmed",
+);
+assert.match(terminalSuccess, /refreshAfterAction\(\)/,
   "the canonical claim view must refresh after durable success");
-assert.match(monitor, /persistRecovery\(operationId\)/,
-  "the successful terminal receipt remains recoverable after refresh");
+assert.match(page, /\{materializationProgress \? \(\s*<MaterializationProgressPanel/,
+  "the materialization progress panel must be controlled by the clearable progress state");
 
 assert.match(recoveryEffect, /readMaterializationRecovery\(window\.sessionStorage, storageKey\)/,
   "the page must restore the session-scoped operation locator");
@@ -106,6 +127,6 @@ assert.match(helper, /export function completedMaterializationProgress</,
 console.log("PASS  materialization progress is painted before the POST and duplicate clicks are blocked");
 console.log("PASS  accepted request identity survives refresh without storing claim or snapshot payloads");
 console.log("PASS  refresh recovery reuses the same idempotency key and operation ID");
-console.log("PASS  durable success restores 100 percent / stage 13 and refreshes canonical claim state");
+console.log("PASS  durable success dismisses the progress banner, clears refresh recovery and refreshes canonical claim state");
 console.log("PASS  active/expired leases and retryable transport failures retain bounded recovery behavior");
 console.log("PASS  large Plane B hydration is deferred during operation recovery");
