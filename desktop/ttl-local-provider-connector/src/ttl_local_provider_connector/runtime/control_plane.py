@@ -284,6 +284,9 @@ class AgentTransportControlPlaneAdapter(AgentControlPlaneAdapter):
             heartbeat_stale_after_seconds=heartbeat_stale_after_seconds,
         )
 
+    def is_bound_to(self, agent_transport: Any) -> bool:
+        return self._agent_transport_ref() is agent_transport
+
     def snapshot(self, *, now: datetime | None = None) -> AgentControlPlaneSnapshot:
         agent_transport = self._agent_transport_ref()
         if agent_transport is None:
