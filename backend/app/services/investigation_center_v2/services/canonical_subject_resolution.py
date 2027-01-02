@@ -8,8 +8,9 @@ TTL's existing owning domains and leaves unsupported/unavailable types PENDING.
 
 from datetime import datetime, timezone
 from typing import Any, Mapping
+from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 
 
 class CanonicalSubjectResolutionError(ValueError):
@@ -137,6 +138,192 @@ def _verify_exact_claim(
         "claim_hash": row.get("claim_hash"),
         "snapshot_generated_at": row["generated_at"].isoformat() if row.get("generated_at") else None,
     }
+
+
+def _verify_related_ptl_subjects(
+    db,
+    *,
+    workspace_id: int,
+    iec_institutional_profile_id: str,
+    related_subject_ids: Any,
+) -> list[dict[str, Any]]:
+    """Verify institution-related Fund/Strategy subjects through PTL's own registry.
+
+    Only non-archived canonical PTL subjects with a current, effective-dated
+    relationship to the PTL Institution linked to this exact IEC profile qualify.
+    The read is workspace-scoped and does not create or mutate PTL records.
+    """
+    if related_subject_ids is None:
+        return []
+    if not isinstance(related_subject_ids, list) or len(related_subject_ids) > 50:
+        raise CanonicalSubjectResolutionError(
+            "Related PTL subjects must be a list containing no more than 50 identifiers."
+        )
+    if not related_subject_ids:
+        return []
+
+    parsed_ids: list[UUID] = []
+    for raw_id in related_subject_ids:
+        try:
+            parsed_ids.append(UUID(str(raw_id)))
+        except (TypeError, ValueError, AttributeError) as exc:
+            raise CanonicalSubjectResolutionError(
+                "Every related Fund or Strategy must use its exact canonical PTL subject identifier."
+            ) from exc
+    if len(set(parsed_ids)) != len(parsed_ids):
+        raise CanonicalSubjectResolutionError("Related PTL subject identifiers must be unique.")
+
+    institution = db.execute(
+        text("""
+            SELECT subject_id
+            FROM ttl_ptl_subjects_v2
+            WHERE workspace_id=:workspace_id
+              AND iec_institutional_profile_id=:profile_id
+              AND subject_type='INSTITUTION'
+              AND profile_status <> 'ARCHIVED'
+            LIMIT 1
+        """),
+        {
+            "workspace_id": int(workspace_id),
+            "profile_id": str(iec_institutional_profile_id),
+        },
+    ).mappings().first()
+    if institution is None:
+        raise CanonicalSubjectResolutionError(
+            "Related PTL Funds or Strategies can only be selected after this IEC institution is linked to a PTL Institution subject."
+        )
+    ptl_institution_id = UUID(str(institution["subject_id"]))
+    as_of = datetime.now(timezone.utc).date()
+
+    selected_subjects = db.execute(
+        text("""
+            SELECT subject_id, subject_type, display_name, profile_status
+            FROM ttl_ptl_subjects_v2
+            WHERE workspace_id=:workspace_id
+              AND subject_id IN :related_ids
+              AND subject_type IN ('FUND', 'STRATEGY')
+              AND profile_status <> 'ARCHIVED'
+        """).bindparams(bindparam("related_ids", expanding=True)),
+        {
+            "workspace_id": int(workspace_id),
+            "related_ids": parsed_ids,
+        },
+    ).mappings().all()
+    subjects_by_id = {UUID(str(row["subject_id"])): row for row in selected_subjects}
+    missing = [str(item) for item in parsed_ids if item not in subjects_by_id]
+    if missing:
+        raise CanonicalSubjectResolutionError(
+            "One or more selected related subjects are missing, archived, outside this workspace, or are not PTL Funds/Strategies: "
+            + ", ".join(missing)
+        )
+
+    relationship_rows = db.execute(
+        text("""
+            SELECT r.target_subject_id, r.relationship_type, r.source_subject_id
+            FROM ttl_ptl_subject_relationships_v2 r
+            WHERE r.workspace_id=:workspace_id
+              AND r.effective_from <= :as_of
+              AND (r.effective_to IS NULL OR r.effective_to >= :as_of)
+              AND (
+                  (
+                      r.source_subject_id=:institution_subject_id
+                      AND r.target_subject_id IN :related_ids
+                      AND (
+                          (
+                              r.relationship_type='INSTITUTION_MANAGES_FUND'
+                              AND EXISTS (
+                                  SELECT 1 FROM ttl_ptl_subjects_v2 direct_fund
+                                  WHERE direct_fund.workspace_id=:workspace_id
+                                    AND direct_fund.subject_id=r.target_subject_id
+                                    AND direct_fund.subject_type='FUND'
+                                    AND direct_fund.profile_status <> 'ARCHIVED'
+                              )
+                          )
+                          OR
+                          (
+                              r.relationship_type='INSTITUTION_MANAGES_STRATEGY'
+                              AND EXISTS (
+                                  SELECT 1 FROM ttl_ptl_subjects_v2 direct_strategy
+                                  WHERE direct_strategy.workspace_id=:workspace_id
+                                    AND direct_strategy.subject_id=r.target_subject_id
+                                    AND direct_strategy.subject_type='STRATEGY'
+                                    AND direct_strategy.profile_status <> 'ARCHIVED'
+                              )
+                          )
+                      )
+                  )
+                  OR
+                  (
+                      r.relationship_type='FUND_HAS_STRATEGY'
+                      AND r.target_subject_id IN :related_ids
+                      AND EXISTS (
+                          SELECT 1 FROM ttl_ptl_subjects_v2 linked_strategy
+                          WHERE linked_strategy.workspace_id=:workspace_id
+                            AND linked_strategy.subject_id=r.target_subject_id
+                            AND linked_strategy.subject_type='STRATEGY'
+                            AND linked_strategy.profile_status <> 'ARCHIVED'
+                      )
+                      AND r.source_subject_id IN (
+                          SELECT managed_fund.target_subject_id
+                          FROM ttl_ptl_subject_relationships_v2 managed_fund
+                          WHERE managed_fund.workspace_id=:workspace_id
+                            AND managed_fund.source_subject_id=:institution_subject_id
+                            AND managed_fund.relationship_type='INSTITUTION_MANAGES_FUND'
+                            AND managed_fund.effective_from <= :as_of
+                            AND (managed_fund.effective_to IS NULL OR managed_fund.effective_to >= :as_of)
+                            AND EXISTS (
+                                SELECT 1
+                                FROM ttl_ptl_subjects_v2 managed_fund_subject
+                                WHERE managed_fund_subject.workspace_id=:workspace_id
+                                  AND managed_fund_subject.subject_id=managed_fund.target_subject_id
+                                  AND managed_fund_subject.subject_type='FUND'
+                                  AND managed_fund_subject.profile_status <> 'ARCHIVED'
+                            )
+                      )
+                  )
+              )
+            ORDER BY
+                r.target_subject_id,
+                CASE r.relationship_type
+                    WHEN 'INSTITUTION_MANAGES_STRATEGY' THEN 0
+                    WHEN 'INSTITUTION_MANAGES_FUND' THEN 0
+                    ELSE 1
+                END,
+                r.effective_from DESC,
+                r.source_subject_id
+        """).bindparams(bindparam("related_ids", expanding=True)),
+        {
+            "workspace_id": int(workspace_id),
+            "institution_subject_id": ptl_institution_id,
+            "related_ids": parsed_ids,
+            "as_of": as_of,
+        },
+    ).mappings().all()
+    relationship_by_target: dict[UUID, dict[str, Any]] = {}
+    for row in relationship_rows:
+        target_id = UUID(str(row["target_subject_id"]))
+        relationship_by_target.setdefault(target_id, {
+            "relationship_type": str(row["relationship_type"]),
+            "relationship_source_subject_id": str(row["source_subject_id"]),
+        })
+
+    unrelated = [str(item) for item in parsed_ids if item not in relationship_by_target]
+    if unrelated:
+        raise CanonicalSubjectResolutionError(
+            "Every selected Fund or Strategy must have a current PTL relationship to the selected Institution: "
+            + ", ".join(unrelated)
+        )
+
+    return [
+        {
+            "id": str(subject_id),
+            "type": str(subjects_by_id[subject_id]["subject_type"]),
+            "display_name": str(subjects_by_id[subject_id]["display_name"]),
+            "profile_status": str(subjects_by_id[subject_id]["profile_status"]),
+            **relationship_by_target[subject_id],
+        }
+        for subject_id in parsed_ids
+    ]
 
 
 def resolve_intake_subject_reference(
@@ -331,16 +518,28 @@ def resolve_intake_subject_reference(
             {"workspace_id": int(workspace_id), "profile_id": candidate_id},
         ).mappings().first()
         if profile is None:
+            pending_institution = {**base, "candidate_id": candidate_id}
+            if "related_subject_ids" in subject_reference:
+                # Retain unverified selections as candidates so a later owner
+                # resolution can validate them; never represent them as IDs
+                # of verified relationships while the Institution is pending.
+                pending_institution["related_subject_ids"] = list(subject_reference["related_subject_ids"])
             return {
-                **base,
-                "candidate_id": candidate_id,
+                **pending_institution,
                 "resolution": {
                     "status": "PENDING",
                     "owner_domain": "IEC_INSTITUTIONAL_PROFILE",
                     "reason": "The selected institutional profile does not exist in this workspace.",
                 },
             }, "PENDING"
-        return {
+        related_ids = subject_reference.get("related_subject_ids")
+        verified_related_subjects = _verify_related_ptl_subjects(
+            db,
+            workspace_id=workspace_id,
+            iec_institutional_profile_id=str(profile["institutional_profile_id"]),
+            related_subject_ids=related_ids,
+        )
+        resolved_institution = {
             "type": "INSTITUTION",
             "id": str(profile["institutional_profile_id"]),
             "reported_label": reported_label,
@@ -353,7 +552,11 @@ def resolve_intake_subject_reference(
                 "jurisdiction": profile.get("jurisdiction"),
                 "operating_model": profile.get("operating_model"),
             },
-        }, "RESOLVED"
+        }
+        if related_ids is not None:
+            resolved_institution["related_subject_ids"] = [item["id"] for item in verified_related_subjects]
+            resolved_institution["related_subjects"] = verified_related_subjects
+        return resolved_institution, "RESOLVED"
 
     # The optional claim reference was independently verified above. It does
     # not resolve an unsupported primary subject type.
