@@ -42,7 +42,13 @@ def _provider_message_id(response: Any) -> str | None:
     return safe_value or None
 
 
-def send_email(\n    to_email: str,\n    subject: str,\n    html_body: str,\n    *,\n    tags: list[dict[str, str]] | None = None,\n) -> EmailDeliveryResult:
+def send_email(
+    to_email: str,
+    subject: str,
+    html_body: str,
+    *,
+    tags: list[dict[str, str]] | None = None,
+) -> EmailDeliveryResult:
     if not _RESEND_API_KEY:
         logger.error("Email delivery unavailable (provider=resend, reason=api_key_missing)")
         return EmailDeliveryResult(accepted=False, error_type="api_key_missing")
