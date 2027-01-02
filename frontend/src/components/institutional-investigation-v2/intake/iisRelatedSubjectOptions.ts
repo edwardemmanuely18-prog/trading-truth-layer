@@ -58,13 +58,13 @@ export function buildIISRelatedPTLSubjectOptions(
     return [];
   }
 
-  const subjectsById = new Map(
+  const subjectsById = new Map<string, IISRelatedPTLSubject>(
     graph.subjects
       .filter((subject) =>
         subject.workspace_id === institution.workspace_id
         && subject.profile_status !== "ARCHIVED",
       )
-      .map((subject) => [subject.subject_id, subject]),
+      .map((subject): [string, IISRelatedPTLSubject] => [subject.subject_id, subject]),
   );
   const currentRelationships = graph.items.filter((relationship) =>
     relationship.workspace_id === institution.workspace_id
