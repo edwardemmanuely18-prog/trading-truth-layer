@@ -4188,7 +4188,11 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
         "INSTITUTIONAL_CLAIM_REPORT",
         "ALLOCATOR_DUE_DILIGENCE_REPORT",
     }
-    proof_verification_id: UUID | None = uuid4() if proof_eligible_type and integrity_runtime is not None else None
+    proof_verification_id: UUID | None = (
+        uuid4()
+        if proof_eligible_type and integrity_runtime is not None and _public_verification_enabled()
+        else None
+    )
     stored_key: str | None = None
     commit_state: dict[str, bool] = {'attempted': False}
     integrity_link: dict[str, Any] | None = None
