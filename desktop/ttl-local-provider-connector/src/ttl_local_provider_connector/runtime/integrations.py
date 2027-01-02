@@ -655,14 +655,19 @@ class AgentProviderExecutorBinding:
                     "agent_executor_binding_attach_failed"
                 ) from exc
 
-    def _detach_locked(self) -> None:
+    def _detach_locked(self, drain_timeout_seconds: float | None = None) -> None:
+        timeout = (
+            self._drain_timeout_seconds
+            if drain_timeout_seconds is None
+            else float(drain_timeout_seconds)
+        )
         while self._registered:
             provider_key, executor = self._registered[-1]
             try:
                 detached = self._transport.unregister_provider_executor(
                     provider_key,
                     executor,
-                    drain_timeout_seconds=self._drain_timeout_seconds,
+                    drain_timeout_seconds=timeout,
                 )
             except Exception as exc:
                 raise RuntimeIntegrationError(
@@ -675,11 +680,17 @@ class AgentProviderExecutorBinding:
             self._registered.pop()
         self._closed = True
 
-    def close(self) -> None:
+    def close(self, *, drain_timeout_seconds: float | None = None) -> None:
+        if drain_timeout_seconds is not None and (
+            isinstance(drain_timeout_seconds, bool)
+            or not isinstance(drain_timeout_seconds, (int, float))
+            or not 0.1 <= float(drain_timeout_seconds) <= 180.0
+        ):
+            raise RuntimeIntegrationError("agent_executor_drain_timeout_invalid")
         with self._lock:
             if self._closed:
                 return
-            self._detach_locked()
+            self._detach_locked(drain_timeout_seconds)
 
 
 class LocalProviderConnectorHost:
@@ -842,12 +853,9 @@ class LocalProviderConnectorHost:
             if self._lifecycle_state == "stopped":
                 return True
             if self._agent_executor_binding is not None:
-                if drain_timeout_seconds is None:
-                    self._agent_executor_binding.close()
-                else:
-                    # The binding's timeout is immutable for this registration;
-                    # retry its configured bounded drain policy.
-                    self._agent_executor_binding.close()
+                self._agent_executor_binding.close(
+                    drain_timeout_seconds=drain_timeout_seconds
+                )
                 self._agent_executor_binding = None
             if clear_control_plane:
                 self.agent_control_plane = None
