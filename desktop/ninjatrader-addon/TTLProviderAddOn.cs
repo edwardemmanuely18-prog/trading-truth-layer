@@ -643,7 +643,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 { "filled", SafeNumber(GetProperty(item, "Filled")) },
                 { "average_price", SafeNumber(GetProperty(item, "AveragePrice")) },
                 { "average_fill_price", SafeNumber(GetProperty(item, "AverageFillPrice")) },
-                { "unrealized_pnl", SafeNumber(GetZeroArgumentMethod(item, "GetUnrealizedProfitLoss")) },
+                { "unrealized_pnl", SafeNumber(GetUnrealizedProfitLoss(item)) },
                 { "price", SafeNumber(GetProperty(item, "Price")) },
                 { "limit_price", SafeNumber(GetProperty(item, "LimitPrice")) },
                 { "stop_price", SafeNumber(GetProperty(item, "StopPrice")) },
@@ -708,24 +708,37 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
         }
 
-        private static object GetZeroArgumentMethod(object target, string method)
+        private static object GetUnrealizedProfitLoss(object target)
         {
             if (target == null)
                 return null;
             try
             {
-                MethodInfo info = target.GetType().GetMethod(
-                    method,
-                    BindingFlags.Public | BindingFlags.Instance,
-                    null,
-                    Type.EmptyTypes,
-                    null);
-                return info == null ? null : info.Invoke(target, null);
+                // PositionAccount exposes GetUnrealizedProfitLoss(PerformanceUnit,
+                // optional price). Use NinjaTrader's current market-price default.
+                MethodInfo[] methods = target.GetType().GetMethods(
+                    BindingFlags.Public | BindingFlags.Instance);
+                foreach (MethodInfo method in methods)
+                {
+                    if (!String.Equals(method.Name, "GetUnrealizedProfitLoss",
+                        StringComparison.Ordinal))
+                        continue;
+                    ParameterInfo[] parameters = method.GetParameters();
+                    if (parameters.Length == 1 &&
+                        parameters[0].ParameterType == typeof(PerformanceUnit))
+                        return method.Invoke(target, new object[] { PerformanceUnit.Currency });
+                    if (parameters.Length == 2 &&
+                        parameters[0].ParameterType == typeof(PerformanceUnit) &&
+                        parameters[1].IsOptional)
+                        return method.Invoke(target,
+                            new object[] { PerformanceUnit.Currency, Type.Missing });
+                }
             }
             catch
             {
                 return null;
             }
+            return null;
         }
 
         private static string SafeString(object value)
