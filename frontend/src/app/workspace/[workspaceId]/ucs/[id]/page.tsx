@@ -1177,6 +1177,8 @@ export default function InternalClaimViewPage() {
       window.requestAnimationFrame(callback),
     );
 
+    let requestAccepted = false;
+    let requestStorageKey = storageKey;
     try {
       const idempotencyKey =
         materializationIdempotencyKeyRef.current ?? globalThis.crypto.randomUUID();
@@ -1210,6 +1212,7 @@ export default function InternalClaimViewPage() {
         true,
         idempotencyKey,
       );
+      requestAccepted = true;
 
       setMaterializationProgress({
         ...optimisticProgress,
@@ -1235,6 +1238,17 @@ export default function InternalClaimViewPage() {
       const message =
         error instanceof Error ? error.message : String(error);
       setMaterializationError(message);
+      if (!requestAccepted && !isRetryableMaterializationStatusError(error)) {
+        // Validation/authorization failures before durable acceptance do not
+        // represent a recoverable operation. Remove only this tab's locator;
+        // never touch the durable request, claim, revision, or snapshot.
+        try {
+          clearMaterializationRecovery(window.sessionStorage, requestStorageKey);
+        } catch {
+          // Storage may be unavailable.
+        }
+        materializationIdempotencyKeyRef.current = null;
+      }
       if (isRetryableMaterializationStatusError(error)) {
         setMaterializationProgress((current) =>
           current
