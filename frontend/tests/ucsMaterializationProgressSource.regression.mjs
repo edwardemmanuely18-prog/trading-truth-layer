@@ -87,9 +87,11 @@ assert.match(terminalSuccess, /materializationRecoveryStartedRef\.current = null
 assert.doesNotMatch(terminalSuccess, /persistRecovery\(operationId\)/,
   "terminal success must not persist a completed banner for the next refresh");
 assert(
-  terminalSuccess.indexOf("setMaterializationProgress(null)") <
-    terminalSuccess.indexOf("const refreshed = refreshAfterAction(true)"),
-  "the banner must disappear as soon as durable completion is confirmed",
+  terminalSuccess.indexOf("completedMaterializationProgress(status, normalizedStatus)") <
+    terminalSuccess.indexOf("const refreshed = refreshAfterAction(true)") &&
+  terminalSuccess.indexOf("const refreshed = refreshAfterAction(true)") <
+    terminalSuccess.indexOf("setMaterializationProgress(null)"),
+  "terminal 100 percent must render while the full refresh runs, then dismiss",
 );
 assert.match(terminalSuccess, /refreshAfterAction\(true\)/,
   "the completed canonical claim view must verify Plane B after durable success");
