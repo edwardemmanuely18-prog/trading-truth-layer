@@ -13,6 +13,7 @@ import hashlib
 import os
 import re
 import signal
+import stat
 import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -83,6 +84,16 @@ def _create_worker_containment():
         return WindowsJobObject()
     except Exception as exc:
         raise WorkerExecutionError("worker_job_object_unavailable") from exc
+
+
+def _is_reparse_or_symlink(path: Path) -> bool:
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError:
+        return False
+    if stat.S_ISLNK(metadata.st_mode):
+        return True
+    return bool(getattr(metadata, "st_file_attributes", 0) & 0x0400)
 
 
 def _sha256_file(path: Path) -> str:
@@ -472,13 +483,13 @@ class WorkerProcessHost:
     def _verify_artifacts(self, definition: WorkerLaunchSpec) -> tuple[Path, Path, Path]:
         try:
             package_root = definition.package_root.resolve(strict=True)
-            if not package_root.is_dir() or definition.package_root.is_symlink():
+            if not package_root.is_dir() or _is_reparse_or_symlink(definition.package_root):
                 raise WorkerExecutionError("worker_package_root_invalid")
             _verify_package_for_launch(
                 package_root, definition.provider_id, self._package_trust_store
             )
 
-            if definition.runtime_executable.is_symlink():
+            if _is_reparse_or_symlink(definition.runtime_executable):
                 raise WorkerExecutionError("worker_runtime_symlink_rejected")
             executable = definition.runtime_executable.resolve(strict=True)
             if (
@@ -492,7 +503,7 @@ class WorkerProcessHost:
             cursor = package_root
             for part in Path(definition.entrypoint).parts:
                 cursor = cursor / part
-                if cursor.is_symlink():
+                if _is_reparse_or_symlink(cursor):
                     raise WorkerExecutionError("worker_entrypoint_symlink_rejected")
             entrypoint = candidate.resolve(strict=True)
             if (
