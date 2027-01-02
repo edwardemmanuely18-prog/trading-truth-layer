@@ -725,31 +725,20 @@ namespace NinjaTrader.NinjaScript.AddOns
                 return null;
             try
             {
-                // PositionAccount exposes GetUnrealizedProfitLoss(PerformanceUnit,
-                // optional price). Use NinjaTrader's current market-price default.
-                MethodInfo[] methods = target.GetType().GetMethods(
-                    BindingFlags.Public | BindingFlags.Instance);
-                foreach (MethodInfo method in methods)
-                {
-                    if (!String.Equals(method.Name, "GetUnrealizedProfitLoss",
-                        StringComparison.Ordinal))
-                        continue;
-                    ParameterInfo[] parameters = method.GetParameters();
-                    if (parameters.Length == 1 &&
-                        parameters[0].ParameterType == typeof(PerformanceUnit))
-                        return method.Invoke(target, new object[] { PerformanceUnit.Currency });
-                    if (parameters.Length == 2 &&
-                        parameters[0].ParameterType == typeof(PerformanceUnit) &&
-                        parameters[1].IsOptional)
-                        return method.Invoke(target,
-                            new object[] { PerformanceUnit.Currency, Type.Missing });
-                }
+                // NinjaTrader documents PositionAccount.GetUnrealizedProfitLoss()
+                // as a zero-argument accessor for the account position's PnL.
+                MethodInfo info = target.GetType().GetMethod(
+                    "GetUnrealizedProfitLoss",
+                    BindingFlags.Public | BindingFlags.Instance,
+                    null,
+                    Type.EmptyTypes,
+                    null);
+                return info == null ? null : info.Invoke(target, null);
             }
             catch
             {
                 return null;
             }
-            return null;
         }
 
         private static string SafeString(object value)
