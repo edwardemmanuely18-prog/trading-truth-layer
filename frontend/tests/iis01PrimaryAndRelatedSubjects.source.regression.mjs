@@ -40,4 +40,4 @@ assert.match(resolver, /INSTITUTION_MANAGES_STRATEGY/);
 assert.match(resolver, /FUND_HAS_STRATEGY/);
 assert.match(resolver, /profile_status <> 'ARCHIVED'/);
 
-console.log("IIS primary / related subject source regression: 19 assertions PASS");
+console.log("IIS primary / related subject source regression: 18 assertions PASS");
