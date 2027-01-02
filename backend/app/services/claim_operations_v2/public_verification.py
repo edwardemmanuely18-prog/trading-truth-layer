@@ -26,6 +26,7 @@ from qrcode.constants import ERROR_CORRECT_H
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.rls_context import set_rls_public_verification_context
 from .models import CanonicalClaim, ClaimStateSnapshot, ClaimLifecycle
 from .claim_service import ClaimOperationsService
@@ -108,8 +109,14 @@ class PublicClaimVerificationService:
         ).strip().lower()
 
         if environment in {"production", "prod"}:
-            return "https://tradingtruthlayer.com"
+            configured_frontend = str(getattr(settings, "FRONTEND_BASE_URL", "") or "").strip()
+            if configured_frontend:
+                return configured_frontend.rstrip("/")
+            return "https://www.tradingtruthlayer.com"
 
+        configured_frontend = str(getattr(settings, "FRONTEND_BASE_URL", "") or "").strip()
+        if configured_frontend.startswith("https://"):
+            return configured_frontend.rstrip("/")
         return "http://localhost:3001"
 
     @classmethod
