@@ -19,6 +19,8 @@ It only exposes registered V2 evidence to API consumers.
 
 from __future__ import annotations
 
+import inspect
+
 from datetime import datetime, timezone
 from math import ceil
 from time import perf_counter
