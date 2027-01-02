@@ -520,9 +520,6 @@ def set_rls_authorized_public_verification_context(
     locator. It does not authorize access by itself; the caller must already
     have passed the workspace and PTL artifact-read policy.
     """
-    if _ACTIVE_WORKSPACE_RLS_SCOPE.get() is not None:
-        raise RuntimeError("AUTHORIZED_PUBLIC_VERIFICATION_SCOPE_CANNOT_OVERLAP_ACTIVE_REPOSITORY_SCOPE")
-
     values = context_values(session)
     expected_workspace_id = _positive_id(workspace_id, "workspace_id")
     if not values.get("user_id"):
