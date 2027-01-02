@@ -50,6 +50,21 @@ _MAX_STDERR_BYTES = 64 * 1024
 _STDERR_DRAIN_CHUNK = 4096
 
 
+def _create_worker_containment():
+    """Return an OS-enforced containment handle or fail closed.
+
+    Tests replace this private factory with an explicit process-only fixture;
+    application callers have no public unsafe-worker switch.
+    """
+    if os.name != "nt":
+        raise WorkerExecutionError("worker_os_sandbox_unavailable")
+    try:
+        from ttl_local_provider_connector.platform.windows_job import WindowsJobObject
+        return WindowsJobObject()
+    except Exception as exc:
+        raise WorkerExecutionError("worker_job_object_unavailable") from exc
+
+
 def _sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -168,7 +183,6 @@ class WorkerProcessHost:
         *,
         max_concurrency: int = 4,
         max_queued_requests: int | None = None,
-        allow_unsafe_test_workers: bool = False,
     ) -> None:
         if isinstance(max_concurrency, bool) or not 1 <= max_concurrency <= 16:
             raise ValueError("Worker host concurrency must be between 1 and 16.")
@@ -191,7 +205,6 @@ class WorkerProcessHost:
         self._lifecycle_lock = asyncio.Lock()
         self._processes: set[asyncio.subprocess.Process] = set()
         self._jobs: dict[asyncio.subprocess.Process, object] = {}
-        self._allow_unsafe_test_workers = bool(allow_unsafe_test_workers)
         self._closed = False
         self._queued = 0
         self._succeeded = 0
@@ -308,24 +321,17 @@ class WorkerProcessHost:
         ]
         environment = self._build_environment(definition)
 
-        if os.name != "nt" and not self._allow_unsafe_test_workers:
-            raise WorkerExecutionError("worker_os_sandbox_unavailable")
-
-        job = None
+        # This private factory fails closed on platforms without an approved
+        # OS containment backend. Tests replace it with process-only fixtures.
+        job = _create_worker_containment()
         process = None
         creation_options: dict[str, object] = {}
         if os.name == "nt":
-            try:
-                from ttl_local_provider_connector.platform.windows_job import WindowsJobObject
-                job = WindowsJobObject()
-            except Exception as exc:
-                raise WorkerExecutionError("worker_job_object_unavailable") from exc
-            creation_options["creationflags"] = (
-                subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_SUSPENDED
-            )
+            creation_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+            if job is not None:
+                creation_options["creationflags"] |= subprocess.CREATE_SUSPENDED
         else:
-            # Only enabled by explicit test fixtures. Production never treats a
-            # POSIX process group as an OS security sandbox.
+            # Not a sandbox; tests only can replace the fail-closed factory.
             creation_options["start_new_session"] = True
 
         try:
