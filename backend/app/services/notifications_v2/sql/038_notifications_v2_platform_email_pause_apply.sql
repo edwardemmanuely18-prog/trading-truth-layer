@@ -229,7 +229,7 @@ BEGIN
     END IF;
     RETURN QUERY SELECT 'CREATED'::text, v_notification_id, v_email_delivery_id;
 END;
-$function$
+$function$;
 
 
 -- A worker started later is unable to claim workspace email while the pause is active.
@@ -366,7 +366,7 @@ BEGIN
     END LOOP;
     RETURN;
 END;
-$function$
+$function$;
 
 
 COMMIT;
