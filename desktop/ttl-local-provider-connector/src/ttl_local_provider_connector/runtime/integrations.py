@@ -766,11 +766,11 @@ class LocalProviderConnectorHost:
     @property
     def agent_executor_binding_state(self) -> str:
         with self._lifecycle_lock:
-            if self._agent_executor_binding is None:
-                return "detached"
-            if self._agent_executor_binding.drained:
-                return "detached"
-            return "attached"
+            if self._agent_executor_binding is not None and not self._agent_executor_binding.drained:
+                return "attached"
+            if self._agent_transport_ref is not None and self._agent_transport_ref() is not None:
+                return "control_plane_only"
+            return "detached"
 
     def attach_agent_transport(
         self,
@@ -860,6 +860,8 @@ class LocalProviderConnectorHost:
             if clear_control_plane:
                 self.agent_control_plane = None
                 self._agent_transport_ref = None
+            if clear_control_plane and self._lifecycle_state == "degraded" and not self._closed:
+                self._lifecycle_state = "running"
             return True
 
     @classmethod
