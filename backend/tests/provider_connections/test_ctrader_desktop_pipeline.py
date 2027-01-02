@@ -768,6 +768,12 @@ def test_ctrader_native_order_surface_merges_historical_and_reconcile_rows_once_
         fromTimestamp = None
         toTimestamp = None
 
+    class DealListRequest:
+        ctidTraderAccountId = None
+        fromTimestamp = None
+        toTimestamp = None
+        maxRows = None
+
     def provider_order(order_id, *, status, executed_native):
         return SimpleNamespace(
             orderId=order_id,
@@ -804,9 +810,14 @@ def test_ctrader_native_order_surface_merges_historical_and_reconcile_rows_once_
     native = _CTraderOpenApiClient.__new__(_CTraderOpenApiClient)
     native.ProtoOAReconcileReq = ReconcileRequest
     native.ProtoOAOrderListReq = OrderListRequest
+    native.ProtoOADealListReq = DealListRequest
     native._selected_account = {"account_id": "48298956"}
     native._history_orders_cache = None
     native._history_query_bounds_cache = None
+    native._history_deals_cache = None
+    native._history_deal_query_bounds_cache = None
+    native._historical_query_max_windows = 256
+    native._historical_request_min_interval_seconds = 0
     native._symbol_name = lambda symbol_id: "EURUSD" if symbol_id == 1 else None
 
     history_calls = []
@@ -818,7 +829,9 @@ def test_ctrader_native_order_surface_merges_historical_and_reconcile_rows_once_
             return SimpleNamespace(position=[], order=[current_order_1])
         if isinstance(request, OrderListRequest):
             history_calls.append(request)
-            return SimpleNamespace(order=[historical_order_1, historical_order_2])
+            return SimpleNamespace(order=[historical_order_1, historical_order_2], hasMore=False)
+        if isinstance(request, DealListRequest):
+            return SimpleNamespace(deal=[], hasMore=False)
         raise AssertionError(f"Unexpected cTrader request: {type(request).__name__}")
 
     native._send = send
@@ -839,6 +852,8 @@ def test_ctrader_native_order_surface_merges_historical_and_reconcile_rows_once_
     history = native.history()
     assert history["records"] == [historical_order_1, historical_order_2]
     assert history["query_interval_basis"] == "PROVIDER_QUERY_INTERVAL"
+    assert history["source_collection_completeness"]["ORDER"]["query_complete"] is True
+    assert history["source_collection_completeness"]["DEAL"]["query_complete"] is True
     assert len(history_calls) == 1
     assert len(reconcile_calls) == 1
 
@@ -883,3 +898,112 @@ def test_ctrader_native_order_history_cache_does_not_duplicate_current_order_ids
 
     orders = native.orders()
     assert orders == [{"order_id": "1", "observation_source": "CURRENT_RECONCILE"}]
+
+
+def test_ctrader_historical_records_split_has_more_windows_and_deduplicate_native_ids():
+    class HistoricalRequest:
+        ctidTraderAccountId = None
+        fromTimestamp = None
+        toTimestamp = None
+        maxRows = None
+
+    native = _CTraderOpenApiClient.__new__(_CTraderOpenApiClient)
+    native._selected_account = {"account_id": "48298956"}
+    native._historical_query_max_windows = 32
+    native._historical_request_min_interval_seconds = 0
+    native._historical_request_lock = __import__("threading").RLock()
+    native._last_historical_request_monotonic = None
+
+    calls = []
+
+    def send_historical(request):
+        calls.append((request.fromTimestamp, request.toTimestamp))
+        if request.fromTimestamp == 0 and request.toTimestamp == 3:
+            return SimpleNamespace(
+                deal=[SimpleNamespace(dealId=999, marker="truncated-parent")],
+                hasMore=True,
+            )
+        if request.fromTimestamp == 0 and request.toTimestamp == 1:
+            return SimpleNamespace(
+                deal=[SimpleNamespace(dealId=1, marker="left-1")],
+                hasMore=False,
+            )
+        if request.fromTimestamp == 2 and request.toTimestamp == 3:
+            return SimpleNamespace(
+                deal=[
+                    SimpleNamespace(dealId=1, marker="duplicate-latest"),
+                    SimpleNamespace(dealId=2, marker="right-2"),
+                ],
+                hasMore=False,
+            )
+        raise AssertionError(f"Unexpected range {(request.fromTimestamp, request.toTimestamp)}")
+
+    native._send_historical_request = send_historical
+    records, bounds = native._fetch_partitioned_historical_records(
+        request_type=HistoricalRequest,
+        response_field="deal",
+        identifier_field="dealId",
+        from_timestamp=0,
+        to_timestamp=3,
+        max_rows=1000,
+    )
+
+    assert calls == [(0, 3), (0, 1), (2, 3)]
+    assert {record.dealId for record in records} == {1, 2}
+    assert next(record for record in records if record.dealId == 1).marker == "duplicate-latest"
+    assert bounds["query_complete"] is True
+    assert bounds["query_window_count"] == 3
+    assert bounds["query_chunk_limit"] == 1000
+
+
+def test_ctrader_historical_records_fail_closed_when_one_millisecond_is_still_truncated():
+    class HistoricalRequest:
+        ctidTraderAccountId = None
+        fromTimestamp = None
+        toTimestamp = None
+
+    native = _CTraderOpenApiClient.__new__(_CTraderOpenApiClient)
+    native._selected_account = {"account_id": "48298956"}
+    native._historical_query_max_windows = 8
+    native._historical_request_min_interval_seconds = 0
+    native._send_historical_request = lambda _request: SimpleNamespace(
+        deal=[SimpleNamespace(dealId=1)],
+        hasMore=True,
+    )
+
+    import pytest
+
+    with pytest.raises(RuntimeError, match="No partial historical collection was returned"):
+        native._fetch_partitioned_historical_records(
+            request_type=HistoricalRequest,
+            response_field="deal",
+            identifier_field="dealId",
+            from_timestamp=10,
+            to_timestamp=10,
+        )
+
+
+def test_ctrader_historical_records_fail_closed_when_query_window_budget_is_exhausted():
+    class HistoricalRequest:
+        ctidTraderAccountId = None
+        fromTimestamp = None
+        toTimestamp = None
+
+    native = _CTraderOpenApiClient.__new__(_CTraderOpenApiClient)
+    native._selected_account = {"account_id": "48298956"}
+    native._historical_query_max_windows = 1
+    native._send_historical_request = lambda _request: SimpleNamespace(
+        deal=[SimpleNamespace(dealId=1)],
+        hasMore=True,
+    )
+
+    import pytest
+
+    with pytest.raises(RuntimeError, match="after 1 query windows"):
+        native._fetch_partitioned_historical_records(
+            request_type=HistoricalRequest,
+            response_field="deal",
+            identifier_field="dealId",
+            from_timestamp=0,
+            to_timestamp=3,
+        )
