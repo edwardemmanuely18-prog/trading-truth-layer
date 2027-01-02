@@ -1,5 +1,31 @@
 # TTL Windows Agent — Implementation Stages
 
+## Batch 03 — Desktop Provider Pack
+
+### Implemented in this increment
+
+- [x] Created a NinjaTrader 8 AddOn source project under `desktop/ninjatrader-addon/TTLProviderAddOn.cs`. It binds only to `127.0.0.1:17843`, uses authenticated GET-only requests, enforces bounded request/response sizes, and provides read-only account, snapshot, position, order and current-session execution views.
+- [x] Added explicit unsupported responses for historical history and derived performance/analysis. No order-entry, cancel, account-connection, transfer or withdrawal route is implemented.
+- [x] Added an Agent-owned, per-Windows-user local AddOn key. The Agent generates it once and stores only a DPAPI CurrentUser-protected envelope with domain-separated optional entropy. The key is never included in Agent cloud inventory or replaced with the Agent's cloud bearer token.
+- [x] The existing NinjaTrader Agent discovery probe sends that key only in the loopback Authorization header and fails closed if protected key loading fails.
+- [x] Updated the existing NinjaTrader bridge and adapter to fail closed when an explicitly selected account ID/name is unavailable; they no longer silently substitute another connected account.
+- [x] Added credential-store, authenticated-probe and NinjaTrader account-scope regression tests. The Windows Agent CI workflow now includes the focused backend account-scope tests.
+
+### Remaining implementation and acceptance gates
+
+- [ ] Import and compile the AddOn in the supported NinjaTrader 8 NinjaScript Editor on Windows.
+- [ ] Verify the selected NinjaTrader release exposes every referenced AccountItem and connection property; unsupported optional account values must remain null, not fabricated.
+- [ ] Verify authenticated health/account/snapshot/position/order/execution requests with a real NinjaTrader process and one or more broker connections.
+- [ ] Validate account isolation for explicit account ID/name, missing account, reconnect, platform restart and revoked local key.
+- [ ] Verify AddOn shutdown closes the listener and port conflicts fail closed with a customer-visible diagnostic.
+- [ ] Build/package the AddOn through the supported NinjaTrader installation path and document upgrade/removal behavior.
+- [ ] Complete MT4 and MT5 shared connector integration checks against the existing bridge contracts; do not replace either implementation.
+- [ ] Complete cTrader compatibility acceptance against the existing TTL-managed Spotware OAuth boundary; do not add a second OAuth or credential lifecycle.
+- [ ] Keep NinjaTrader read-only. Historical history, derived trade performance, order entry and mutating operations remain outside this increment.
+- [ ] Run the Agent OS/Python matrix, backend account contract tests and a manual Windows NinjaTrader acceptance pass before closing Batch 03.
+
+The source file is an implementation candidate until it has been imported, compiled and exercised in NinjaTrader itself. CI for the Python Agent/backend contracts cannot substitute for that vendor-runtime validation.
+
 ## Stage 1 — Discovery foundation
 
 - [x] Standalone additive package boundary.
