@@ -26,7 +26,7 @@ from qrcode.constants import ERROR_CORRECT_H
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.core.rls_context import set_rls_public_verification_context
+from app.core.rls_context import context_values, set_rls_public_verification_context
 from .models import CanonicalClaim, ClaimStateSnapshot, ClaimLifecycle
 from .claim_service import ClaimOperationsService
 from .claim_governance import ClaimGovernanceService
@@ -88,9 +88,17 @@ class PublicClaimVerificationService:
         *,
         db: Session,
         ucs: ClaimOperationsService,
+        authorized_workspace_id: int | None = None,
     ) -> None:
         self.db = db
         self.ucs = ucs
+        self.authorized_workspace_id = (
+            int(authorized_workspace_id)
+            if authorized_workspace_id is not None
+            else None
+        )
+        if self.authorized_workspace_id is not None and self.authorized_workspace_id <= 0:
+            raise ValueError("authorized_workspace_id must be a positive integer")
 
     @staticmethod
     def _base_url() -> str:
@@ -436,18 +444,36 @@ class PublicClaimVerificationService:
                 "The canonical public verification identity is incomplete."
             )
 
-        try:
-            set_rls_public_verification_context(
-                self.db,
-                workspace_id=workspace_id,
-                claim_id=claim_id,
-                version_number=version_number,
-                certificate_id=certificate_id,
-            )
-        except (RuntimeError, ValueError) as exc:
-            raise PublicVerificationUnavailable(
-                "The public verification read scope could not be established."
-            ) from exc
+        if self.authorized_workspace_id is not None:
+            # Internal preview requests arrive with a verified V2 user/workspace
+            # RLS scope. Never replace that scope with the anonymous public
+            # verification capability; bind the locator result to the exact
+            # already-authorized workspace instead.
+            values = context_values(self.db)
+            if workspace_id != self.authorized_workspace_id:
+                raise PublicVerificationNotFound(
+                    "The requested verification record is not available in this workspace."
+                )
+            if (
+                values.get("user_id") in {"", None}
+                or values.get("workspace_id") != str(self.authorized_workspace_id)
+            ):
+                raise PublicVerificationUnavailable(
+                    "The authenticated workspace read scope could not be confirmed."
+                )
+        else:
+            try:
+                set_rls_public_verification_context(
+                    self.db,
+                    workspace_id=workspace_id,
+                    claim_id=claim_id,
+                    version_number=version_number,
+                    certificate_id=certificate_id,
+                )
+            except (RuntimeError, ValueError) as exc:
+                raise PublicVerificationUnavailable(
+                    "The public verification read scope could not be established."
+                ) from exc
 
         return workspace_id, claim_id, version_number
 
