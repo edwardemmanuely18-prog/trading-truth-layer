@@ -5,7 +5,10 @@ from types import SimpleNamespace
 from institutional_evidence_connectivity.contracts.capability import CapabilityProfile
 from institutional_evidence_connectivity.contracts.common import CapabilityEvidenceBasis, RegistrationOutcome, TransportOutcome
 from institutional_evidence_connectivity.contracts.request import EvidenceScope, TimeScope
-from institutional_evidence_connectivity.integrations.factory import build_scoped_mt5_iec_service
+from institutional_evidence_connectivity.integrations.factory import (
+    build_institutional_source_iec_service,
+    build_scoped_mt5_iec_service,
+  )
 from institutional_evidence_connectivity.services.engine_dispatch import RegistrationReceipt
 from institutional_evidence_connectivity.services.topology_service import InstitutionalTopologyService, MemoryTopologyRepository
 from .helpers import NOW, make_grant, make_profile, make_request, make_requirement, make_source
@@ -196,3 +199,26 @@ class ScopedMT5FactoryIntegrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class InstitutionalOnlyFactoryTests(unittest.TestCase):
+    def test_institutional_builder_registers_only_the_institutional_adapter(self):
+        topology = InstitutionalTopologyService(MemoryTopologyRepository())
+        registration = FakeRegistrationPort()
+
+        service = build_institutional_source_iec_service(
+            topology=topology,
+            institutional_system_resolver=lambda _workspace, _profile, _connection: None,
+            registration_port=registration,
+            institutional_provider_dispatch_metering_exempt=False,
+        )
+
+        dispatch = service.acquisition_orchestrator.engine_dispatch
+        self.assertEqual(dispatch._handlers, {})
+        self.assertEqual(
+            tuple(dispatch._institutional_source_handlers),
+            ("institutional-https-json-v1",),
+        )
+        self.assertIs(service.topology, topology)
+
+

@@ -2481,3 +2481,9 @@ router.include_router(_iec_claim_acquisition_router)
 # relax or reuse the staging-only fixture activation policy.
 from app.api.routes.iec_general_acquisition import router as _iec_general_acquisition_router
 router.include_router(_iec_general_acquisition_router)
+
+# Production claim-scoped acquisition uses source-profile-qualified approved
+# mappings and the IEC-only adapter composition. The staging synthetic route
+# remains separately guarded and is not reused by this endpoint.
+from app.api.routes.iec_claim_scoped_acquisition import router as _iec_claim_scoped_acquisition_router
+router.include_router(_iec_claim_scoped_acquisition_router)
