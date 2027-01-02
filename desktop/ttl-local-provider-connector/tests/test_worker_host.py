@@ -13,6 +13,7 @@ def _test_process_only_sandbox(monkeypatch):
     # treated as a production sandbox. The production factory remains fail-closed.
     monkeypatch.setattr(worker_module, "_create_worker_containment", lambda: None)
     monkeypatch.setattr(worker_module, "_verify_package_for_launch", lambda *_args: None)
+    monkeypatch.setattr(worker_module, "_verify_package_for_launch", lambda *_args: None)
 
 from ttl_local_provider_connector.contracts.worker_protocol import WorkerRequest
 from ttl_local_provider_connector.runtime.worker_host import (
