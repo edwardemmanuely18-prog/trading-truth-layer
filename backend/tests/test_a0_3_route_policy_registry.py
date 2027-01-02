@@ -298,6 +298,7 @@ def test_all_migrated_route_functions_attach_their_registered_policy_dependency(
         "app.api.routes.trades": BACKEND_ROOT / "app/api/routes/trades.py",
         "app.api.routes.imports": BACKEND_ROOT / "app/api/routes/imports.py",
         "app.api.routes.iec_claim_acquisition": BACKEND_ROOT / "app/api/routes/iec_claim_acquisition.py",
+        "app.api.routes.iec_claim_scoped_acquisition": BACKEND_ROOT / "app/api/routes/iec_claim_scoped_acquisition.py",
         "app.api.routes.iec_general_acquisition": BACKEND_ROOT / "app/api/routes/iec_general_acquisition.py",
         "app.api.routes.provider_connections": BACKEND_ROOT / "app/api/routes/provider_connections.py",
         "app.api.routes.public_trust_layer_v2": BACKEND_ROOT / "app/api/routes/public_trust_layer_v2.py",
