@@ -419,3 +419,32 @@ async def test_windows_worker_is_assigned_to_job_before_resume(tmp_path, monkeyp
     response = await host.execute(make_request())
     assert response.outcome == "succeeded"
     assert host.health().active_processes == 0
+
+
+
+def test_worker_readiness_fails_closed_without_trust_store(tmp_path):
+    host = make_host(tmp_path)
+    readiness = host.readiness()
+    assert readiness.status == "blocked"
+    assert readiness.registered_workers == 1
+    assert readiness.verified_workers == 0
+    assert readiness.trust_store_configured is False
+    assert readiness.execution_ready is False
+    assert "package_trust_store_unavailable" in readiness.issues
+    assert "worker_full_sandbox_policy_unavailable" in readiness.issues
+
+
+def test_worker_readiness_reports_partial_windows_job_boundary_or_missing_helper(tmp_path, monkeypatch):
+    import ttl_local_provider_connector.runtime.worker_host as worker_module
+
+    host = make_host(tmp_path)
+    trust = object()
+    host._package_trust_store = trust
+    monkeypatch.setattr(worker_module.os, "name", "nt")
+    monkeypatch.setattr(worker_module, "_verify_package_for_launch", lambda *_args: None)
+    readiness = host.readiness()
+
+    assert readiness.containment_mode == "windows_job_object_partial"
+    assert readiness.full_security_boundary is False
+    assert readiness.execution_ready is False
+    assert "worker_full_sandbox_policy_unavailable" in readiness.issues
