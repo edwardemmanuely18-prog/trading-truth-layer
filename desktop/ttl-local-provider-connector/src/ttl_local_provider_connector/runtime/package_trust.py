@@ -408,37 +408,41 @@ class SignedPackageInstaller:
         flags = os.O_RDONLY
         if hasattr(os, "O_NOFOLLOW"):
             flags |= os.O_NOFOLLOW
+        source_fd = None
+        dest_fd = None
         try:
             source_fd = os.open(source, flags)
             source_stat = os.fstat(source_fd)
             if source_stat.st_size > _MAX_ARCHIVE_BYTES:
-                os.close(source_fd)
                 raise PackageTrustError("package_archive_file_limit_exceeded")
             if not stat.S_ISREG(source_stat.st_mode):
-                os.close(source_fd)
                 raise PackageTrustError("package_archive_not_regular_file")
             dest_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
             if hasattr(os, "O_NOFOLLOW"):
                 dest_flags |= os.O_NOFOLLOW
             dest_fd = os.open(destination, dest_flags, 0o600)
-        except PackageTrustError:
-            raise
-        except OSError as exc:
-            raise PackageTrustError("package_archive_unavailable") from exc
-
-        digest = hashlib.sha256()
-        try:
+            digest = hashlib.sha256()
             with os.fdopen(source_fd, "rb", closefd=True) as source_stream:
+                source_fd = None
                 with os.fdopen(dest_fd, "wb", closefd=True) as dest_stream:
+                    dest_fd = None
                     for chunk in iter(lambda: source_stream.read(1024 * 1024), b""):
                         digest.update(chunk)
                         dest_stream.write(chunk)
                     dest_stream.flush()
                     os.fsync(dest_stream.fileno())
+            return digest.hexdigest()
+        except PackageTrustError:
+            destination.unlink(missing_ok=True)
+            raise
         except OSError as exc:
             destination.unlink(missing_ok=True)
             raise PackageTrustError("package_archive_snapshot_failed") from exc
-        return digest.hexdigest()
+        finally:
+            if source_fd is not None:
+                os.close(source_fd)
+            if dest_fd is not None:
+                os.close(dest_fd)
 
     def _extract_archive(self, archive_snapshot: Path, staging: Path) -> None:
         with zipfile.ZipFile(archive_snapshot, "r") as archive:
