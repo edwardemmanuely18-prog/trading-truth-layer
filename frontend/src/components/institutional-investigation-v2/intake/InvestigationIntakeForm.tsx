@@ -511,7 +511,16 @@ export default function InvestigationIntakeForm({
       setPurposeDetail("");
       setSubjectId("");
       setReportedSubjectLabel("");
+      setIecProfileId("");
+      setIecSystems([]);
+      setIecSystemsLoading(false);
+      setIecSourceContextError("");
       setSelectedParentConnectionIds([]);
+      setPtlInstitutionSubjectId("");
+      setRelatedPTLSubjects([]);
+      setRelatedPTLSubjectsLoading(false);
+      setRelatedPTLSubjectsError("");
+      setRelatedPTLGraphTruncated(false);
       setSelectedRelatedSubjectIds([]);
       setClaimLinkEnabled(false);
       setClaimIdText("");
