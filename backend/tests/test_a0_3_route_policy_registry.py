@@ -215,7 +215,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
             and str(row.get("path", "")).startswith("/api/platform/owner/v1/")
         )
         for row in ROUTE_INVENTORY
-    ) == 458  # Includes DG-09/DG-10, FC-P06, bridge, staff-access and the two pending PTV Settings routes.
+    ) == 459  # Includes DG-09/DG-10, FC-P06, bridge, staff-access, PTV Settings and the signed Resend provider callback.
 
 
 def test_workspace_settings_routes_are_accounted_for_without_rewriting_their_current_rollout_status():
@@ -484,7 +484,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     assert report.resource_scope_review_required_count == 0
     assert report.policy_bindings_missing == ()
     assert report.legacy_compatibility_route_count == 7
-    assert report.security_review_required_count == 454
+    assert report.security_review_required_count == 455
     assert report.platform_owner_guard_route_count == 8
     assert report.platform_owner_guard_bindings_missing == ()
     assert report.public_verification_access_gate_route_count == 2
@@ -746,7 +746,7 @@ def test_manual_provider_authentication_reconciliation_routes_are_removed():
     assert report.stale_inventory_entries == ()
     assert report.dependency_alias_bindings_missing == ()
     assert report.policy_bindings_missing == ()
-    assert report.security_review_required_count == 454
+    assert report.security_review_required_count == 455
     assert report.authorization_ready is False
 
 
