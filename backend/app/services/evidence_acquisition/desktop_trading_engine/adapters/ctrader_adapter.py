@@ -9,7 +9,7 @@ cTrader Desktop Adapter
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any, Dict, Iterable
+from typing import Any, Dict, Iterable, Mapping
 import importlib.metadata
 import logging
 import threading
