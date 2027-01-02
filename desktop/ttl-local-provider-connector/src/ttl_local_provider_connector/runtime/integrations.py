@@ -780,7 +780,9 @@ class LocalProviderConnectorHost:
     ) -> AgentProviderExecutorBinding | None:
         """Bind identity/status and (when present) executor dispatch to one Agent owner."""
         with self._lifecycle_lock:
-            if self._lifecycle_state != "running" or self._closed:
+            if self._closed or self._lifecycle_state == "stopped":
+                raise RuntimeIntegrationError("local_provider_connector_host_closed")
+            if self._lifecycle_state != "running":
                 raise RuntimeIntegrationError("local_provider_connector_host_not_running")
             current_transport = (
                 self._agent_transport_ref()
