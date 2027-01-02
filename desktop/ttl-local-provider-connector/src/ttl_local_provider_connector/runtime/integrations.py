@@ -466,3 +466,180 @@ class IBKRBridgeRuntimeAdapter:
                 raise RuntimeIntegrationError("ibkr_bridge_disconnect_result_invalid")
             return {"connected": False}
         raise RuntimeIntegrationError("ibkr_bridge_operation_not_supported")
+
+
+class IBKRLocalIPCRuntimeAdapter:
+    """Gateway adapter for the separately running, authenticated IBKR Bridge."""
+
+    _OPERATIONS = {
+        "health_check": "health",
+        "discover": "discover_accounts",
+        "acquire_summary": "acquire",
+    }
+
+    def __init__(
+        self,
+        client: Any,
+        *,
+        canonical_engine_resolver: CanonicalEngineResolver,
+        provider_id: str = "ibkr",
+    ) -> None:
+        _require_canonical_engine(provider_id, "gateway", canonical_engine_resolver)
+        if not callable(getattr(client, "execute", None)):
+            raise RuntimeIntegrationError("ibkr_local_ipc_client_required")
+        self.client = client
+        self.provider_id = provider_id.strip()
+
+    async def execute(
+        self,
+        operation: str,
+        *,
+        payload: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        remote_operation = self._OPERATIONS.get(operation)
+        if remote_operation is None:
+            raise RuntimeIntegrationError("ibkr_local_ipc_operation_not_supported")
+        if payload is not None and (not isinstance(payload, Mapping) or payload):
+            raise RuntimeIntegrationError("ibkr_local_ipc_payload_not_supported")
+        try:
+            result = await asyncio.to_thread(self.client.execute, remote_operation)
+        except Exception as exc:
+            code = str(getattr(exc, "code", "ibkr_local_ipc_unavailable"))
+            if not code.replace("_", "").isalnum():
+                code = "ibkr_local_ipc_unavailable"
+            raise RuntimeIntegrationError(code[:96]) from exc
+        if not isinstance(result, Mapping):
+            raise RuntimeIntegrationError("ibkr_local_ipc_result_invalid")
+        safe = dict(result)
+        if operation == "health_check":
+            connected = safe.get("connected")
+            account_count = safe.get("account_count")
+            if (
+                not isinstance(connected, bool)
+                or isinstance(account_count, bool)
+                or not isinstance(account_count, int)
+                or not 0 <= account_count <= 10_000_000
+                or set(safe) != {"connected", "account_count"}
+            ):
+                raise RuntimeIntegrationError("ibkr_local_ipc_health_summary_invalid")
+            return {"connected": connected, "account_count": account_count}
+        if operation == "discover":
+            count = safe.get("account_count")
+            if (
+                isinstance(count, bool)
+                or not isinstance(count, int)
+                or not 0 <= count <= 10_000_000
+                or set(safe) != {"account_count"}
+            ):
+                raise RuntimeIntegrationError("ibkr_local_ipc_discovery_summary_invalid")
+            return {"account_count": count}
+        counts = safe.get("collection_counts")
+        allowed = {
+            "accounts", "balances", "equities", "margins", "positions",
+            "orders", "executions", "trades", "quotes", "market_data",
+        }
+        if not isinstance(counts, Mapping) or set(safe) != {"collection_counts"}:
+            raise RuntimeIntegrationError("ibkr_local_ipc_acquisition_summary_invalid")
+        normalized: dict[str, int] = {}
+        for key, value in counts.items():
+            if (
+                key not in allowed
+                or isinstance(value, bool)
+                or not isinstance(value, int)
+                or not 0 <= value <= 10_000_000
+            ):
+                raise RuntimeIntegrationError("ibkr_local_ipc_acquisition_summary_invalid")
+            normalized[str(key)] = value
+        return {"collection_counts": normalized}
+
+    def close(self) -> None:
+        close = getattr(self.client, "close", None)
+        if callable(close):
+            close()
+
+
+class LocalProviderConnectorHost:
+    """Own worker processes, Agent executor bindings and optional IBKR IPC client.
+
+    Definitions and request factories are supplied only by trusted host code.
+    The local manifest registry is not an executable package loader. An empty
+    definition/factory set is valid and enables no provider.
+    """
+
+    def __init__(
+        self,
+        *,
+        worker_definitions: Mapping[str, Any],
+        canonical_engine_resolver: CanonicalEngineResolver,
+        agent_request_factories: Mapping[str, AgentRequestFactory] | None = None,
+        ibkr_ipc_client: Any | None = None,
+    ) -> None:
+        from ttl_local_provider_connector.runtime.worker_host import WorkerProcessHost
+
+        if not isinstance(worker_definitions, Mapping):
+            raise RuntimeIntegrationError("worker_definitions_invalid")
+        factories = dict(agent_request_factories or {})
+        if set(factories) - set(worker_definitions):
+            raise RuntimeIntegrationError("agent_factory_without_worker_definition")
+        self.worker_host = WorkerProcessHost(worker_definitions)
+        self.worker_runner = WorkerHostThreadRunner(self.worker_host)
+        self.agent_provider_executors: dict[
+            str, Callable[[dict[str, Any], Any], dict[str, Any]]
+        ] = {}
+        self.ibkr_gateway_adapter: IBKRLocalIPCRuntimeAdapter | None = None
+        self._closed = False
+        try:
+            for provider_id, request_factory in factories.items():
+                executor = AgentProviderConnectorExecutor(
+                    provider_id=provider_id,
+                    canonical_engine_resolver=canonical_engine_resolver,
+                    worker_runner=self.worker_runner,
+                    request_factory=request_factory,
+                )
+                register_agent_provider_executor(self.agent_provider_executors, executor)
+            if ibkr_ipc_client is not None:
+                self.ibkr_gateway_adapter = IBKRLocalIPCRuntimeAdapter(
+                    ibkr_ipc_client,
+                    canonical_engine_resolver=canonical_engine_resolver,
+                )
+        except Exception:
+            self.worker_runner.close()
+            raise
+
+    @classmethod
+    def from_os_credentials(
+        cls,
+        *,
+        worker_definitions: Mapping[str, Any],
+        canonical_engine_resolver: CanonicalEngineResolver,
+        agent_request_factories: Mapping[str, AgentRequestFactory] | None = None,
+        enable_ibkr_ipc: bool = False,
+        endpoint_file: Any | None = None,
+    ) -> "LocalProviderConnectorHost":
+        client = None
+        if enable_ibkr_ipc:
+            from ttl_local_provider_connector.runtime.local_ipc import create_local_ipc_client
+
+            client = create_local_ipc_client(endpoint_file=endpoint_file)
+        return cls(
+            worker_definitions=worker_definitions,
+            canonical_engine_resolver=canonical_engine_resolver,
+            agent_request_factories=agent_request_factories,
+            ibkr_ipc_client=client,
+        )
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self.worker_runner.close()
+        finally:
+            if self.ibkr_gateway_adapter is not None:
+                self.ibkr_gateway_adapter.close()
+
+    def __enter__(self) -> "LocalProviderConnectorHost":
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
+        self.close()

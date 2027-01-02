@@ -5,6 +5,7 @@ from hashlib import sha256
 from io import BytesIO
 import json
 from pathlib import Path
+import shutil
 from zipfile import ZipFile
 
 import httpx
@@ -291,6 +292,23 @@ def _source_repository(tmp_path: Path) -> Path:
         package.parent.mkdir(parents=True, exist_ok=True)
         package.write_text("", encoding="utf-8")
     (adapter_dir / "ibkr_gateway_adapter.py").write_text("class IBKRGatewayAdapter:\n    pass\n", encoding="utf-8")
+
+    # The source-package contract now includes the shared LPC runtime used by
+    # the Bridge. Copy the real package into this isolated fixture so the test
+    # verifies that the distributable contains the actual reviewed IPC code.
+    repository_connector = (
+        Path(__file__).resolve().parents[3]
+        / "desktop" / "ttl-local-provider-connector"
+        / "src" / "ttl_local_provider_connector"
+    )
+    fixture_connector = (
+        tmp_path / "desktop" / "ttl-local-provider-connector"
+        / "src" / "ttl_local_provider_connector"
+    )
+    if not repository_connector.is_dir():
+        raise AssertionError("The shared Local Provider Connector source package is missing from the checkout.")
+    shutil.copytree(repository_connector, fixture_connector)
+
     (bridge_dir / ".env").write_text("DO_NOT_PACKAGE=1\n", encoding="utf-8")
     (bridge_dir / "unrelated.exe").write_bytes(b"MZ-not-for-source-package")
     return tmp_path
@@ -313,6 +331,10 @@ def test_source_package_contains_reviewable_runtime_and_no_executable(tmp_path):
             "TTL IBKR Bridge/config.json",
             "TTL IBKR Bridge/README.txt",
             "TTL IBKR Bridge/SOURCE-MANIFEST.sha256",
+            "TTL IBKR Bridge/vendor/ttl_local_provider_connector/__init__.py",
+            "TTL IBKR Bridge/vendor/ttl_local_provider_connector/runtime/__init__.py",
+            "TTL IBKR Bridge/vendor/ttl_local_provider_connector/runtime/local_ipc.py",
+            "TTL IBKR Bridge/vendor/ttl_local_provider_connector/platform/credential_store.py",
         }
         assert expected.issubset(names)
         assert not any(name.lower().endswith((".exe", ".msi", ".dll", ".pyd")) for name in names)
@@ -321,6 +343,7 @@ def test_source_package_contains_reviewable_runtime_and_no_executable(tmp_path):
         config = json.loads(archive.read("TTL IBKR Bridge/config.json"))
         assert config["connection_id"] == _config()["connection_id"]
         assert config["pairing_token"] == _config()["pairing_token"]
+        assert config["local_ipc_enabled"] is False
         manifest = archive.read("TTL IBKR Bridge/SOURCE-MANIFEST.sha256").decode("utf-8")
         for line in manifest.splitlines():
             digest, relative_path = line.split("  ", 1)
