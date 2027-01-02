@@ -206,6 +206,8 @@ export default function InvestigationIntakeForm({
     if (!iecProfileId) {
       setIecSystems([]);
       setSelectedParentConnectionIds([]);
+      setIecSystemsLoading(false);
+      setIecSourceContextError("");
       return;
     }
     let active = true;
@@ -624,6 +626,16 @@ export default function InvestigationIntakeForm({
                   );
                   setSelectedRelatedSubjectIds([]);
                   setAccountsError("");
+                  if (next === "CLAIM") {
+                    // A Claim primary subject cannot carry IEC source context.
+                    // Clear it now so a previously selected Institution profile
+                    // or parent API cannot leak into the Claim intake payload.
+                    setIecProfileId("");
+                    setIecSystems([]);
+                    setIecSystemsLoading(false);
+                    setSelectedParentConnectionIds([]);
+                    setIecSourceContextError("");
+                  }
                 }} required>
                   {SUBJECT_TYPES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
                 </select>
