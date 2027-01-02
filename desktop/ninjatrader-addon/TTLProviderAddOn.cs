@@ -414,9 +414,10 @@ namespace NinjaTrader.NinjaScript.AddOns
             {
                 return new Dictionary<string, object>
                 {
-                    { "records", FlattenCollection(accounts, "Executions") },
-                    { "scope", "current_session" },
-                    { "historical_supported", false }
+                    { "supported", false },
+                    { "records", new List<object>() },
+                    { "scope", "current_session_only" },
+                    { "reason", "ninjatrader_historical_history_not_implemented" }
                 };
             }
             if (path == "/activity")
@@ -634,12 +635,20 @@ namespace NinjaTrader.NinjaScript.AddOns
                 { "quantity", SafeNumber(GetProperty(item, "Quantity")) },
                 { "filled", SafeNumber(GetProperty(item, "Filled")) },
                 { "average_price", SafeNumber(GetProperty(item, "AveragePrice")) },
+                { "average_fill_price", SafeNumber(GetProperty(item, "AverageFillPrice")) },
+                { "unrealized_pnl", SafeNumber(GetZeroArgumentMethod(item, "GetUnrealizedProfitLoss")) },
                 { "price", SafeNumber(GetProperty(item, "Price")) },
                 { "limit_price", SafeNumber(GetProperty(item, "LimitPrice")) },
                 { "stop_price", SafeNumber(GetProperty(item, "StopPrice")) },
                 { "action", SafeString(GetProperty(item, "OrderAction")) },
+                { "order_type", SafeString(GetProperty(item, "OrderType")) },
+                { "time_in_force", SafeString(GetProperty(item, "TimeInForce")) },
+                { "order_id", SafeString(GetProperty(item, "OrderId")) },
                 { "name", SafeString(GetProperty(item, "Name")) },
                 { "execution_id", SafeString(GetProperty(item, "ExecutionId")) },
+                { "commission", SafeNumber(GetProperty(item, "Commission")) },
+                { "rate", SafeNumber(GetProperty(item, "Rate")) },
+                { "slippage", SafeNumber(GetProperty(item, "Slippage")) },
                 { "order_name", SafeString(GetProperty(order, "Name")) }
             };
             return result;
@@ -685,6 +694,26 @@ namespace NinjaTrader.NinjaScript.AddOns
                 PropertyInfo info = target.GetType().GetProperty(property,
                     BindingFlags.Public | BindingFlags.Instance);
                 return info == null ? null : info.GetValue(target, null);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static object GetZeroArgumentMethod(object target, string method)
+        {
+            if (target == null)
+                return null;
+            try
+            {
+                MethodInfo info = target.GetType().GetMethod(
+                    method,
+                    BindingFlags.Public | BindingFlags.Instance,
+                    null,
+                    Type.EmptyTypes,
+                    null);
+                return info == null ? null : info.Invoke(target, null);
             }
             catch
             {
