@@ -7,9 +7,10 @@ from app.services.investigation_center_v2.contracts.identifiers import validate_
 from app.services.investigation_center_v2.contracts.referral import normalize_subject_reference
 
 
-_ALLOWED_SUBJECT_FIELDS = frozenset({"type", "id", "reported_label"})
+_ALLOWED_SUBJECT_FIELDS = frozenset({"type", "id", "reported_label", "related_subject_ids"})
 _ALLOWED_IEC_CONTEXT_FIELDS = frozenset({"institutional_profile_id", "parent_system_connection_ids"})
 _MAX_PARENT_CONNECTIONS = 20
+_MAX_RELATED_SUBJECTS = 50
 
 
 class IntakeSubjectResolutionError(ValueError):
@@ -57,6 +58,24 @@ def normalize_intake_subject_reference(value: Any) -> tuple[dict[str, Any], str]
     normalized = {"type": subject_type, "reported_label": label}
     if candidate_id:
         normalized["candidate_id"] = candidate_id
+
+    raw_related_ids = value.get("related_subject_ids")
+    if raw_related_ids is not None:
+        if subject_type != "INSTITUTION":
+            raise IntakeSubjectResolutionError(
+                "Related PTL Funds and Strategies can only be attached to an Institution primary subject"
+            )
+        if not isinstance(raw_related_ids, list) or len(raw_related_ids) > _MAX_RELATED_SUBJECTS:
+            raise IntakeSubjectResolutionError(
+                f"related_subject_ids must be a list with at most {_MAX_RELATED_SUBJECTS} entries"
+            )
+        related_ids = [
+            validate_opaque_id(item, f"subject_reference.related_subject_ids[{index}]")
+            for index, item in enumerate(raw_related_ids)
+        ]
+        if len(set(related_ids)) != len(related_ids):
+            raise IntakeSubjectResolutionError("related_subject_ids must not contain duplicates")
+        normalized["related_subject_ids"] = related_ids
     return normalized, "PENDING"
 
 
