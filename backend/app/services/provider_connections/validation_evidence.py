@@ -14,6 +14,15 @@ from app.models.provider_enrollment import ProviderAuthorizationModel, ProviderC
 from app.services.evidence_registry_v2.persistence.database import database_evidence_registry_persistence
 from app.services.provider_connections.credential_references import open_provider_account_identity
 from app.services.provider_source_context.service import provider_source_context_service
+from app.services.institutional_source_topology.models import (
+    normalize_account_id,
+    normalize_environment,
+    normalize_provider_id,
+)
+from app.services.institutional_source_topology.persistence import (
+    WorkspaceAccountModel,
+    WorkspaceAccountSourceBindingModel,
+)
 from app.services.universal_evidence_adapter.synchronization.evidence_registry import EvidenceLifecycle, EvidenceRegistryRecord, ProviderIdentity
 
 
@@ -39,6 +48,90 @@ def _first_nonempty(*values: Any) -> str | None:
         if token:
             return token
     return None
+
+
+
+
+def _iso_timestamp(value: Any) -> str | None:
+    if isinstance(value, datetime):
+        parsed = value
+    elif value is not None:
+        token = str(value).strip()
+        if not token:
+            return None
+        try:
+            parsed = datetime.fromisoformat(token.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    else:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc).isoformat()
+
+
+def _resolve_verified_workspace_account_id(
+    db: Session,
+    *,
+    workspace_id: int,
+    connection_id: str,
+    provider_key: str,
+    environment: str | None,
+    provider_account_id: str,
+) -> str:
+    """Resolve the exact active canonical account binding for one verified provider account.
+
+    Provider-native account IDs are not workspace identities. Authentication
+    evidence used by a claim with an ACCOUNT boundary must carry the canonical
+    Workspace Account ID reached through an active binding in the same workspace.
+    """
+    bindings = (
+        db.query(WorkspaceAccountSourceBindingModel)
+        .filter(
+            WorkspaceAccountSourceBindingModel.workspace_id == int(workspace_id),
+            WorkspaceAccountSourceBindingModel.provider_connection_id == str(connection_id),
+            WorkspaceAccountSourceBindingModel.source_type == "PROVIDER_CONNECTION",
+            WorkspaceAccountSourceBindingModel.state == "ACTIVE",
+        )
+        .all()
+    )
+    normalized_provider = normalize_provider_id(provider_key)
+    normalized_environment = normalize_environment(environment)
+    normalized_account = normalize_account_id(provider_account_id)
+    if not normalized_provider or not normalized_account:
+        raise ValueError("Verified provider account identity is incomplete for canonical Workspace Account binding.")
+
+    matches: dict[str, Any] = {}
+    for binding in bindings:
+        canonical_id = str(getattr(binding, "workspace_account_id", "") or "").strip()
+        if not canonical_id:
+            continue
+        account = (
+            db.query(WorkspaceAccountModel)
+            .filter(
+                WorkspaceAccountModel.workspace_id == int(workspace_id),
+                WorkspaceAccountModel.workspace_account_id == canonical_id,
+            )
+            .first()
+        )
+        if account is None:
+            continue
+        if (
+            normalize_provider_id(getattr(account, "provider_id", None)) != normalized_provider
+            or normalize_environment(getattr(account, "environment", None)) != normalized_environment
+            or normalize_account_id(getattr(account, "provider_account_id", None)) != normalized_account
+        ):
+            continue
+        if str(getattr(account, "identity_state", "") or "").strip().upper() != "VERIFIED":
+            raise ValueError("Canonical Workspace Account identity is not VERIFIED.")
+        matches[canonical_id] = account
+
+    if len(matches) != 1:
+        raise ValueError(
+            "Verified provider account must resolve to exactly one active, VERIFIED "
+            "canonical Workspace Account in the same workspace and provider connection."
+        )
+    return next(iter(matches))
 
 
 def _provider_engine(value: Any) -> str:
@@ -153,6 +246,28 @@ def register_successful_provider_connection_validation(
     scopes = sorted({str(v).strip() for v in (getattr(authorization, "scopes", None) or ()) if str(v).strip()})
     authorization_id = str(authorization.id) if authorization is not None else None
     authorization_observed_at = getattr(authorization, "authorized_at", None) if authorization is not None else None
+    authorization_context = (
+        dict(authorization.authorization_context_json)
+        if authorization is not None and isinstance(getattr(authorization, "authorization_context_json", None), Mapping)
+        else {}
+    )
+    authorization_valid_from = _iso_timestamp(
+        authorization_observed_at or authorization_context.get("authorized_at")
+    )
+    authorization_valid_until = _iso_timestamp(
+        authorization_context.get("access_token_expires_at")
+        or getattr(authorization, "expires_at", None)
+    )
+    if not authorization_valid_from or not authorization_valid_until:
+        authorization_valid_from = None
+        authorization_valid_until = None
+    elif authorization_valid_until < authorization_valid_from:
+        authorization_valid_from = None
+        authorization_valid_until = None
+    registered_at = datetime.now(timezone.utc)
+    observed_at = registered_at.isoformat()
+    registered_at_iso = observed_at
+    source_timestamp = authorization_valid_from or _iso_timestamp(authorization_observed_at) or observed_at
     checks = result.get("checks")
     safe_checks = sorted({
         name
@@ -161,25 +276,37 @@ def register_successful_provider_connection_validation(
         if (name := _first_nonempty(item_data.get("name")))
     })
     verification_scope = _first_nonempty(result.get("verification_scope"), "provider_connection")
-    registered_at = datetime.now(timezone.utc)
-    observed_at = registered_at.isoformat()
-    registered_at_iso = observed_at
     provider_name = provider_key
     provider_platform = provider_key
     evidence_ids: list[str] = []
 
     for current_account_id in account_ids:
+        workspace_account_id = (
+            _resolve_verified_workspace_account_id(
+                db,
+                workspace_id=int(workspace_id),
+                connection_id=str(connection_id),
+                provider_key=provider_key,
+                environment=environment,
+                provider_account_id=str(current_account_id),
+            )
+            if current_account_id is not None
+            else None
+        )
         identity_material = {
             "evidence_type": "AUTHENTICATION",
             "workspace_id": int(workspace_id),
             "provider_key": provider_key,
             "provider_connection_id": str(connection_id),
             "provider_account_id": current_account_id,
+            "workspace_account_id": workspace_account_id,
             "provider_source_context_id": psc_id,
             "provider_engine": actual_engine,
             "verified_at": observed_at,
             "authorization_id": authorization_id,
             "authorization_scopes": scopes,
+            "authorization_valid_from": authorization_valid_from,
+            "authorization_valid_until": authorization_valid_until,
         }
         identity_json = json.dumps(identity_material, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
         evidence_hash = hashlib.sha256(identity_json.encode("utf-8")).hexdigest()
@@ -218,6 +345,7 @@ def register_successful_provider_connection_validation(
             "provider_reference_type": "ttl_provider_connection_id",
             "provider_account_id": current_account_id,
             "account_id": current_account_id,
+            "workspace_account_id": workspace_account_id,
             "account_name": account_name,
             "account_type": account_type,
             "account_state": environment,
@@ -227,16 +355,46 @@ def register_successful_provider_connection_validation(
             "currency": account_currency,
             "broker_server": server,
             "provider_source_context_id": psc_id,
+            "authentication_id": f"{provider_key}:{connection_id}:{current_account_id or 'connection'}:{authorization_id or 'provider-validation'}",
+            "authentication_method": "provider_connection_validation",
+            "authenticated": True,
+            "provider": str(connection.provider or provider_name),
+            **({"organization": organization}
+               if (organization := _first_nonempty(snapshot.get("organization"), account_projection.get("organization"))) else {}),
+            "api_key_present": False,
+            "certificate_present": False,
+            "token_present": bool(authorization_id and scopes),
+            "token_expiration": authorization_valid_until,
+            "validity_period_start": authorization_valid_from,
+            "validity_period_end": authorization_valid_until,
+            "effective_at": source_timestamp,
+            "source": "PROVIDER_CONNECTION_VALIDATION",
+            "provenance_level": "PROVIDER_NATIVE_VERIFIED",
+            "native_identifiers": {
+                "provider_connection_id": str(connection_id),
+                "provider_account_id": current_account_id,
+                "provider_authorization_id": authorization_id,
+                "provider_source_context_id": psc_id,
+                "workspace_account_id": workspace_account_id,
+            },
+            "synchronization": {
+                "method": "provider_connection_validation",
+                "id": canonical_evidence_id,
+                "batch": str(connection_id),
+                "observed_at": registered_at_iso,
+            },
             "provider_authorization_id": authorization_id,
             "provider_authorization_record_id": authorization_id,
-            "provider_authorization_observed_at": authorization_observed_at.isoformat() if isinstance(authorization_observed_at, datetime) else None,
+            "provider_authorization_observed_at": _iso_timestamp(authorization_observed_at),
+            "provider_authorization_valid_from": authorization_valid_from,
+            "provider_authorization_valid_until": authorization_valid_until,
             "authentication_permissions": scopes,
             "authorization_permissions": scopes,
             "permissions": scopes,
             "validation_checks": safe_checks,
             "validation_observed_at": observed_at,
             "observed_at": observed_at,
-            "timestamp": observed_at,
+            "timestamp": source_timestamp,
             "registered_at": registered_at_iso,
             "synchronized_at": registered_at_iso,
             "synchronization_method": "provider_connection_validation",
@@ -251,20 +409,30 @@ def register_successful_provider_connection_validation(
             "evidence_hash": evidence_hash,
             "provider_connection_id": str(connection_id),
             "provider_account_id": current_account_id,
+            "workspace_account_id": workspace_account_id,
             "provider_source_context_id": psc_id,
             "provider_engine": actual_engine,
             "source_engine": actual_engine,
             "evidence_origin": "PROVIDER_CONNECTION_VALIDATION",
+            "source_timestamp": source_timestamp,
             "observed_at": observed_at,
             "registered_at": registered_at_iso,
             "provider_authorization_id": authorization_id,
+            "provider_authorization_valid_from": authorization_valid_from,
+            "provider_authorization_valid_until": authorization_valid_until,
         }
         canonical_payload = {
-            "timing": {"observed_at": observed_at},
+            "timing": {
+                "timestamp": source_timestamp,
+                "observed_at": observed_at,
+                "validity_period_start": authorization_valid_from,
+                "validity_period_end": authorization_valid_until,
+            },
             "identity": {
                 "evidence_hash": evidence_hash,
                 "evidence_version": 1,
                 "canonical_evidence_id": canonical_evidence_id,
+                "workspace_account_id": workspace_account_id,
             },
             "metadata": metadata,
             "provider": {

@@ -220,6 +220,7 @@ jobs:
             tests/ttl_windows_agent_v1/test_mt5_certification_gate.py \
             tests/gateway_engine/test_provider_runtime_parity.py \
             tests/universal_evidence_adapter/test_workspace_scoped_deduplicator.py \
+            tests/provider_connections/test_provider_validation_evidence_projection.py \
             -q
 
   frontend-build:
