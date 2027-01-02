@@ -111,6 +111,7 @@ def _current_account_bindings(
     state_store: AgentStateStore,
     *,
     expected_inventory_sha256: str | None = None,
+    expected_environment: str | None = None,
 ) -> tuple[list[dict[str, Any]], str, dict[str, Any]]:
     uploaded_provider, digest = _uploaded_ninjatrader_inventory(
         state_store,
@@ -200,9 +201,13 @@ def _current_account_bindings(
             "currency": getattr(account, "currency", None),
             "status": str(getattr(account, "connection_state", "unknown")),
             "environment": str(getattr(account, "environment", "unknown")),
+            # Never infer a live account from a non-Sim account name. The AddOn
+            # currently reports "unknown" for such accounts; only an exact
+            # native environment match is eligible for human selection.
             "eligible": (
                 str(getattr(account, "connection_state", "unknown")) == "connected"
-                and str(getattr(account, "environment", "unknown")) != "contest"
+                and expected_environment in {"demo", "live"}
+                and str(getattr(account, "environment", "unknown")) == expected_environment
             ),
             "agent_account_ref": account_ref,
             "agent_installation_ref": installation_ref,
@@ -262,9 +267,24 @@ def execute_ninjatrader_connector_command(
         }
 
     try:
-        report = _fresh_discovery_report()
-        bindings, digest, readiness = _current_account_bindings(report, state_store)
         if command_type == "discover_accounts":
+            payload = command.get("payload")
+            requested_environment = (
+                str(payload.get("environment") or "").strip().lower()
+                if isinstance(payload, Mapping)
+                else ""
+            )
+            if requested_environment not in {"demo", "live"}:
+                raise NinjaTraderAcquisitionError(
+                    "ninjatrader_environment_invalid",
+                    "Choose Demo or Live in the workspace connection details.",
+                )
+            report = _fresh_discovery_report()
+            bindings, digest, readiness = _current_account_bindings(
+                report,
+                state_store,
+                expected_environment=requested_environment,
+            )
             public_accounts = [
                 {key: value for key, value in item.items() if not key.startswith("_")}
                 for item in bindings
@@ -283,6 +303,13 @@ def execute_ninjatrader_connector_command(
             }
 
         selection = _selection(command)
+        report = _fresh_discovery_report()
+        bindings, digest, readiness = _current_account_bindings(
+            report,
+            state_store,
+            expected_inventory_sha256=selection["inventory_sha256"],
+            expected_environment=selection["environment"],
+        )
         matches = [
             item for item in bindings
             if hmac.compare_digest(item["_account_ref"], selection["account_ref"])
@@ -304,7 +331,7 @@ def execute_ninjatrader_connector_command(
         environment_verified = native_environment == environment
         connected = account.get("status") == "connected"
         return {
-            "success": bool(connected and (native_environment in {"unknown", environment})),
+            "success": bool(connected and environment_verified),
             "verified": bool(connected and environment_verified),
             "provider_key": "ninjatrader",
             "account_ref": selection["account_ref"],
