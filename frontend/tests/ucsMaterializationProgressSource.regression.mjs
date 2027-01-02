@@ -96,6 +96,28 @@ assert.match(terminalSuccess, /refreshAfterAction\(\)/,
 assert.match(page, /\{materializationProgress \? \(\s*<MaterializationProgressPanel/,
   "the materialization progress panel must be controlled by the clearable progress state");
 
+const refreshStart = page.indexOf("const refreshAfterAction = useCallback(async (");
+assert.notEqual(refreshStart, -1, "terminal view refresh helper must exist");
+const refreshEnd = page.indexOf("const monitorMaterialization = useCallback(async (", refreshStart);
+assert.notEqual(refreshEnd, -1, "terminal view refresh helper must end before the monitor");
+const refresh = page.slice(refreshStart, refreshEnd);
+assert.match(refresh, /api\\.getUcsV2Claim\\([\\s\\S]*?requestedVersion,[\\s\\S]*?true/s,
+  "post-completion refresh must read the full claim projection");
+assert.match(refresh, /isUcsMaterializedSnapshotReady\\(full\\)/,
+  "completion refresh must confirm Plane B contains the committed snapshot");
+assert.match(refresh, /maximumAttempts = requireMaterializedSnapshot \? 6 : 3/,
+  "post-completion read retries must be bounded");
+assert.match(refresh, /materializationRefreshRetryDelay\\(attempt\\)/,
+  "post-completion read retries must back off");
+assert.match(terminalSuccess, /setMaterializing\\(false\\)/,
+  "the Updating 0% state must end as soon as durable completion is confirmed");
+assert.match(terminalSuccess, /await refreshAfterAction\\(true\\)/,
+  "the completed operation must verify that the committed Plane B snapshot was reloaded");
+assert.match(page, /disabled=\\{materializing \\|\\| planeBLoading\\}/,
+  "the materialize action must remain guarded while the sections are refreshing");
+assert.match(page, /planeBLoading[\\s\\S]*?Refreshing sections…/,
+  "post-completion hydration must be distinct from materialization progress");
+
 assert.match(recoveryEffect, /readMaterializationRecovery\(window\.sessionStorage, storageKey\)/,
   "the page must restore the session-scoped operation locator");
 assert.match(recoveryEffect, /recovery\.workspaceId !== workspaceId/,
