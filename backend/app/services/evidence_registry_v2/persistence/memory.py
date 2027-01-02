@@ -198,39 +198,44 @@ class MemoryEvidenceRegistryPersistence(
         }
 
         if account_scope_filter is not None:
-            status = str(account_scope_filter.get("status") or "").strip().upper()
-            if status != "RESOLVED":
+            if str(account_scope_filter.get("status") or "").strip().upper() != "RESOLVED":
                 records = []
             else:
-                allowed_source_ids = {
-                    str(value).strip()
-                    for value in (
-                        tuple(account_scope_filter.get("provider_source_context_ids") or ())
-                        + tuple(account_scope_filter.get("provider_connection_ids") or ())
-                    )
-                    if str(value).strip()
-                }
-                allowed_native_ids = {
-                    str(value).strip()
-                    for value in (account_scope_filter.get("broker_account_ids") or ())
-                    if str(value).strip()
-                }
-                if not allowed_source_ids or not allowed_native_ids:
+                account_source_filters = tuple(account_scope_filter.get("account_source_filters") or ())
+                if not account_source_filters:
                     records = []
                 else:
-                    records = [
-                        record for record in records
-                        if str(getattr(record.provider, "broker_account_id", "") or "").strip()
-                        in allowed_native_ids
-                        and (
-                            str((record.metadata or {}).get("provider_source_context_id") or "").strip()
-                            in allowed_source_ids
-                            or any(
-                                str((record.metadata or {}).get(key) or "").strip() in allowed_source_ids
-                                for key in ("provider_connection_id", "source_connection_id", "connection_id")
-                            )
-                        )
-                    ]
+                    def _matches_account_source_pair(record: EvidenceRegistryRecord) -> bool:
+                        metadata = record.metadata or {}
+                        native_id = str(getattr(record.provider, "broker_account_id", "") or "").strip()
+                        for account_filter in account_source_filters:
+                            if not isinstance(account_filter, dict):
+                                continue
+                            if native_id != str(account_filter.get("broker_account_id") or "").strip():
+                                continue
+                            allowed_sources = {
+                                str(value).strip()
+                                for value in (
+                                    tuple(account_filter.get("provider_source_context_ids") or ())
+                                    + tuple(account_filter.get("provider_connection_ids") or ())
+                                )
+                                if str(value).strip()
+                            }
+                            observed_sources = {
+                                str(metadata.get(key) or "").strip()
+                                for key in (
+                                    "provider_source_context_id",
+                                    "provider_connection_id",
+                                    "source_connection_id",
+                                    "connection_id",
+                                )
+                                if str(metadata.get(key) or "").strip()
+                            }
+                            if allowed_sources.intersection(observed_sources):
+                                return True
+                        return False
+
+                    records = [record for record in records if _matches_account_source_pair(record)]
 
         if normalized_types:
             records = [
