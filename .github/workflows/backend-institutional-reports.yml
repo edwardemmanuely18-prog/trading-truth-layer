@@ -32,6 +32,8 @@ on:
       - "backend/app/services/reporting_v2/tests/test_reportlab_allocator_renderer.py"
       - "backend/app/services/reporting_v2/contracts/report_document.py"
       - "backend/app/services/public_trust_layer_v2/services/artifact_service.py"
+      - "backend/app/services/artifact_integrity_v2/public_verification.py"
+      - "backend/tests/test_aiv2_automatic_public_artifact_enrollment.py"
       - "backend/app/services/public_trust_layer_v2/services/claim_analytical_report_modules.py"
       - "backend/app/services/public_trust_layer_v2/tests/test_ptl_07_artifacts.py"
       - "backend/app/services/public_trust_layer_v2/tests/test_claim_analytical_report_modules.py"
@@ -105,6 +107,8 @@ jobs:
             app/services/reporting_v2/presentation \
             app/services/reporting_v2/renderers/reportlab_allocator_renderer.py \
             app/services/public_trust_layer_v2/services/artifact_service.py \
+            app/services/artifact_integrity_v2/public_verification.py \
+            tests/test_aiv2_automatic_public_artifact_enrollment.py \
             app/services/public_trust_layer_v2/services/claim_analytical_report_modules.py \
             app/services/public_trust_layer_v2/tests/test_ptl_07_artifacts.py \
             app/services/public_trust_layer_v2/tests/test_claim_analytical_report_modules.py \
@@ -211,7 +215,8 @@ jobs:
             app/services/reporting_v2/tests/test_reportlab_allocator_renderer.py \
             app/services/reporting_v2/tests/test_pdf_renderer.py \
             app/services/public_trust_layer_v2/tests/test_ptl_07_artifacts.py \
-            app/services/public_trust_layer_v2/tests/test_claim_analytical_report_modules.py
+            app/services/public_trust_layer_v2/tests/test_claim_analytical_report_modules.py \
+            tests/test_aiv2_automatic_public_artifact_enrollment.py
 
       - name: Upload generated report PDF acceptance samples
         if: always()

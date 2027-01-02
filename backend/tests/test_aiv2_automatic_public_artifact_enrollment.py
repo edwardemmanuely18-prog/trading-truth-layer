@@ -134,3 +134,40 @@ def test_existing_artifact_qr_reference_flows_through_existing_frontend_and_api_
     assert "verification_id=verification_id" in route
     assert '"X-TTL-Document-Access": "NOT_AUTHORIZED"' in route
     assert "ensure_public_artifact_verification" not in route
+
+
+def test_automatic_public_artifact_verification_uses_workspace_preference_gate(monkeypatch):
+    from uuid import uuid4
+
+    from app.services.artifact_integrity_v2 import public_verification
+    from app.services.workspace_settings_v2 import public_trust_preferences
+
+    observed = {}
+
+    def preference_disabled(session, *, workspace_id, preference):
+        observed["session"] = session
+        observed["workspace_id"] = workspace_id
+        observed["preference"] = preference
+        return False
+
+    monkeypatch.setattr(
+        public_trust_preferences,
+        "workspace_public_trust_preference_enabled",
+        preference_disabled,
+    )
+    production_session = object()
+    result = public_verification.ensure_public_artifact_verification(
+        production_session,
+        integrity_session=object(),
+        workspace_id=1,
+        ptl_artifact_id=uuid4(),
+        ptl_artifact_version=1,
+        actor_user_id=7,
+    )
+
+    assert observed == {
+        "session": production_session,
+        "workspace_id": 1,
+        "preference": "public_artifact_verification",
+    }
+    assert result == {"status": "DISABLED", "idempotent": True}
