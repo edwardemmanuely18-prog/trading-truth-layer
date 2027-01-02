@@ -1256,6 +1256,7 @@ class DesktopPackageRawEvidenceAdapter:
                 deal_id=deal.deal_id,
                 execution_id=deal.execution_id,
                 order_id=deal.order_id,
+                position_id=deal.position_id,
             )
 
             raw.instrument.symbol = deal.symbol
