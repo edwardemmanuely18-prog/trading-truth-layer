@@ -199,6 +199,27 @@ identity authority, credential store, Provider Connection lifecycle or
 provider activation is introduced. MT4, MT5 and cTrader acquisition paths
 remain unchanged.
 
+## Read-only Agent control-plane projection (LPC-02E)
+
+The shared host can optionally receive an `AgentControlPlaneAdapter`. It
+accepts only a small, immutable `AgentIdentityProjection` (Agent ID and
+SHA-256 fingerprint of the public key) and an Agent state store's read-only
+`read()` port. The adapter returns a typed snapshot of identity state, cloud
+connection state, runtime freshness, version, timestamps and a sanitized
+error code.
+
+It does not retain the DeviceIdentity object and never receives or exports
+the Agent bearer token, private key, provider-enrollment keys, pairing tokens,
+connector credentials, process paths or executable metadata. Unknown state
+values are normalized to `unknown`; stale heartbeat age is reported
+separately from provider verification.
+
+This is a status/diagnostics projection only. Device identity, credential
+storage, enrollment discovery, pairing, outbound transport, command claim,
+completion, retry and revocation remain owned by the Windows Agent. The
+projection is opt-in and does not attach transports, start polling, or activate
+providers.
+
 ## Development
 
     cd desktop/ttl-local-provider-connector

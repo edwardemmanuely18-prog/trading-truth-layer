@@ -19,6 +19,13 @@ from ttl_local_provider_connector.contracts.worker_protocol import (
     WorkerRequest,
     WorkerResponse,
 )
+from ttl_local_provider_connector.runtime.control_plane import (
+    AgentControlPlaneAdapter,
+    AgentControlPlanePort,
+    AgentControlPlaneSnapshot,
+    AgentIdentityProjection,
+    AgentTransportControlPlaneAdapter,
+)
 from ttl_local_provider_connector.runtime.worker_host import (
     WorkerExecutionError,
 )
@@ -685,6 +692,7 @@ class LocalProviderConnectorHost:
         agent_request_factories: Mapping[str, AgentRequestFactory] | None = None,
         ibkr_ipc_client: Any | None = None,
         package_trust_store: Any | None = None,
+        agent_control_plane: AgentControlPlanePort | None = None,
     ) -> None:
         from ttl_local_provider_connector.runtime.worker_host import WorkerProcessHost
 
@@ -704,6 +712,10 @@ class LocalProviderConnectorHost:
         self.ibkr_gateway_adapter: IBKRLocalIPCRuntimeAdapter | None = None
         self._agent_executor_binding: AgentProviderExecutorBinding | None = None
         self._lifecycle_lock = threading.RLock()
+        if agent_control_plane is not None and not callable(getattr(agent_control_plane, "snapshot", None)):
+            self.worker_runner.close()
+            raise RuntimeIntegrationError("agent_control_plane_adapter_invalid")
+        self.agent_control_plane = agent_control_plane
         self._closed = False
         try:
             for provider_id, request_factory in factories.items():
@@ -761,6 +773,7 @@ class LocalProviderConnectorHost:
         enable_ibkr_ipc: bool = False,
         endpoint_file: Any | None = None,
         package_trust_store: Any | None = None,
+        agent_control_plane: AgentControlPlaneAdapter | None = None,
     ) -> "LocalProviderConnectorHost":
         client = None
         if enable_ibkr_ipc:
@@ -773,7 +786,18 @@ class LocalProviderConnectorHost:
             agent_request_factories=agent_request_factories,
             ibkr_ipc_client=client,
             package_trust_store=package_trust_store,
+            agent_control_plane=agent_control_plane,
         )
+
+    def agent_control_plane_snapshot(
+        self,
+        *,
+        now: Any | None = None,
+    ) -> AgentControlPlaneSnapshot:
+        """Return a sanitized read-only snapshot; no identity or credentials are exported."""
+        if self.agent_control_plane is None:
+            raise RuntimeIntegrationError("agent_control_plane_not_configured")
+        return self.agent_control_plane.snapshot(now=now)
 
     def close(self) -> None:
         with self._lifecycle_lock:
