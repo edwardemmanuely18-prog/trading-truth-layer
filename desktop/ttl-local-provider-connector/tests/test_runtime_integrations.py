@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import threading
+from datetime import datetime, timezone
 import uuid
 from pathlib import Path
 
@@ -12,6 +14,9 @@ from ttl_local_provider_connector.contracts.worker_protocol import (
     WorkerResponse,
 )
 from ttl_local_provider_connector.runtime.integrations import (
+    AgentControlPlaneAdapter,
+    AgentControlPlaneSnapshot,
+    AgentIdentityProjection,
     AgentProviderExecutorBinding,
     AgentProviderConnectorExecutor,
     IBKRBridgeRuntimeAdapter,
@@ -588,3 +593,181 @@ def test_local_provider_host_rejects_attach_after_shutdown():
     host.close()
     with pytest.raises(RuntimeIntegrationError, match="host_closed"):
         host.attach_agent_transport(FakeAgentExecutorPort())
+
+
+
+class FakeAgentStateStore:
+    def __init__(self, value=None, error=None):
+        self.value = dict(value or {})
+        self.error = error
+        self.read_calls = 0
+
+    def read(self):
+        self.read_calls += 1
+        if self.error is not None:
+            raise self.error
+        return dict(self.value)
+
+
+class FakeDeviceIdentity:
+    def __init__(self):
+        self.agent_id = "agent-safe-01"
+        self.public_key_hex = "ab" * 32
+        self.access_token = "TOP-SECRET-BEARER"
+        self.private_key = b"PRIVATE-KEY-MATERIAL"
+        self.pairing_token = "TOP-SECRET-PAIRING"
+
+    def __repr__(self):
+        return (
+            f"FakeDeviceIdentity(agent_id={self.agent_id!r}, "
+            f"access_token={self.access_token!r}, private_key={self.private_key!r})"
+        )
+
+
+def test_agent_identity_projection_copies_only_public_identity_fingerprint():
+    identity = FakeDeviceIdentity()
+    projection = AgentIdentityProjection.from_device_identity(identity)
+
+    assert projection.agent_id == "agent-safe-01"
+    assert projection.public_key_fingerprint == hashlib.sha256(bytes.fromhex("ab" * 32)).hexdigest()
+    assert projection.identity_state == "paired"
+    assert "TOP-SECRET-BEARER" not in repr(projection)
+    assert "PRIVATE-KEY-MATERIAL" not in repr(projection)
+    assert "TOP-SECRET-PAIRING" not in repr(projection)
+
+
+def test_agent_control_plane_snapshot_exposes_only_whitelisted_readonly_state():
+    now = datetime(2027, 1, 2, 8, 0, tzinfo=timezone.utc)
+    store = FakeAgentStateStore({
+        "status": "running",
+        "heartbeat_at": "2027-01-02T07:59:30Z",
+        "agent_version": "2.8.1",
+        "cloud_connection_state": "connected",
+        "cloud_connected_at": "2027-01-02T07:55:00Z",
+        "cloud_disconnected_at": None,
+        "cloud_last_error_code": None,
+        "access_token": "TOP-SECRET-BEARER",
+        "private_key": "TOP-SECRET-PRIVATE-KEY",
+        "connector_credential": "TOP-SECRET-CONNECTOR-CREDENTIAL",
+        "process_path": "/private/install/path",
+    })
+    adapter = AgentControlPlaneAdapter.from_device_identity(FakeDeviceIdentity(), store)
+
+    snapshot = adapter.snapshot(now=now)
+
+    assert isinstance(snapshot, AgentControlPlaneSnapshot)
+    assert snapshot.agent_id == "agent-safe-01"
+    assert snapshot.public_key_fingerprint == hashlib.sha256(bytes.fromhex("ab" * 32)).hexdigest()
+    assert snapshot.identity_state == "paired"
+    assert snapshot.cloud_connection_state == "connected"
+    assert snapshot.runtime_state == "running"
+    assert snapshot.agent_version == "2.8.1"
+    assert snapshot.heartbeat_age_seconds == 30.0
+    assert snapshot.cloud_connected_at == "2027-01-02T07:55:00+00:00"
+    assert snapshot.last_error_code is None
+    rendered = repr(snapshot)
+    for secret in ("TOP-SECRET-BEARER", "TOP-SECRET-PRIVATE-KEY", "TOP-SECRET-CONNECTOR-CREDENTIAL", "/private/install/path"):
+        assert secret not in rendered
+    assert store.read_calls == 1
+
+
+def test_agent_control_plane_snapshot_marks_old_heartbeat_stale():
+    now = datetime(2027, 1, 2, 8, 0, tzinfo=timezone.utc)
+    store = FakeAgentStateStore({
+        "status": "running",
+        "heartbeat_at": "2027-01-02T07:58:00Z",
+        "cloud_connection_state": "reconnecting",
+    })
+    adapter = AgentControlPlaneAdapter(
+        AgentIdentityProjection("agent-safe-01", "a" * 64, "paired"),
+        store,
+        heartbeat_stale_after_seconds=45,
+    )
+
+    snapshot = adapter.snapshot(now=now)
+
+    assert snapshot.runtime_state == "stale"
+    assert snapshot.heartbeat_age_seconds == 120.0
+    assert snapshot.cloud_connection_state == "reconnecting"
+
+
+def test_agent_control_plane_snapshot_preserves_revocation_and_sanitizes_errors():
+    store = FakeAgentStateStore({
+        "status": "degraded",
+        "cloud_connection_state": "revoked",
+        "cloud_last_error_code": "DEVICE_REVOKED",
+        "heartbeat_at": "not-a-timestamp",
+        "agent_version": "  2.8.1  ",
+    })
+    adapter = AgentControlPlaneAdapter(
+        AgentIdentityProjection("agent-safe-01", "b" * 64, "paired"),
+        store,
+    )
+
+    snapshot = adapter.snapshot(now=datetime(2027, 1, 2, tzinfo=timezone.utc))
+
+    assert snapshot.cloud_connection_state == "revoked"
+    assert snapshot.runtime_state == "degraded"
+    assert snapshot.heartbeat_age_seconds is None
+    assert snapshot.agent_version == "2.8.1"
+    assert snapshot.last_error_code == "DEVICE_REVOKED"
+
+
+def test_agent_control_plane_snapshot_drops_untrusted_error_text_and_unknown_states():
+    store = FakeAgentStateStore({
+        "status": "shell-command-injected",
+        "cloud_connection_state": "secret-token-value",
+        "cloud_last_error_code": "Bearer TOP-SECRET",
+    })
+    adapter = AgentControlPlaneAdapter(
+        AgentIdentityProjection(None, None, "not_paired"),
+        store,
+    )
+
+    snapshot = adapter.snapshot(now=datetime(2027, 1, 2, tzinfo=timezone.utc))
+
+    assert snapshot.identity_state == "not_paired"
+    assert snapshot.cloud_connection_state == "not_paired"
+    assert snapshot.runtime_state == "unknown"
+    assert snapshot.last_error_code is None
+    assert "TOP-SECRET" not in repr(snapshot)
+
+
+def test_agent_control_plane_adapter_requires_aware_time_and_readonly_state_port():
+    store = FakeAgentStateStore({"status": "running"})
+    identity = AgentIdentityProjection(None, None, "not_paired")
+    with pytest.raises(RuntimeIntegrationError, match="state_read_port_unavailable"):
+        AgentControlPlaneAdapter(identity, object())
+
+    adapter = AgentControlPlaneAdapter(identity, store)
+    with pytest.raises(RuntimeIntegrationError, match="timezone_aware"):
+        adapter.snapshot(now=datetime(2027, 1, 2))
+
+
+def test_local_provider_host_exposes_agent_snapshot_only_when_explicitly_configured():
+    identity = AgentIdentityProjection("agent-safe-01", "c" * 64, "paired")
+    adapter = AgentControlPlaneAdapter(
+        identity,
+        FakeAgentStateStore({"status": "running", "cloud_connection_state": "connected"}),
+    )
+    host = LocalProviderConnectorHost(
+        worker_definitions={},
+        canonical_engine_resolver=lambda _provider: "desktop_trading",
+        agent_control_plane=adapter,
+    )
+    try:
+        snapshot = host.agent_control_plane_snapshot()
+        assert snapshot.agent_id == "agent-safe-01"
+        assert snapshot.cloud_connection_state == "connected"
+    finally:
+        host.close()
+
+    unconfigured = LocalProviderConnectorHost(
+        worker_definitions={},
+        canonical_engine_resolver=lambda _provider: "desktop_trading",
+    )
+    try:
+        with pytest.raises(RuntimeIntegrationError, match="not_configured"):
+            unconfigured.agent_control_plane_snapshot()
+    finally:
+        unconfigured.close()
