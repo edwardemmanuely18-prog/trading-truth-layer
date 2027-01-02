@@ -714,7 +714,8 @@ def test_agent_control_plane_snapshot_preserves_revocation_and_sanitizes_errors(
     assert snapshot.runtime_state == "degraded"
     assert snapshot.heartbeat_age_seconds is None
     assert snapshot.agent_version == "2.8.1"
-    assert snapshot.last_error_code == "DEVICE_REVOKED"
+    assert snapshot.last_error_code is None
+    assert snapshot.cloud_last_error_code == "DEVICE_REVOKED"
 
 
 def test_agent_control_plane_snapshot_drops_untrusted_error_text_and_unknown_states():
