@@ -125,6 +125,9 @@ class NinjaTraderAdapter(BaseDesktopAdapter):
             for item in accounts:
                 if str(item.get("account_id")) == str(configured_id):
                     return dict(item)
+            # Explicit account identity is authoritative. Never substitute a
+            # different connected account when the requested account is absent.
+            return None
 
         if configured_name:
             for item in accounts:
@@ -133,6 +136,7 @@ class NinjaTraderAdapter(BaseDesktopAdapter):
                     == str(configured_name).strip().lower()
                 ):
                     return dict(item)
+            return None
 
         connected = [
             item
