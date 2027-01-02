@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import DesktopAgentProviderSelectionPanel, {
     type DesktopAgentProviderSelection,
 } from "@/components/provider-connections/DesktopAgentProviderSelectionPanel";
@@ -26,12 +26,12 @@ export default function DesktopAgentConnectionBindingStep({
     const [error, setError] = useState("");
     const [notice, setNotice] = useState("");
 
-    function changeSelection(next: DesktopAgentProviderSelection | null) {
+    const changeSelection = useCallback((next: DesktopAgentProviderSelection | null) => {
         setSelection(next);
         setBound(false);
         setError("");
         setNotice("");
-    }
+    }, []);
 
     async function bindSelection() {
         if (!connectionId || !selection || binding) return;
