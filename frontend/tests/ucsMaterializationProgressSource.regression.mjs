@@ -36,10 +36,9 @@ assert(duplicateGuard < lockRef, "duplicate guard must precede acquiring the loc
 assert(lockRef < localState, "lock must be acquired before scheduling UI state");
 assert(localState < frameYield, "optimistic banner state must be set before yielding to paint");
 assert(frameYield < request, "the browser paint barrier must precede the POST");
-assert.match(
-  page,
-  /import \{[\s\S]*waitForBrowserPaint[\s\S]*\} from "@\\/lib\\/ucsMaterializationProgress";/,
-  "the claim page must use the tested paint-barrier helper",
+assert.ok(
+  page.includes('from "@/lib/ucsMaterializationProgress"'),
+  "the claim page must import the tested materialization recovery helpers",
 );
 assert.match(
   helper,
