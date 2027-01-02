@@ -105,7 +105,7 @@ def test_resend_webhook_apply_is_one_transaction_with_single_function_and_trigge
 
 def test_resend_webhook_database_routines_use_narrow_secdef_grant_and_no_raw_recipient_storage():
     sql = read(SQL_ROOT / "034_notifications_v2_resend_webhook_apply.sql")
-    assert sql.count("SECURITY DEFINER") == 2
+    assert sql.count("LANGUAGE plpgsql\nSECURITY DEFINER") == 2
     assert sql.count("SET search_path = pg_catalog, public") == 2
     assert "session_user <> 'ttl_app_runtime'" in sql
     assert "GRANT EXECUTE ON FUNCTION public.ttl_notifications_apply_resend_event_v2" in sql
