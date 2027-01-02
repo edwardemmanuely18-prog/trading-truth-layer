@@ -100,7 +100,7 @@ assert.match(helper, /export function readMaterializationRecovery\(/,
   "recovery state must be validated before use");
 assert.match(helper, /export function clearMaterializationRecovery\(/,
   "failed terminal requests can clear stale UI locators");
-assert.match(helper, /export function completedMaterializationProgress\(/,
+assert.match(helper, /export function completedMaterializationProgress</,
   "terminal completion normalization must be unit-testable");
 
 console.log("PASS  materialization progress is painted before the POST and duplicate clicks are blocked");
