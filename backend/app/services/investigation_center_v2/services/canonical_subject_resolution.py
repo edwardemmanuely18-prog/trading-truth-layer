@@ -6,7 +6,7 @@ IIS does not mint canonical identities. This module verifies identifiers against
 TTL's existing owning domains and leaves unsupported/unavailable types PENDING.
 """
 
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from typing import Any, Mapping
 from uuid import UUID
 
@@ -193,7 +193,7 @@ def _verify_related_ptl_subjects(
             "Related PTL Funds or Strategies can only be selected after this IEC institution is linked to a PTL Institution subject."
         )
     ptl_institution_id = UUID(str(institution["subject_id"]))
-    as_of = date.today()
+    as_of = datetime.now(timezone.utc).date()
 
     selected_subjects = db.execute(
         text("""
