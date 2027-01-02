@@ -26,7 +26,7 @@ assert.match(form, /iec_institutional_profile_id === iecProfileId/);
 assert.match(form, /setSelectedRelatedSubjectIds\(\[\]\)/);
 assert.ok(form.includes('if (next === "CLAIM")') && form.includes('setIecProfileId("")'));
 assert.match(form, /if \(!iecProfileId\)[\s\S]*?setIecSystemsLoading\(false\)/);
-assert.match(form, /setIecProfileId\("\")/);
+assert.ok(form.includes('setIecProfileId("")'));
 
 assert.match(ptlApi, /export function listPTLSubjects\([\s\S]*?subjectType\?: PTLSubjectType/);
 assert.match(ptlApi, /params\.set\("subject_type", subjectType\)/);
