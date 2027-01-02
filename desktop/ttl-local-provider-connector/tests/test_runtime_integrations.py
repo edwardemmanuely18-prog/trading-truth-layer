@@ -13,10 +13,14 @@ from ttl_local_provider_connector.contracts.worker_protocol import (
     WorkerRequest,
     WorkerResponse,
 )
-from ttl_local_provider_connector.runtime.integrations import (
+from ttl_local_provider_connector.runtime.control_plane import (
     AgentControlPlaneAdapter,
+    AgentControlPlaneError,
     AgentControlPlaneSnapshot,
     AgentIdentityProjection,
+    AgentTransportControlPlaneAdapter,
+)
+from ttl_local_provider_connector.runtime.integrations import (
     AgentProviderExecutorBinding,
     AgentProviderConnectorExecutor,
     IBKRBridgeRuntimeAdapter,
@@ -611,7 +615,7 @@ class FakeAgentStateStore:
 
 class FakeDeviceIdentity:
     def __init__(self):
-        self.agent_id = "agent-safe-01"
+        self.agent_id = "11111111-1111-4111-8111-111111111111"
         self.public_key_hex = "ab" * 32
         self.access_token = "TOP-SECRET-BEARER"
         self.private_key = b"PRIVATE-KEY-MATERIAL"
@@ -628,7 +632,7 @@ def test_agent_identity_projection_copies_only_public_identity_fingerprint():
     identity = FakeDeviceIdentity()
     projection = AgentIdentityProjection.from_device_identity(identity)
 
-    assert projection.agent_id == "agent-safe-01"
+    assert projection.agent_id == "11111111-1111-4111-8111-111111111111"
     assert projection.public_key_fingerprint == hashlib.sha256(bytes.fromhex("ab" * 32)).hexdigest()
     assert projection.identity_state == "paired"
     assert "TOP-SECRET-BEARER" not in repr(projection)
@@ -656,7 +660,7 @@ def test_agent_control_plane_snapshot_exposes_only_whitelisted_readonly_state():
     snapshot = adapter.snapshot(now=now)
 
     assert isinstance(snapshot, AgentControlPlaneSnapshot)
-    assert snapshot.agent_id == "agent-safe-01"
+    assert snapshot.agent_id == "11111111-1111-4111-8111-111111111111"
     assert snapshot.public_key_fingerprint == hashlib.sha256(bytes.fromhex("ab" * 32)).hexdigest()
     assert snapshot.identity_state == "paired"
     assert snapshot.cloud_connection_state == "connected"
@@ -679,7 +683,7 @@ def test_agent_control_plane_snapshot_marks_old_heartbeat_stale():
         "cloud_connection_state": "reconnecting",
     })
     adapter = AgentControlPlaneAdapter(
-        AgentIdentityProjection("agent-safe-01", "a" * 64, "paired"),
+        AgentIdentityProjection("11111111-1111-4111-8111-111111111111", "a" * 64, "paired"),
         store,
         heartbeat_stale_after_seconds=45,
     )
@@ -700,7 +704,7 @@ def test_agent_control_plane_snapshot_preserves_revocation_and_sanitizes_errors(
         "agent_version": "  2.8.1  ",
     })
     adapter = AgentControlPlaneAdapter(
-        AgentIdentityProjection("agent-safe-01", "b" * 64, "paired"),
+        AgentIdentityProjection("11111111-1111-4111-8111-111111111111", "b" * 64, "paired"),
         store,
     )
 
@@ -745,7 +749,7 @@ def test_agent_control_plane_adapter_requires_aware_time_and_readonly_state_port
 
 
 def test_local_provider_host_exposes_agent_snapshot_only_when_explicitly_configured():
-    identity = AgentIdentityProjection("agent-safe-01", "c" * 64, "paired")
+    identity = AgentIdentityProjection("11111111-1111-4111-8111-111111111111", "c" * 64, "paired")
     adapter = AgentControlPlaneAdapter(
         identity,
         FakeAgentStateStore({"status": "running", "cloud_connection_state": "connected"}),
@@ -757,7 +761,7 @@ def test_local_provider_host_exposes_agent_snapshot_only_when_explicitly_configu
     )
     try:
         snapshot = host.agent_control_plane_snapshot()
-        assert snapshot.agent_id == "agent-safe-01"
+        assert snapshot.agent_id == "11111111-1111-4111-8111-111111111111"
         assert snapshot.cloud_connection_state == "connected"
     finally:
         host.close()
@@ -771,3 +775,43 @@ def test_local_provider_host_exposes_agent_snapshot_only_when_explicitly_configu
             unconfigured.agent_control_plane_snapshot()
     finally:
         unconfigured.close()
+
+
+
+def test_agent_transport_control_plane_adapter_uses_agent_owned_identity_and_state_only():
+    transport = type(
+        "FakeAgentTransport",
+        (),
+        {
+            "identity": FakeDeviceIdentity(),
+            "state_store": FakeAgentStateStore({
+                "status": "running",
+                "heartbeat_at": "2027-01-02T07:59:30Z",
+            }),
+        },
+    )()
+    adapter = AgentTransportControlPlaneAdapter(transport)
+    snapshot = adapter.snapshot(now=datetime(2027, 1, 2, 8, 0, tzinfo=timezone.utc))
+
+    assert snapshot.agent_id == "11111111-1111-4111-8111-111111111111"
+    assert snapshot.identity_state == "paired"
+    assert snapshot.runtime_state == "running"
+    assert snapshot.heartbeat_age_seconds == 30.0
+    assert "TOP-SECRET-BEARER" not in repr(snapshot)
+    assert "PRIVATE-KEY-MATERIAL" not in repr(snapshot)
+
+
+def test_paired_agent_without_cloud_status_reports_unknown_not_unpaired():
+    adapter = AgentControlPlaneAdapter(
+        AgentIdentityProjection(
+            "11111111-1111-4111-8111-111111111111",
+            "d" * 64,
+            "paired",
+        ),
+        FakeAgentStateStore({"status": "running"}),
+    )
+    snapshot = adapter.snapshot(
+        now=datetime(2027, 1, 2, tzinfo=timezone.utc)
+    )
+    assert snapshot.identity_state == "paired"
+    assert snapshot.cloud_connection_state == "unknown"
