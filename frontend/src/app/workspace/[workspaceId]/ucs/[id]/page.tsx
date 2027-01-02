@@ -21,6 +21,7 @@ import {
   isRetryableMaterializationStatusError,
   materializationRecoveryStorageKey,
   readMaterializationRecovery,
+  TerminalMaterializationFailure,
   type MaterializationRecoveryRecord,
   writeMaterializationRecovery,
 } from "@/lib/ucsMaterializationProgress";
@@ -1079,7 +1080,7 @@ export default function InternalClaimViewPage() {
           }
         }
         materializationIdempotencyKeyRef.current = null;
-        throw new Error(
+        throw new TerminalMaterializationFailure(
           status.error ??
             status.message ??
             "Materialization failed before the new institutional snapshot was persisted.",
@@ -1397,16 +1398,16 @@ export default function InternalClaimViewPage() {
         const message =
           error instanceof Error ? error.message : String(error);
         setMaterializationError(message);
-        if (isRetryableMaterializationStatusError(error)) {
+        if (error instanceof TerminalMaterializationFailure) {
           setMaterializationProgress((current) =>
             current
               ? {
                   ...current,
-                  status: "RUNNING",
-                  stage: "Connection interrupted",
-                  message: "The durable request is preserved. Refresh to reconnect to the same operation; no replacement request was created.",
+                  status: "FAILED",
+                  stage: "Materialization failed",
+                  message,
                 }
-              : current,
+              : null,
           );
         } else {
           // A status/authorization error does not prove the durable operation
@@ -1416,7 +1417,9 @@ export default function InternalClaimViewPage() {
               ? {
                   ...current,
                   status: "RUNNING",
-                  stage: "Recovery requires attention",
+                  stage: isRetryableMaterializationStatusError(error)
+                    ? "Connection interrupted"
+                    : "Recovery requires attention",
                   message,
                 }
               : current,
