@@ -5,7 +5,7 @@ on:
     branches:
       - main
     paths:
-      - "frontend/src/app/workspace/[workspaceId]/ucs/[id]/page.tsx"
+      - "frontend/src/app/workspace/**/ucs/**"
       - "frontend/src/lib/ucsMaterializationProgress.ts"
       - "frontend/tests/ucsMaterializationProgress.regression.ts"
       - "frontend/tests/ucsMaterializationProgressSource.regression.mjs"
