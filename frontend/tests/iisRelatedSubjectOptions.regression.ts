@@ -157,4 +157,4 @@ assert(!options.some((item) => item.subject_id === "future-fund"), "Future relat
 assert(buildIISRelatedPTLSubjectOptions(institution, { ...graph, subject_id: "another-institution" }, "2027-01-02").length === 0, "A graph for another institution must be rejected");
 assert(buildIISRelatedPTLSubjectOptions({ ...institution, profile_status: "ARCHIVED" }, graph, "2027-01-02").length === 0, "Archived Institutions must not expose related-entity choices");
 
-console.log("IIS related PTL subject projection regression: 10 assertions PASS");
+console.log("IIS related PTL subject projection regression: 11 assertions PASS");
