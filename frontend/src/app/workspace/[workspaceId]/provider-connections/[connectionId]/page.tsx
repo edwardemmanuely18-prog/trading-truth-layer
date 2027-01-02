@@ -5,8 +5,12 @@ import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 
 import Navbar from "@/components/Navbar";
+import DesktopAgentProviderSelectionPanel, {
+    type DesktopAgentProviderSelection,
+} from "@/components/provider-connections/DesktopAgentProviderSelectionPanel";
 import { decodeProviderConnectionRouteParam } from "@/lib/providerConnectionRoute";
 import {
+    bindDesktopAgentToProviderConnection,
     deleteProviderConnection,
     downloadDesktopBridge,
     getProviderConnection,
@@ -15,7 +19,7 @@ import {
     type ProviderConnectionDetail,
 } from "@/lib/api";
 
-type Action = "idle" | "verify" | "synchronize" | "delete" | "download_bridge";
+type Action = "idle" | "verify" | "synchronize" | "delete" | "download_bridge" | "bind_agent";
 type Tone = "success" | "warning" | "danger" | "neutral";
 
 function humanize(value: string | null | undefined): string {
@@ -87,6 +91,7 @@ export default function ProviderConnectionDetailPage() {
     const [action, setAction] = useState<Action>("idle");
     const [error, setError] = useState<string | null>(null);
     const [feedback, setFeedback] = useState<{ tone: "success" | "error"; message: string } | null>(null);
+    const [agentSelection, setAgentSelection] = useState<DesktopAgentProviderSelection | null>(null);
 
     const load = useCallback(async (quiet = false) => {
         if (quiet) setRefreshing(true);
@@ -209,6 +214,48 @@ export default function ProviderConnectionDetailPage() {
         }
     }
 
+    async function handleBindDesktopAgent() {
+        if (!connection || !agentSelection || action !== "idle") return;
+        if (agentSelection.account_selection_required && !agentSelection.account_ref) {
+            setFeedback({
+                tone: "error",
+                message: "Select the exact account reported for this installation before binding it.",
+            });
+            return;
+        }
+        const replaceExisting = Boolean(connection.desktop_agent_binding);
+        if (replaceExisting && !window.confirm(
+            "Replace the existing Windows Agent / installation binding for this Provider Connection? The new selection will become the active discovery binding.",
+        )) return;
+
+        setAction("bind_agent");
+        setFeedback(null);
+        try {
+            await bindDesktopAgentToProviderConnection(workspaceId, connectionId, {
+                agent_id: agentSelection.agent_id,
+                installation_id: agentSelection.installation_id,
+                account_ref: agentSelection.account_ref,
+                inventory_sha256: agentSelection.inventory_sha256,
+                replace_existing: replaceExisting,
+            });
+            await load(true);
+            setAgentSelection(null);
+            setFeedback({
+                tone: "success",
+                message: "The Windows Agent, installation and selected account were bound through Provider Source Context. This records discovery provenance only; provider authentication and verification remain separate.",
+            });
+        } catch (caught) {
+            setFeedback({
+                tone: "error",
+                message: caught instanceof Error
+                    ? caught.message
+                    : "The Windows Agent selection could not be bound to this Provider Connection.",
+            });
+        } finally {
+            setAction("idle");
+        }
+    }
+
     if (loading) {
         return (
             <div className="min-h-screen bg-slate-50">
@@ -244,6 +291,10 @@ export default function ProviderConnectionDetailPage() {
 
     const statistics = connection.statistics;
     const busy = action !== "idle";
+    const normalizedProvider = connection.provider.trim().toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+    const supportsWindowsAgentBinding =
+        connection.engine.trim().toLowerCase() === "desktop_trading_engine" &&
+        ["metatrader 4", "metatrader 5"].includes(normalizedProvider);
 
     return (
         <div className="min-h-screen bg-slate-50">
@@ -277,6 +328,70 @@ export default function ProviderConnectionDetailPage() {
                 {error ? <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900" role="status">{error}</div> : null}
                 {feedback ? (
                     <div className={"mt-4 rounded-xl border p-3 text-xs " + (feedback.tone === "success" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-rose-200 bg-rose-50 text-rose-800")} role="status">{feedback.message}</div>
+                ) : null}
+
+                {supportsWindowsAgentBinding ? (
+                    <section className="mt-5 rounded-xl border border-slate-200 bg-white p-5">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                                <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-400">Stage 5 · Windows Agent binding</p>
+                                <h2 className="mt-1 text-sm font-semibold text-slate-950">Bind the approved computer and exact terminal</h2>
+                                <p className="mt-2 max-w-3xl text-xs leading-5 text-slate-600">
+                                    Select an active, approved Agent, the exact {humanize(connection.provider)} installation and (when reported) its exact account. TTL validates the latest inventory digest and stores only opaque references and privacy-minimized discovery metadata in Provider Source Context.
+                                </p>
+                            </div>
+                            <StatusPill
+                                label={connection.desktop_agent_binding ? "Discovery bound" : "Not bound"}
+                                tone={connection.desktop_agent_binding ? "success" : "warning"}
+                            />
+                        </div>
+                        {connection.desktop_agent_binding ? (
+                            <div className="mt-4 grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2">
+                                <div>
+                                    <p className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Approved computer</p>
+                                    <p className="mt-1 text-xs font-semibold text-slate-900">{connection.desktop_agent_binding.agent.agent_label || "Windows Agent"}</p>
+                                    <p className="mt-1 text-[10px] text-slate-500">Bound {dateLabel(connection.desktop_agent_binding.bound_at)}</p>
+                                </div>
+                                <div>
+                                    <p className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Installation</p>
+                                    <p className="mt-1 text-xs font-semibold text-slate-900">{connection.desktop_agent_binding.installation.display_name || humanize(connection.provider)}</p>
+                                    <p className="mt-1 text-[10px] text-slate-500">
+                                        {connection.desktop_agent_binding.account?.account_label || "No provider account reference"}
+                                        {" · "}
+                                        {humanize(connection.desktop_agent_binding.provider_verification_status)}
+                                    </p>
+                                </div>
+                            </div>
+                        ) : null}
+                        <div className="mt-4">
+                            <DesktopAgentProviderSelectionPanel
+                                workspaceId={workspaceId}
+                                provider={connection.provider}
+                                onSelectionChange={setAgentSelection}
+                            />
+                        </div>
+                        <div className="mt-4 flex flex-wrap items-center gap-3">
+                            <button
+                                type="button"
+                                disabled={
+                                    busy ||
+                                    !agentSelection ||
+                                    (agentSelection.account_selection_required && !agentSelection.account_ref)
+                                }
+                                onClick={() => void handleBindDesktopAgent()}
+                                className="inline-flex min-h-10 items-center justify-center rounded-lg bg-slate-950 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                                {action === "bind_agent"
+                                    ? "Binding selection…"
+                                    : connection.desktop_agent_binding
+                                        ? "Replace Agent binding"
+                                        : "Bind selected computer"}
+                            </button>
+                            <p className="text-[10px] leading-4 text-slate-500">
+                                Binding is not provider verification, bridge pairing or evidence acquisition. Verify remains a separate step after the provider-native connection is ready.
+                            </p>
+                        </div>
+                    </section>
                 ) : null}
 
                 {connection.bridge_required && connection.bridge_mode === "paired_https" ? (
