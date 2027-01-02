@@ -56,9 +56,11 @@ allowlist.
   exit.
 - Timeout, cancellation, malformed/oversized output, correlation mismatch and
   non-zero exit lead to process termination and cleanup.
-- On POSIX, workers start in a new session and the host terminates the process
-  group. The current Windows implementation creates a new process group but
-  only terminates the direct worker process.
+- LPC-03E now assigns Windows workers to a per-worker Job Object before
+  resuming their suspended primary thread. The Job Object kills descendants
+  on close and applies process-count, memory and CPU-time limits. Non-Windows
+  production worker launch fails closed until a signed sandbox helper exists.
+  POSIX process groups are test-only cleanup, not a production sandbox.
 - WorkerHostHealth reports readiness, registered/active/queued counts,
   concurrency and queue limits, success/failure counts, timestamps and a
   sanitized error code. Worker stdout/stderr contents and credentials are not
@@ -66,11 +68,12 @@ allowlist.
 
 ## 5. Explicit isolation limitations
 
-**The host is a process supervisor, not an OS security sandbox.** The current
-slice does not enforce a restricted Windows token, AppContainer, Job Object,
-macOS sandbox profile, filesystem ACL, network-denial rule or OS-level CPU,
-memory and process-count quota. Windows descendant-process containment remains
-a separate platform task; macOS sandbox integration also remains separate.
+**Worker isolation remains incomplete.** LPC-03E adds Windows Job Object
+process-tree cleanup and resource limits, but not restricted tokens,
+AppContainer, filesystem/network policy or a macOS signed sandbox helper.
+Non-Windows production worker execution is blocked until that helper is
+provisioned and validated. These controls do not replace a full platform
+security review.
 
 Hash checks detect post-registration file changes but do not authenticate the
 publisher and cannot fully eliminate TOCTOU if package or runtime directories
@@ -90,3 +93,19 @@ and operation rejection, integrity mismatch, symlink rejection, timeout,
 non-zero exit, malformed/no/oversized response, multiple response frames,
 worker self-verification rejection, stderr non-disclosure, queue limits,
 cancellation and shutdown.
+
+
+## 7. LPC-03E update — package trust and launch gate
+
+The follow-on LPC-03E slice adds a detached Ed25519 manifest verifier, a
+trust-anchor model with active, verify-only and revoked states, archive digest
+verification, bounded ZIP extraction, traversal/symlink/special-file rejection,
+immutable version directories, protected install paths, atomic activation and
+rollback pointers. The worker host revalidates the signed manifest, package
+archive and every installed file before launch; a missing trust store or
+revoked key fails closed.
+
+This is an implementation primitive, not a customer update service. Trusted
+key provisioning, authenticated trust-store rotation/revocation distribution,
+signed installer delivery, Windows restricted execution and the macOS
+sandboxed helper remain outstanding acceptance work.
