@@ -50,7 +50,7 @@ jobs:
           python -m compileall -q \
             app/services/claim_operations_v2/claim_lifecycle_gate.py \
             app/services/claim_operations_v2/models.py \
-            app/services/claim_operations_v2/requirement_policy.py
+            app/services/claim_operations_v2/requirement_policy.py \
             app/services/claim_operations_v2/evidence_eligibility.py
       - name: Run all-claim-type lifecycle blocker matrix
         run: |
