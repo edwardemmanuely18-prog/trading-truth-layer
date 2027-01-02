@@ -899,9 +899,11 @@ def get_ptl_artifact(
     workspace_id: int,
     artifact_id: UUID,
     artifact_version: int | None = Query(default=None, ge=1),
+    certificate_id: str | None = Query(default=None, max_length=40),
     db: Session = Depends(get_db),
     access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.artifacts.read")),
     commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_REPORTS_PAGE),
+    ucs: ClaimOperationsService = Depends(get_ucs_service),
     integrity_db: Session = Depends(get_artifact_integrity_db),
 ):
     from app.services.public_trust_layer_v2.services.artifact_service import get_artifact
@@ -943,154 +945,63 @@ def get_ptl_artifact(
                 status_code=409,
                 detail={"code": "ptl_artifact_integrity_verification_failed", "message": "The PTL artifact could not be reconciled to a trusted AIV2 signature."},
             ) from exc
+
+        if certificate_id is not None:
+            certificate_ref = certificate_id.strip()
+            from app.models.public_trust_layer_v2 import PTLArtifactV2
+            from app.services.claim_operations_v2.public_verification import (
+                PublicClaimVerificationService,
+                PublicVerificationNotFound,
+                PublicVerificationUnavailable,
+            )
+            row = db.query(PTLArtifactV2).filter(
+                PTLArtifactV2.workspace_id == workspace_id,
+                PTLArtifactV2.artifact_id == artifact_id,
+                PTLArtifactV2.artifact_version == int(artifact.get("artifact_version") or 0),
+            ).first()
+            if (
+                row is None
+                or row.artifact_type not in {"VERIFICATION_CERTIFICATE", "INSTITUTIONAL_CLAIM_REPORT"}
+                or row.artifact_status != "GENERATED_INTERNAL_PREVIEW"
+                or row.publication_authorized is not False
+                or row.external_access_enabled is not False
+            ):
+                raise HTTPException(status_code=404, detail={"code": "internal_verification_artifact_not_found"})
+            lineage = row.source_lineage_json or {}
+            if isinstance(lineage, str):
+                try:
+                    lineage = json.loads(lineage)
+                except (TypeError, ValueError):
+                    lineage = {}
+            internal_refs = lineage.get("internal_source_refs", {}) if isinstance(lineage, dict) else {}
+            if (
+                not isinstance(internal_refs, dict)
+                or str(internal_refs.get("verification_certificate_id") or "").strip() != certificate_ref
+            ):
+                raise HTTPException(status_code=404, detail={"code": "certificate_artifact_binding_not_found"})
+            verifier = PublicClaimVerificationService(
+                db=db,
+                ucs=ucs,
+                authorized_workspace_id=workspace_id,
+            )
+            try:
+                record = verifier.resolve(certificate_ref)
+            except PublicVerificationNotFound as exc:
+                raise HTTPException(
+                    status_code=404,
+                    detail={"code": "internal_claim_verification_not_found", "message": str(exc)},
+                ) from exc
+            except PublicVerificationUnavailable as exc:
+                raise HTTPException(
+                    status_code=409,
+                    detail={"code": "internal_claim_verification_unavailable", "message": str(exc)},
+                ) from exc
+            artifact["claim_verification"] = asdict(record)
+            artifact["verification_mode"] = "AUTHENTICATED_WORKSPACE_INTERNAL_PREVIEW"
+            artifact["document_access"] = "NOT_AUTHORIZED"
         return artifact
     except (PTLArtifactNotFound, PTLArtifactConflict, PTLArtifactValidationError, PTLArtifactSourceUnavailable) as exc:
         _raise_artifact_error(exc)
-
-
-@router.get("/internal-verification/artifacts/{artifact_id}")
-def get_internal_artifact_verification(
-    workspace_id: int,
-    artifact_id: UUID,
-    artifact_version: int = Query(ge=1),
-    certificate_id: str | None = Query(default=None, max_length=40),
-    db: Session = Depends(get_db),
-    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.artifacts.internal_verification.read")),
-    commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_REPORTS_PAGE),
-    ucs: ClaimOperationsService = Depends(get_ucs_service),
-    integrity_db: Session = Depends(get_artifact_integrity_db),
-):
-    """Verify one exact internal PTL PDF and optional bound TVS certificate.
-
-    This is an authenticated workspace operation, not a public proof endpoint.
-    It does not read public-trust preferences, issue an AIV2 public grant,
-    publish the report, enable external access, or return PDF bytes.
-    """
-    from app.models.public_trust_layer_v2 import PTLArtifactV2
-    from app.services.public_trust_layer_v2.services.artifact_service import get_artifact
-    from app.services.claim_operations_v2.public_verification import (
-        PublicClaimVerificationService,
-        PublicVerificationNotFound,
-        PublicVerificationUnavailable,
-    )
-
-    try:
-        artifact = get_artifact(
-            db,
-            workspace_id=workspace_id,
-            artifact_id=artifact_id,
-            artifact_version=artifact_version,
-        )
-    except (PTLArtifactNotFound, PTLArtifactConflict, PTLArtifactValidationError, PTLArtifactSourceUnavailable) as exc:
-        _raise_artifact_error(exc)
-
-    row = db.query(PTLArtifactV2).filter(
-        PTLArtifactV2.workspace_id == workspace_id,
-        PTLArtifactV2.artifact_id == artifact_id,
-        PTLArtifactV2.artifact_version == artifact_version,
-    ).first()
-    allowed_types = {"VERIFICATION_CERTIFICATE", "INSTITUTIONAL_CLAIM_REPORT", "ALLOCATOR_DUE_DILIGENCE_REPORT"}
-    if (
-        row is None
-        or row.artifact_type not in allowed_types
-        or row.artifact_status != "GENERATED_INTERNAL_PREVIEW"
-        or row.publication_authorized is not False
-        or row.external_access_enabled is not False
-        or row.media_type != "application/pdf"
-        or not str(row.file_name or "").lower().endswith(".pdf")
-    ):
-        raise HTTPException(status_code=404, detail={"code": "internal_verification_artifact_not_found"})
-
-    if certificate_id is not None:
-        certificate_id = certificate_id.strip()
-        lineage = row.source_lineage_json or {}
-        if isinstance(lineage, str):
-            try:
-                lineage = json.loads(lineage)
-            except (TypeError, ValueError):
-                lineage = {}
-        internal_refs = lineage.get("internal_source_refs", {}) if isinstance(lineage, dict) else {}
-        if (
-            row.artifact_type not in {"VERIFICATION_CERTIFICATE", "INSTITUTIONAL_CLAIM_REPORT"}
-            or not isinstance(internal_refs, dict)
-            or str(internal_refs.get("verification_certificate_id") or "").strip() != certificate_id
-        ):
-            raise HTTPException(status_code=404, detail={"code": "certificate_artifact_binding_not_found"})
-
-    link = artifact.get("integrity")
-    if not isinstance(link, dict):
-        raise HTTPException(
-            status_code=409,
-            detail={"code": "ptl_artifact_integrity_not_registered", "message": "This exact PDF version has no AIV2 integrity registration."},
-        )
-    try:
-        artifact_integrity = verify_registered_artifact(
-            integrity_db,
-            workspace_id=workspace_id,
-            artifact_id=str(link.get("artifact_id") or ""),
-            artifact_version=int(link.get("artifact_version") or 0),
-            expected_manifest_sha256=str(link.get("manifest_sha256") or ""),
-            expected_fields={
-                "artifact_version": int(artifact.get("artifact_version") or 0),
-                "producer_domain": "PUBLIC_TRUST_LAYER",
-                "producer_kind": str(artifact.get("artifact_type") or "").upper(),
-                "producer_artifact_ref": str(artifact.get("artifact_id") or ""),
-                "producer_version": "PTL_ARTIFACT_SERVICE/1.0.0",
-                "artifact_role": "PTL_INTERNAL_ARTIFACT",
-                "classification": str(artifact.get("classification") or "").upper(),
-                "file_name": str(artifact.get("file_name") or ""),
-                "media_type": str(artifact.get("media_type") or "").lower(),
-                "byte_length": int(artifact.get("byte_length") or 0),
-                "content_sha256": str(artifact.get("content_sha256") or "").lower(),
-            },
-        )
-    except ArtifactIntegrityVerificationError as exc:
-        raise HTTPException(
-            status_code=409,
-            detail={"code": "ptl_artifact_integrity_verification_failed", "message": "The PTL artifact could not be reconciled to a trusted AIV2 signature."},
-        ) from exc
-
-    claim_record = None
-    if certificate_id is not None:
-        verifier = PublicClaimVerificationService(
-            db=db,
-            ucs=ucs,
-            authorized_workspace_id=workspace_id,
-        )
-        try:
-            claim_record = asdict(verifier.resolve(certificate_id))
-        except PublicVerificationNotFound as exc:
-            raise HTTPException(status_code=404, detail={"code": "internal_claim_verification_not_found", "message": str(exc)}) from exc
-        except PublicVerificationUnavailable as exc:
-            raise HTTPException(status_code=409, detail={"code": "internal_claim_verification_unavailable", "message": str(exc)}) from exc
-
-    return JSONResponse(
-        content=jsonable_encoder({
-            "workspace_id": workspace_id,
-            "artifact": {
-                "artifact_id": str(artifact_id),
-                "artifact_version": artifact_version,
-                "artifact_type": artifact.get("artifact_type"),
-                "title": artifact.get("title"),
-                "file_name": artifact.get("file_name"),
-                "content_sha256": artifact.get("content_sha256"),
-                "byte_length": artifact.get("byte_length"),
-                "publication_authorized": False,
-                "external_access_enabled": False,
-            },
-            "artifact_integrity": artifact_integrity,
-            "claim_verification": claim_record,
-            "verification_mode": "AUTHENTICATED_WORKSPACE_INTERNAL_PREVIEW",
-            "document_access": "NOT_AUTHORIZED",
-        }),
-        headers={
-            "Cache-Control": "private, no-store, max-age=0",
-            "X-Content-Type-Options": "nosniff",
-            "X-PTL-Publication-Authorized": "false",
-            "X-PTL-External-Access": "disabled",
-            "X-TTL-Document-Access": "NOT_AUTHORIZED",
-        },
-    )
 
 
 @router.get("/artifacts/{artifact_id}/download")
