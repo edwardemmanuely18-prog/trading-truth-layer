@@ -328,6 +328,7 @@ export type WorkspaceNotificationPolicyResponse = {
   notifications_enabled: boolean;
   in_app_enabled: boolean;
   email_enabled: boolean;
+  email_delivery_available: boolean;
   policy_version: number;
   updated_at: string | null;
 };
