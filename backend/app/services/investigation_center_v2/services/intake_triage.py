@@ -462,13 +462,41 @@ class IntakeTriageService:
         scope = payload.get("scope") or {}
         initial_questions = payload.get("initial_questions") or []
         evidence_limitations = payload.get("evidence_limitations") or []
+        iec_source_context_selection = normalize_iec_source_context_selection(payload.get("iec_source_context"))
         if subject_reference:
-            subject_reference, subject_resolution_status = normalize_intake_subject_reference(subject_reference)
+            if referral_id:
+                # Keep the originating referral's existing canonical-reference
+                # contract intact. The owner-backed resolver below still decides
+                # whether the primary subject is authoritative for case creation.
+                subject_reference = normalize_subject_reference(
+                    subject_reference, "subject_reference"
+                )
+                subject_resolution_status = "PENDING"
+            else:
+                subject_input = dict(subject_reference)
+                selected_profile_id = iec_source_context_selection.get("institutional_profile_id")
+                if selected_profile_id:
+                    selected_type = str(subject_input.get("type") or "").strip().upper()
+                    if selected_type != "INSTITUTION":
+                        raise ValueError(
+                            "IEC source context can only be selected for an Institution primary subject."
+                        )
+                    submitted_profile_id = subject_input.get("id")
+                    if submitted_profile_id not in (None, "") and str(submitted_profile_id).strip() != selected_profile_id:
+                        raise ValueError(
+                            "The IEC source-context profile must match the Institution selected as the primary subject."
+                        )
+                    # The profile selection is an explicit canonical IEC identity
+                    # supplied by the user, so it can safely become the resolver's
+                    # candidate ID; it is not treated as resolved until IEC confirms it.
+                    subject_input["id"] = selected_profile_id
+                subject_reference, subject_resolution_status = normalize_intake_subject_reference(
+                    subject_input
+                )
         elif not referral_id:
             raise ValueError("subject_reference with a type and canonical ID or reported label is required for internal intake")
         else:
-            subject_resolution_status = "RESOLVED"
-        iec_source_context_selection = normalize_iec_source_context_selection(payload.get("iec_source_context"))
+            subject_resolution_status = "PENDING"
         if not isinstance(scope, Mapping):
             raise ValueError("scope must be an object")
         if not isinstance(initial_questions, list) or not all(isinstance(item, str) for item in initial_questions):
