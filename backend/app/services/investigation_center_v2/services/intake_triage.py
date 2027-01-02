@@ -483,19 +483,20 @@ class IntakeTriageService:
                 selected_profile_id = iec_source_context_selection.get("institutional_profile_id")
                 if selected_profile_id:
                     selected_type = str(subject_input.get("type") or "").strip().upper()
-                    if selected_type != "INSTITUTION":
+                    if selected_type not in {"INSTITUTION", "ACCOUNT"}:
                         raise ValueError(
-                            "IEC source context can only be selected for an Institution primary subject."
+                            "IEC source context is supported for Institution and Account primary subjects only."
                         )
-                    submitted_profile_id = subject_input.get("id")
-                    if submitted_profile_id not in (None, "") and str(submitted_profile_id).strip() != selected_profile_id:
-                        raise ValueError(
-                            "The IEC source-context profile must match the Institution selected as the primary subject."
-                        )
-                    # The profile selection is an explicit canonical IEC identity
-                    # supplied by the user, so it can safely become the resolver's
-                    # candidate ID; it is not treated as resolved until IEC confirms it.
-                    subject_input["id"] = selected_profile_id
+                    if selected_type == "INSTITUTION":
+                        submitted_profile_id = subject_input.get("id")
+                        if submitted_profile_id not in (None, "") and str(submitted_profile_id).strip() != selected_profile_id:
+                            raise ValueError(
+                                "The IEC source-context profile must match the Institution selected as the primary subject."
+                            )
+                        # The profile selection is an explicit canonical IEC identity
+                        # supplied by the user, so it can safely become the resolver's
+                        # candidate ID; it is not treated as resolved until IEC confirms it.
+                        subject_input["id"] = selected_profile_id
                 subject_reference, subject_resolution_status = normalize_intake_subject_reference(
                     subject_input
                 )
