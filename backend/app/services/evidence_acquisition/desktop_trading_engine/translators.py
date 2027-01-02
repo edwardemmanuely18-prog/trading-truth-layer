@@ -3455,7 +3455,12 @@ class DesktopTranslator(BaseTranslator):
             if envelope else (values or [])
         )
         records = list(records or [])
-        if not records:
+        completeness_diagnostics = envelope.get("source_collection_completeness")
+        # A provider may have an empty order archive but still return a
+        # completed order/deal collection query. Preserve that diagnostic
+        # HISTORY object without treating its query interval as evidence
+        # reporting coverage or synthesizing trading records.
+        if not records and not completeness_diagnostics:
             return None
 
         # Only provider-declared coverage/reporting bounds become temporal
