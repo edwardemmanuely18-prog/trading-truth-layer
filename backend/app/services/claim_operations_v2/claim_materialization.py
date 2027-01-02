@@ -6911,34 +6911,14 @@ class ClaimMaterializationService:
             kwargs["preserve_order"] = preserve_order
 
         if account_scope_filter is not None:
-            account_filter_kwargs = {
-                "broker_account_ids": tuple(account_scope_filter.get("broker_account_ids") or ()),
-                "provider_source_context_ids": tuple(account_scope_filter.get("provider_source_context_ids") or ()),
-                "provider_connection_ids": tuple(account_scope_filter.get("provider_connection_ids") or ()),
-                "account_scope_filter_metadata": {
-                    "status": account_scope_filter.get("status"),
-                    "reason": account_scope_filter.get("reason"),
-                    "workspace_account_count": len(account_scope_filter.get("workspace_account_ids") or ()),
-                },
-            }
-            accepts_var_kwargs = any(
+            if "account_scope_filter" not in parameters and not any(
                 parameter.kind is inspect.Parameter.VAR_KEYWORD
                 for parameter in parameters.values()
-            )
-            unsupported = [
-                name for name in account_filter_kwargs
-                if name not in parameters and not accepts_var_kwargs
-            ]
-            if unsupported:
+            ):
                 raise RuntimeError(
-                    "Evidence Registry persistence does not support required canonical account-scope filters: "
-                    + ", ".join(unsupported)
+                    "Evidence Registry context loader does not support canonical account-scope filtering."
                 )
-            kwargs.update({
-                name: value
-                for name, value in account_filter_kwargs.items()
-                if name in parameters or accepts_var_kwargs
-            })
+            kwargs["account_scope_filter"] = dict(account_scope_filter)
 
         context = loader(workspace_id, **kwargs)
 
