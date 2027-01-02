@@ -1104,7 +1104,12 @@ export default function InternalClaimViewPage() {
         // Render the authoritative terminal result at 100%, while Plane B
         // begins refreshing independently. The completed banner then closes.
         setMaterializationProgress(
-          completedMaterializationProgress(status, normalizedStatus),
+          completedMaterializationProgress(
+            status,
+            normalizedStatus === "COMPLETED_WITH_WARNINGS"
+              ? "COMPLETED_WITH_WARNINGS"
+              : "COMPLETED",
+          ),
         );
         setMaterializing(false);
         const refreshed = refreshAfterAction(true);
