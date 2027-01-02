@@ -22,7 +22,7 @@ KEY = b"notifications-v2-resend-webhook-test-key"
 def _payload(event_type: str, *, tags=True, to=None, bounce=None, created_at=None):
     data = {
         "email_id": "email_msg_123456",
-        "to": [to or "Recipient@Example.com"],
+        "to": (to if isinstance(to, list) else [to or "Recipient@Example.com"]),
         "tags": (
             {"ttl_notification_delivery_id": DELIVERY_ID}
             if tags
