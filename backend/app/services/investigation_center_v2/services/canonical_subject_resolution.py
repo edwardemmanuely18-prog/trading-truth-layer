@@ -228,15 +228,41 @@ def _verify_related_ptl_subjects(
                   (
                       r.source_subject_id=:institution_subject_id
                       AND r.target_subject_id IN :related_ids
-                      AND r.relationship_type IN (
-                          'INSTITUTION_MANAGES_FUND',
-                          'INSTITUTION_MANAGES_STRATEGY'
+                      AND (
+                          (
+                              r.relationship_type='INSTITUTION_MANAGES_FUND'
+                              AND EXISTS (
+                                  SELECT 1 FROM ttl_ptl_subjects_v2 direct_fund
+                                  WHERE direct_fund.workspace_id=:workspace_id
+                                    AND direct_fund.subject_id=r.target_subject_id
+                                    AND direct_fund.subject_type='FUND'
+                                    AND direct_fund.profile_status <> 'ARCHIVED'
+                              )
+                          )
+                          OR
+                          (
+                              r.relationship_type='INSTITUTION_MANAGES_STRATEGY'
+                              AND EXISTS (
+                                  SELECT 1 FROM ttl_ptl_subjects_v2 direct_strategy
+                                  WHERE direct_strategy.workspace_id=:workspace_id
+                                    AND direct_strategy.subject_id=r.target_subject_id
+                                    AND direct_strategy.subject_type='STRATEGY'
+                                    AND direct_strategy.profile_status <> 'ARCHIVED'
+                              )
+                          )
                       )
                   )
                   OR
                   (
                       r.relationship_type='FUND_HAS_STRATEGY'
                       AND r.target_subject_id IN :related_ids
+                      AND EXISTS (
+                          SELECT 1 FROM ttl_ptl_subjects_v2 linked_strategy
+                          WHERE linked_strategy.workspace_id=:workspace_id
+                            AND linked_strategy.subject_id=r.target_subject_id
+                            AND linked_strategy.subject_type='STRATEGY'
+                            AND linked_strategy.profile_status <> 'ARCHIVED'
+                      )
                       AND r.source_subject_id IN (
                           SELECT managed_fund.target_subject_id
                           FROM ttl_ptl_subject_relationships_v2 managed_fund
