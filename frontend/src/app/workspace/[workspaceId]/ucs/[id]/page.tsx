@@ -19,6 +19,7 @@ import {
   createImmediateUcsMaterializationProgress,
   expiredMaterializationLease,
   isRetryableMaterializationStatusError,
+  isMissingMaterializationOperationError,
   materializationRecoveryStorageKey,
   readMaterializationRecovery,
   type MaterializationRecoveryRecord,
@@ -1258,7 +1259,19 @@ export default function InternalClaimViewPage() {
         }
         materializationIdempotencyKeyRef.current = null;
       }
-      if (
+      if (isMissingMaterializationOperationError(error)) {
+        try {
+          clearMaterializationRecovery(window.sessionStorage, storageKey);
+        } catch {
+          // Storage may be unavailable.
+        }
+        materializationIdempotencyKeyRef.current = null;
+        setMaterializationProgress(null);
+        setMaterializationError(
+          "The saved materialization operation could not be found. The previous committed claim snapshot is being restored.",
+        );
+        await refreshAfterAction();
+      } else if (
         requestAccepted ||
         isRetryableMaterializationStatusError(error)
       ) {
@@ -1407,20 +1420,36 @@ export default function InternalClaimViewPage() {
         const message =
           error instanceof Error ? error.message : String(error);
         setMaterializationError(message);
-        // A thrown status/authorization error does not prove the durable
-        // operation failed. Retain its locator for a later refresh/read.
-        setMaterializationProgress((current) =>
-          current
-            ? {
-                ...current,
-                status: "RUNNING",
-                stage: isRetryableMaterializationStatusError(error)
-                  ? "Connection interrupted"
-                  : "Recovery requires attention",
-                message,
-              }
-            : current,
-        );
+        if (isMissingMaterializationOperationError(error)) {
+          // The saved operation locator is stale. Restore the last committed
+          // snapshot rather than leaving Plane B hidden behind an orphan marker.
+          try {
+            clearMaterializationRecovery(window.sessionStorage, storageKey);
+          } catch {
+            // Storage may be unavailable; the backend claim remains untouched.
+          }
+          materializationIdempotencyKeyRef.current = null;
+          setMaterializationProgress(null);
+          setMaterializationError(
+            "The saved materialization operation could not be found. The previous committed claim snapshot is being restored; no new materialization was started.",
+          );
+          await refreshAfterAction();
+        } else {
+          // A status/authorization error does not prove the durable operation
+          // failed. Retain its locator for a later refresh/read.
+          setMaterializationProgress((current) =>
+            current
+              ? {
+                  ...current,
+                  status: "RUNNING",
+                  stage: isRetryableMaterializationStatusError(error)
+                    ? "Connection interrupted"
+                    : "Recovery requires attention",
+                  message,
+                }
+              : current,
+          );
+        }
       } finally {
         materializationInFlightRef.current = false;
         setMaterializing(false);
