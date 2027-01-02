@@ -79,6 +79,12 @@ on:
       - "backend/tests/test_claim_lifecycle_gate_all_claim_types.py"
       - "backend/tests/test_evidence_eligibility_temporal_paths_v2.py"
       - "backend/tests/test_claim_registry_raw_evidence_type_expansion.py"
+      - "backend/tests/test_claim_account_scoped_registry_selection.py"
+      - "backend/app/services/claim_operations_v2/claim_materialization.py"
+      - "backend/app/services/evidence_registry_v2_service.py"
+      - "backend/app/services/evidence_registry_v2/persistence/base.py"
+      - "backend/app/services/evidence_registry_v2/persistence/database.py"
+      - "backend/app/services/evidence_registry_v2/persistence/memory.py"
       - "backend/app/services/claim_operations_v2/evidence_taxonomy.py"
       - "backend/app/services/claim_operations_v2/evidence_eligibility.py"
       - "backend/app/services/universal_evidence_adapter/synchronization/provenance_builder.py"
@@ -106,6 +112,12 @@ on:
       - "backend/tests/test_claim_lifecycle_gate_all_claim_types.py"
       - "backend/tests/test_evidence_eligibility_temporal_paths_v2.py"
       - "backend/tests/test_claim_registry_raw_evidence_type_expansion.py"
+      - "backend/tests/test_claim_account_scoped_registry_selection.py"
+      - "backend/app/services/claim_operations_v2/claim_materialization.py"
+      - "backend/app/services/evidence_registry_v2_service.py"
+      - "backend/app/services/evidence_registry_v2/persistence/base.py"
+      - "backend/app/services/evidence_registry_v2/persistence/database.py"
+      - "backend/app/services/evidence_registry_v2/persistence/memory.py"
       - "backend/app/services/claim_operations_v2/evidence_taxonomy.py"
       - "backend/app/services/claim_operations_v2/evidence_eligibility.py"
       - "backend/app/services/universal_evidence_adapter/synchronization/provenance_builder.py"
@@ -214,6 +226,7 @@ jobs:
             tests/provider_connections/test_ctrader_desktop_pipeline.py \
             tests/test_evidence_eligibility_temporal_paths_v2.py \
             tests/test_claim_registry_raw_evidence_type_expansion.py \
+            tests/test_claim_account_scoped_registry_selection.py \
             tests/test_ptl_account_scope_evidence_eligibility.py \
             tests/test_claim_lifecycle_gate_all_claim_types.py \
             tests/provider_connections/test_credential_references.py \

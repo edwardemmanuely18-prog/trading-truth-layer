@@ -21,7 +21,7 @@ from collections.abc import Callable, Iterator, Mapping
 
 from sqlalchemy.orm import Session, defer
 
-from sqlalchemy import and_, case, cast, func, or_, tuple_, Text, select, literal
+from sqlalchemy import and_, case, cast, func, or_, tuple_, Text, select, literal, false
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -100,6 +100,91 @@ def _apply_workspace_registry_filters(
         else:
             query = query.filter(func.upper(func.trim(metadata_class)) == normalized_class)
     return query
+
+
+def _apply_claim_account_scope_filter(query, account_scope_filter: dict[str, Any] | None):
+    """Apply exact canonical-account/source-binding pairs to a claim query.
+
+    Account IDs and connection/PSC IDs must remain paired. A source connection
+    can expose multiple native accounts, so independent IN lists would permit
+    cross-account matches. Unresolved explicit account scope always returns
+    zero rows rather than widening the query.
+    """
+    if account_scope_filter is None:
+        return query
+
+    if str(account_scope_filter.get("status") or "").strip().upper() != "RESOLVED":
+        return query.filter(false())
+
+    account_filters = tuple(account_scope_filter.get("account_source_filters") or ())
+    if not account_filters:
+        return query.filter(false())
+
+    account_predicates = []
+    for account_filter in account_filters:
+        if not isinstance(account_filter, dict):
+            return query.filter(false())
+        native_id = str(account_filter.get("broker_account_id") or "").strip()
+        if not native_id:
+            return query.filter(false())
+
+        source_predicates = []
+        psc_ids = tuple(dict.fromkeys(
+            str(value).strip()
+            for value in (account_filter.get("provider_source_context_ids") or ())
+            if str(value).strip()
+        ))
+        connection_ids = tuple(dict.fromkeys(
+            str(value).strip()
+            for value in (account_filter.get("provider_connection_ids") or ())
+            if str(value).strip()
+        ))
+        def _json_source_match(column, aliases: tuple[str, ...], values: tuple[str, ...]):
+            if not values:
+                return None
+            expressions = []
+            for alias in aliases:
+                expressions.append(column[alias].as_string().in_(values))
+                expressions.append(column["metadata"][alias].as_string().in_(values))
+                expressions.append(column["custom_fields"][alias].as_string().in_(values))
+                expressions.append(column["metadata"]["custom_fields"][alias].as_string().in_(values))
+            return or_(*expressions)
+
+        source_columns = (
+            EvidenceRegistryModel.metadata_payload,
+            EvidenceRegistryModel.canonical_payload,
+            EvidenceRegistryModel.provenance_payload,
+        )
+        if psc_ids:
+            for column in source_columns:
+                predicate = _json_source_match(
+                    column,
+                    ("provider_source_context_id", "psc_id", "source_context_id"),
+                    psc_ids,
+                )
+                if predicate is not None:
+                    source_predicates.append(predicate)
+        if connection_ids:
+            for column in source_columns:
+                predicate = _json_source_match(
+                    column,
+                    ("provider_connection_id", "source_connection_id", "connection_id"),
+                    connection_ids,
+                )
+                if predicate is not None:
+                    source_predicates.append(predicate)
+        if not source_predicates:
+            return query.filter(false())
+
+        account_predicates.append(and_(
+            EvidenceRegistryModel.broker_account_id == native_id,
+            or_(*source_predicates),
+        ))
+
+    if not account_predicates:
+        return query.filter(false())
+    return query.filter(or_(*account_predicates))
+
 
 
 def _registry_keyset_cursor_expression(
@@ -1715,6 +1800,7 @@ class DatabaseEvidenceRegistryPersistence(
         preserve_order: bool = True,
         registered_at_start: datetime | None = None,
         registered_at_end: datetime | None = None,
+        account_scope_filter: dict[str, Any] | None = None,
     ) -> list[EvidenceRegistryRecord]:
         """
         Return workspace registry records, optionally bounded by evidence type
@@ -1787,6 +1873,8 @@ class DatabaseEvidenceRegistryPersistence(
                     EvidenceRegistryModel.evidence_type
                     == str(evidence_type).strip().upper()
                 )
+
+            query = _apply_claim_account_scope_filter(query, account_scope_filter)
 
             if preserve_order:
                 query = query.order_by(
@@ -2016,6 +2104,7 @@ class DatabaseEvidenceRegistryPersistence(
         registered_at_start: datetime | None = None,
         registered_at_end: datetime | None = None,
         batch_size: int = 100,
+        account_scope_filter: dict[str, Any] | None = None,
     ) -> Iterator[EvidenceRegistryRecord]:
         """Yield claim-scoped Registry records from bounded keyset pages.
 
@@ -2056,7 +2145,8 @@ class DatabaseEvidenceRegistryPersistence(
                 query = query.filter(EvidenceRegistryModel.registered_at >= registered_at_start)
             if registered_at_end is not None:
                 query = query.filter(EvidenceRegistryModel.registered_at <= registered_at_end)
-            return query.filter(_evidence_type_filter_expression(normalized_types))
+            query = query.filter(_evidence_type_filter_expression(normalized_types))
+            return _apply_claim_account_scope_filter(query, account_scope_filter)
 
         db = self._session()
         cursor_registered_at: datetime | None = None

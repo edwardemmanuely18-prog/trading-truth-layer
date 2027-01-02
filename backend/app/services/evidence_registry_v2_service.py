@@ -19,6 +19,8 @@ It only exposes registered V2 evidence to API consumers.
 
 from __future__ import annotations
 
+import inspect
+
 from datetime import datetime, timezone
 from math import ceil
 from time import perf_counter
@@ -1044,6 +1046,7 @@ def _claim_workspace_records(
     registered_at_start: datetime | None = None,
     registered_at_end: datetime | None = None,
     preserve_order: bool = True,
+    account_scope_filter: Mapping[str, Any] | None = None,
 ) -> list[Any]:
     """
     Collect only the evidence classes required by one claim type.
@@ -1083,6 +1086,15 @@ def _claim_workspace_records(
         kwargs["include_payload"] = True
     if "preserve_order" in parameters:
         kwargs["preserve_order"] = preserve_order
+    if account_scope_filter is not None:
+        if "account_scope_filter" not in parameters and not any(
+            parameter.kind is inspect.Parameter.VAR_KEYWORD
+            for parameter in parameters.values()
+        ):
+            raise RuntimeError(
+                "Evidence Registry persistence does not support required canonical account-scope filtering."
+            )
+        kwargs["account_scope_filter"] = dict(account_scope_filter)
 
     # A defined claim period is a mandatory retrieval boundary. Do not silently
     # fall back to a workspace-wide temporal scan if a persistence adapter has
@@ -1121,6 +1133,14 @@ def _claim_workspace_records(
             "registered_at_start": (registered_at_start.isoformat() if registered_at_start else None),
             "registered_at_end": (registered_at_end.isoformat() if registered_at_end else None),
             "preserve_order": preserve_order,
+            "account_scope_status": (
+                account_scope_filter.get("status")
+                if account_scope_filter is not None else "NOT_APPLICABLE"
+            ),
+            "account_scope_reason": (
+                account_scope_filter.get("reason")
+                if account_scope_filter is not None else None
+            ),
             "elapsed_seconds": round(elapsed, 6),
         },
         flush=True,
@@ -1155,6 +1175,7 @@ def _iter_claim_workspace_records(
     registered_at_start: datetime | None = None,
     registered_at_end: datetime | None = None,
     preserve_order: bool = True,
+    account_scope_filter: Mapping[str, Any] | None = None,
 ) -> Iterator[Any]:
     """Yield bounded claim Registry records where the adapter supports it.
 
@@ -1168,14 +1189,25 @@ def _iter_claim_workspace_records(
     query_types = _expand_evidence_type_query_variants(normalized_types)
     iterator_loader = getattr(database_evidence_registry_persistence, "iter_claim_workspace_records", None)
     if callable(iterator_loader):
-        yield from iterator_loader(
-            workspace_id,
-            evidence_types=list(query_types),
-            include_payload=True,
-            registered_at_start=registered_at_start,
-            registered_at_end=registered_at_end,
-            batch_size=100,
-        )
+        iterator_kwargs: dict[str, Any] = {
+            "evidence_types": list(query_types),
+            "include_payload": True,
+            "registered_at_start": registered_at_start,
+            "registered_at_end": registered_at_end,
+            "batch_size": 100,
+        }
+        if account_scope_filter is not None:
+            iterator_parameters = inspect.signature(iterator_loader).parameters
+            accepts_var_kwargs = any(
+                parameter.kind is inspect.Parameter.VAR_KEYWORD
+                for parameter in iterator_parameters.values()
+            )
+            if "account_scope_filter" not in iterator_parameters and not accepts_var_kwargs:
+                raise RuntimeError(
+                    "Evidence Registry iterator does not support canonical account-scope filtering."
+                )
+            iterator_kwargs["account_scope_filter"] = dict(account_scope_filter)
+        yield from iterator_loader(workspace_id, **iterator_kwargs)
         return
 
     # Compatibility fallback for persistence adapters that implement only
@@ -1187,6 +1219,7 @@ def _iter_claim_workspace_records(
         registered_at_start=registered_at_start,
         registered_at_end=registered_at_end,
         preserve_order=preserve_order,
+        account_scope_filter=account_scope_filter,
     )
     fallback_records.sort(
         key=lambda record: record.registered_at or datetime.min,
@@ -1277,6 +1310,7 @@ def get_v2_claim_registry_context(
     required_evidence_types: list[str] | tuple[str, ...] | None = None,
     evidence_types: list[str] | tuple[str, ...] | None = None,
     preserve_order: bool = True,
+    account_scope_filter: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Return the canonical V2 Evidence Registry context for one claim.
@@ -1335,6 +1369,7 @@ def get_v2_claim_registry_context(
         registered_at_start=registered_at_start,
         registered_at_end=registered_at_end,
         preserve_order=preserve_order,
+        account_scope_filter=account_scope_filter,
     )
     stream_metrics = {"fetch_seconds": 0.0}
 
@@ -1500,6 +1535,24 @@ def get_v2_claim_registry_context(
             "semantic_evidence_type_counts": dict(sorted(semantic_evidence_type_counts.items())),
             "required_evidence_types": tuple(canonical_evidence_type(value) for value in normalized_types),
             "claim_scoped": True,
+            "account_scope_filter": (
+                {
+                    "status": account_scope_filter.get("status"),
+                    "reason": account_scope_filter.get("reason"),
+                    "workspace_account_count": len(account_scope_filter.get("workspace_account_ids") or ()),
+                    "account_source_filters": tuple(
+                        {
+                            "workspace_account_id": item.get("workspace_account_id"),
+                            "broker_account_id": item.get("broker_account_id"),
+                            "provider_source_context_ids": tuple(item.get("provider_source_context_ids") or ()),
+                            "provider_connection_ids": tuple(item.get("provider_connection_ids") or ()),
+                        }
+                        for item in (account_scope_filter.get("account_source_filters") or ())
+                        if isinstance(item, Mapping)
+                    ),
+                }
+                if account_scope_filter is not None else {"status": "NOT_APPLICABLE"}
+            ),
             "reconciliation_status": explicit_reconciliation_status,
         },
         "observed_scope": observed_scope,
@@ -1520,6 +1573,27 @@ def get_v2_claim_registry_context(
                 else "DOWNSTREAM_CLAIM_SCOPE_MATCHING"
             ),
             "registered_at_used_as_event_time": False,
+            "account_scope_filter": (
+                {
+                    "status": account_scope_filter.get("status"),
+                    "reason": account_scope_filter.get("reason"),
+                    "workspace_account_count": len(account_scope_filter.get("workspace_account_ids") or ()),
+                    "broker_account_ids": tuple(account_scope_filter.get("broker_account_ids") or ()),
+                    "provider_source_context_ids": tuple(account_scope_filter.get("provider_source_context_ids") or ()),
+                    "provider_connection_ids": tuple(account_scope_filter.get("provider_connection_ids") or ()),
+                    "account_source_filters": tuple(
+                        {
+                            "workspace_account_id": item.get("workspace_account_id"),
+                            "broker_account_id": item.get("broker_account_id"),
+                            "provider_source_context_ids": tuple(item.get("provider_source_context_ids") or ()),
+                            "provider_connection_ids": tuple(item.get("provider_connection_ids") or ()),
+                        }
+                        for item in (account_scope_filter.get("account_source_filters") or ())
+                        if isinstance(item, Mapping)
+                    ),
+                }
+                if account_scope_filter is not None else {"status": "NOT_APPLICABLE"}
+            ),
             "observed_scope_source": "MATERIALIZED_REGISTRY_RECORDS",
             "reconciliation_status": explicit_reconciliation_status,
         },

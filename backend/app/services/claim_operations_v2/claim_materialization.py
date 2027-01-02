@@ -1245,6 +1245,21 @@ class ClaimMaterializationService:
 
         print("[UCS DEBUG][MATERIALIZE][PHASE_START]", {"phase": "registry"}, flush=True)
 
+        topology_db = getattr(
+            getattr(self.claim_service, "persistence", None),
+            "db",
+            None,
+        )
+        account_scope_filter = (
+            self._registry_account_source_filters(
+                workspace_id=workspace_id,
+                scope=resolved_scope,
+                topology_db=topology_db,
+            )
+            if registry_context is None
+            else None
+        )
+
         registry_heartbeat_stop: Event | None = None
         registry_heartbeat_thread: Thread | None = None
         if registry_context is None:
@@ -1266,6 +1281,7 @@ class ClaimMaterializationService:
                     scope=resolved_scope,
                     registry_requirements=registry_requirements,
                     preserve_order=False,
+                    account_scope_filter=account_scope_filter,
                 )
             finally:
                 if registry_heartbeat_stop is not None:
@@ -1289,11 +1305,6 @@ class ClaimMaterializationService:
                 "V2 Evidence Registry returned no claim materialization context."
             )
 
-        topology_db = getattr(
-            getattr(self.claim_service, "persistence", None),
-            "db",
-            None,
-        )
         registry_context = self._enrich_registry_context_with_canonical_account_identity(
             registry_context=registry_context,
             workspace_id=workspace_id,
@@ -6536,6 +6547,241 @@ class ClaimMaterializationService:
         return tuple(CLAIM_EVIDENCE_MATRIX.get(claim_type, ())), "CANONICAL_MATRIX_FALLBACK"
 
     @staticmethod
+    def _registry_account_source_filters(
+        *,
+        workspace_id: int,
+        scope: ClaimScope,
+        topology_db: Any | None = None,
+        topology_service: Any | None = None,
+    ) -> dict[str, Any] | None:
+        """Resolve an explicit canonical ACCOUNT boundary to active Registry source bindings.
+
+        The Registry query is narrowed only when the claim has a canonical
+        INCLUDE boundary. Native account IDs alone are not sufficient to infer
+        a canonical Workspace Account. Missing or inactive topology bindings
+        produce an explicit empty filter (fail closed), never a workspace scan.
+        """
+        boundaries = tuple(getattr(scope, "boundaries", ()) or ())
+        account_boundaries = [
+            boundary for boundary in boundaries
+            if str(getattr(
+                getattr(boundary, "boundary_type", None),
+                "value",
+                getattr(boundary, "boundary_type", ""),
+            ) or "").strip().upper() == "ACCOUNT"
+        ]
+        if not account_boundaries:
+            return None
+
+        # Exclusion-only scopes retain their established downstream exclusion
+        # semantics. Positive canonical boundaries are safe to use as a
+        # pre-query allow-list.
+        include_boundaries = [
+            boundary for boundary in account_boundaries
+            if str(getattr(
+                getattr(boundary, "mode", None),
+                "value",
+                getattr(boundary, "mode", ""),
+            ) or "").strip().upper() == "INCLUDE"
+        ]
+        if not include_boundaries:
+            return None
+
+        exclude_boundaries = [
+            boundary for boundary in account_boundaries
+            if str(getattr(
+                getattr(boundary, "mode", None),
+                "value",
+                getattr(boundary, "mode", ""),
+            ) or "").strip().upper() == "EXCLUDE"
+        ]
+        if exclude_boundaries:
+            empty_filter = {
+                "enabled": True,
+                "status": "UNRESOLVED",
+                "reason": "CONFLICTING_ACCOUNT_INCLUDE_AND_EXCLUDE_BOUNDARIES",
+                "workspace_account_ids": (),
+                "broker_account_ids": (),
+                "provider_source_context_ids": (),
+                "provider_connection_ids": (),
+                "account_source_filters": (),
+            }
+            return empty_filter
+
+        canonical_ids = tuple(dict.fromkeys(
+            str(value).strip()
+            for boundary in include_boundaries
+            for value in (getattr(boundary, "values", ()) or ())
+            if str(value).strip()
+        ))
+        empty_filter = {
+            "enabled": True,
+            "status": "UNRESOLVED",
+            "reason": None,
+            "workspace_account_ids": canonical_ids,
+            "broker_account_ids": (),
+            "provider_source_context_ids": (),
+            "provider_connection_ids": (),
+        }
+        if not canonical_ids:
+            empty_filter["reason"] = "ACCOUNT_BOUNDARY_HAS_NO_CANONICAL_IDS"
+            return empty_filter
+
+        try:
+            if topology_service is None:
+                from app.services.institutional_source_topology.service import (
+                    institutional_account_topology_service,
+                )
+                topology_service = institutional_account_topology_service
+            repository = topology_service.repository
+            if topology_db is not None:
+                accounts = repository.list_workspace_accounts(
+                    int(workspace_id),
+                    workspace_account_ids=list(canonical_ids),
+                    db=topology_db,
+                )
+                bindings = repository.list_bindings(
+                    int(workspace_id),
+                    workspace_account_ids=list(canonical_ids),
+                    db=topology_db,
+                )
+            else:
+                accounts = repository.list_workspace_accounts(
+                    int(workspace_id),
+                    workspace_account_ids=list(canonical_ids),
+                )
+                bindings = repository.list_bindings(
+                    int(workspace_id),
+                    workspace_account_ids=list(canonical_ids),
+                )
+        except Exception as exc:
+            empty_filter["reason"] = f"TOPOLOGY_LOOKUP_FAILED:{type(exc).__name__}"
+            return empty_filter
+
+        accounts_by_id = {
+            str(getattr(account, "workspace_account_id", "") or "").strip(): account
+            for account in accounts
+            if int(getattr(account, "workspace_id", workspace_id)) == int(workspace_id)
+            and str(getattr(account, "workspace_account_id", "") or "").strip()
+        }
+        missing_accounts = sorted(set(canonical_ids) - set(accounts_by_id))
+        if missing_accounts:
+            empty_filter["reason"] = "CANONICAL_WORKSPACE_ACCOUNT_NOT_FOUND"
+            empty_filter["missing_workspace_account_ids"] = tuple(missing_accounts)
+            return empty_filter
+
+        # Where the canonical scope also declares native IDs, require them to
+        # agree with the selected canonical accounts. Never broaden to a
+        # different native ID to compensate for a topology mismatch.
+        declared_native_ids = {
+            str(value).strip()
+            for value in (getattr(scope, "account_ids", ()) or ())
+            if str(value).strip()
+        }
+        native_ids = {
+            str(getattr(accounts_by_id[account_id], "provider_account_id", "") or "").strip()
+            for account_id in canonical_ids
+        }
+        native_ids.discard("")
+        if not native_ids or (declared_native_ids and not native_ids.issubset(declared_native_ids)):
+            empty_filter["reason"] = "NATIVE_ACCOUNT_SCOPE_CONFLICT_OR_UNRESOLVED"
+            return empty_filter
+
+        active_bindings_by_account: dict[str, list[Any]] = {
+            account_id: [] for account_id in canonical_ids
+        }
+        for binding in bindings:
+            if int(getattr(binding, "workspace_id", workspace_id)) != int(workspace_id):
+                continue
+            account_id = str(getattr(binding, "workspace_account_id", "") or "").strip()
+            if account_id not in active_bindings_by_account:
+                continue
+            state = str(getattr(
+                getattr(binding, "state", None),
+                "value",
+                getattr(binding, "state", ""),
+            ) or "").strip().upper()
+            source_type = str(getattr(
+                getattr(binding, "source_type", None),
+                "value",
+                getattr(binding, "source_type", ""),
+            ) or "").strip().upper()
+            if state != "ACTIVE" or source_type not in {
+                "PROVIDER_SOURCE_CONTEXT", "PROVIDER_CONNECTION"
+            }:
+                continue
+            active_bindings_by_account[account_id].append(binding)
+
+        accounts_without_bindings = sorted(
+            account_id for account_id, rows in active_bindings_by_account.items() if not rows
+        )
+        if accounts_without_bindings:
+            empty_filter["reason"] = "NO_ACTIVE_PROVIDER_SOURCE_BINDING"
+            empty_filter["missing_workspace_account_ids"] = tuple(accounts_without_bindings)
+            return empty_filter
+
+        account_source_filters: list[dict[str, Any]] = []
+        all_psc_ids: set[str] = set()
+        all_connection_ids: set[str] = set()
+        for account_id, rows in active_bindings_by_account.items():
+            native_id = str(
+                getattr(accounts_by_id[account_id], "provider_account_id", "") or ""
+            ).strip()
+            psc_ids: set[str] = set()
+            connection_ids: set[str] = set()
+            for binding in rows:
+                source_type = str(getattr(
+                    getattr(binding, "source_type", None),
+                    "value",
+                    getattr(binding, "source_type", ""),
+                ) or "").strip().upper()
+                if source_type == "PROVIDER_SOURCE_CONTEXT":
+                    source_id = str(
+                        getattr(binding, "psc_id", None)
+                        or getattr(binding, "source_id", None)
+                        or ""
+                    ).strip()
+                    if source_id:
+                        psc_ids.add(source_id)
+                        all_psc_ids.add(source_id)
+                elif source_type == "PROVIDER_CONNECTION":
+                    source_id = str(
+                        getattr(binding, "provider_connection_id", None)
+                        or getattr(binding, "source_id", None)
+                        or ""
+                    ).strip()
+                    if source_id:
+                        connection_ids.add(source_id)
+                        all_connection_ids.add(source_id)
+
+            if not native_id or (not psc_ids and not connection_ids):
+                empty_filter["reason"] = "ACTIVE_BINDING_HAS_NO_NATIVE_ACCOUNT_OR_REGISTRY_SOURCE_ID"
+                empty_filter["missing_workspace_account_ids"] = (account_id,)
+                return empty_filter
+
+            account_source_filters.append({
+                "workspace_account_id": account_id,
+                "broker_account_id": native_id,
+                "provider_source_context_ids": tuple(sorted(psc_ids)),
+                "provider_connection_ids": tuple(sorted(connection_ids)),
+            })
+
+        if not account_source_filters:
+            empty_filter["reason"] = "NO_RESOLVED_ACCOUNT_SOURCE_FILTERS"
+            return empty_filter
+
+        return {
+            "enabled": True,
+            "status": "RESOLVED",
+            "reason": None,
+            "workspace_account_ids": canonical_ids,
+            "broker_account_ids": tuple(sorted(native_ids)),
+            "provider_source_context_ids": tuple(sorted(all_psc_ids)),
+            "provider_connection_ids": tuple(sorted(all_connection_ids)),
+            "account_source_filters": tuple(account_source_filters),
+        }
+
+    @staticmethod
     def _registry_query_evidence_types(
         claim_type: ClaimType,
         requirements: Sequence[Any] | None = None,
@@ -6590,6 +6836,7 @@ class ClaimMaterializationService:
         scope: ClaimScope,
         registry_requirements: Sequence[Any] | None = None,
         preserve_order: bool = True,
+        account_scope_filter: Mapping[str, Any] | None = None,
     ) -> Any:
         """Load exactly the Registry context for one claim/version boundary."""
         loader = get_v2_claim_registry_context
@@ -6704,6 +6951,16 @@ class ClaimMaterializationService:
             kwargs["evidence_types"] = required_types
         if "preserve_order" in parameters:
             kwargs["preserve_order"] = preserve_order
+
+        if account_scope_filter is not None:
+            if "account_scope_filter" not in parameters and not any(
+                parameter.kind is inspect.Parameter.VAR_KEYWORD
+                for parameter in parameters.values()
+            ):
+                raise RuntimeError(
+                    "Evidence Registry context loader does not support canonical account-scope filtering."
+                )
+            kwargs["account_scope_filter"] = dict(account_scope_filter)
 
         context = loader(workspace_id, **kwargs)
 
