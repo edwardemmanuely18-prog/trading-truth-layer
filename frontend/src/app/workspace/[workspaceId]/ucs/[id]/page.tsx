@@ -21,6 +21,7 @@ import {
   isRetryableMaterializationStatusError,
   materializationRecoveryStorageKey,
   readMaterializationRecovery,
+  type MaterializationRecoveryRecord,
   writeMaterializationRecovery,
 } from "@/lib/ucsMaterializationProgress";
 import { readV2SnapshotDisplayTimezone } from "@/components/claim-operations/v2WorkspaceTimezone";
@@ -858,6 +859,36 @@ export default function InternalClaimViewPage() {
       setResponse(planeA);
       setLoadState("ready");
 
+      // If this tab has a locator for an unfinished durable materialization,
+      // defer the large Plane B snapshot read until that operation is terminal.
+      // The key contains only the operation locator, never evidence or snapshot data.
+      const recoveryVersion = planeA.claim.version_number ?? requestedVersion ?? 1;
+      const recoveryKey = materializationRecoveryStorageKey(
+        workspaceId,
+        claimId,
+        recoveryVersion,
+      );
+      let hasRecoverableMaterialization = false;
+      try {
+        const recovery = readMaterializationRecovery(
+          window.sessionStorage,
+          recoveryKey,
+        );
+        hasRecoverableMaterialization = Boolean(
+          recovery &&
+          recovery.workspaceId === workspaceId &&
+          recovery.claimId === claimId &&
+          recovery.versionNumber === recoveryVersion &&
+          recovery.claimType === planeA.claim.claim_type,
+        );
+      } catch {
+        // Continue with ordinary hydration when session storage is unavailable.
+      }
+      if (hasRecoverableMaterialization) {
+        setPlaneBLoading(false);
+        return;
+      }
+
       // Plane B is hydrated independently. A slow snapshot database read
       // must never blank the already-rendered claim definition.
       setPlaneBLoading(true);
@@ -1259,7 +1290,7 @@ export default function InternalClaimViewPage() {
       canonicalVersion,
     );
 
-    let recovery;
+    let recovery: MaterializationRecoveryRecord | null;
     try {
       recovery = readMaterializationRecovery(window.sessionStorage, storageKey);
     } catch {
