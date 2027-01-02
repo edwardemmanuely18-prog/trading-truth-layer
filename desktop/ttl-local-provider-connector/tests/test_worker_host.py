@@ -210,7 +210,7 @@ async def test_worker_host_rejects_runtime_hash_mismatch(tmp_path):
         interpreter_flags=definition.interpreter_flags,
         timeout_seconds=definition.timeout_seconds,
     )
-    bad_host = WorkerProcessHost({"ibkr": bad_spec}, allow_unsafe_test_workers=True)
+    bad_host = WorkerProcessHost({"ibkr": bad_spec})
     with pytest.raises(WorkerExecutionError, match="worker_runtime_integrity_mismatch"):
         await bad_host.execute(make_request())
     assert bad_host.health().active_processes == 0
@@ -264,7 +264,7 @@ def test_worker_launch_spec_rejects_unsafe_entrypoint_and_flags(tmp_path):
 async def test_worker_host_bounds_queue_when_concurrency_is_saturated(tmp_path):
     host = make_host(tmp_path)
     definition = host._definitions["ibkr"]
-    host = WorkerProcessHost({"ibkr": definition}, max_concurrency=1, max_queued_requests=0, allow_unsafe_test_workers=True)
+    host = WorkerProcessHost({"ibkr": definition}, max_concurrency=1, max_queued_requests=0)
 
     first = asyncio.create_task(
         host.execute(make_request(parameters={"mode": "sleep", "seconds": 0.4}))
