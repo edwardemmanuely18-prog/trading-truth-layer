@@ -83,7 +83,9 @@ class PackageTrustStore:
 
     def resolve_for_install(self, key_id: str, pack_id: str) -> TrustedSigningKey:
         record = self._keys.get(key_id)
-        if record is None or record.status != "active":
+        if record is None or record.status == "revoked":
+            raise PackageTrustError("package_signing_key_revoked_or_unknown")
+        if record.status != "active":
             raise PackageTrustError("package_signing_key_not_active")
         if pack_id not in record.allowed_packs:
             raise PackageTrustError("package_signing_key_scope_mismatch")
