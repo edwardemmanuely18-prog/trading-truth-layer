@@ -9,6 +9,7 @@ on:
       - "backend/app/api/routes/resend_webhooks_v2.py"
       - "backend/app/main.py"
       - "backend/app/core/config.py"
+      - "backend/app/models/notifications_delivery_v2.py"
       - "backend/app/services/email_service.py"
       - "backend/app/scripts/run_notifications_dispatcher.py"
       - "backend/scripts/start_notifications_dispatcher.sh"
@@ -65,7 +66,7 @@ jobs:
           python -m pip install pytest
       - name: Compile notification foundation and audit packages
         run: |
-          python -m compileall -q app/api/routes/resend_webhooks_v2.py app/services/notifications_v2 app/services/provider_connections/notifications.py app/services/provider_reporting_engine/notifications.py app/services/claim_operations_v2/notifications.py app/services/temporal_trust_v2/notifications.py app/services/feedback_centre_v1/notifications.py app/scripts/preflight_notifications_source_projector.py app/scripts/run_notifications_source_projector.py app/scripts/run_notifications_dispatcher.py
+          python -m compileall -q app/models/notifications_delivery_v2.py app/api/routes/resend_webhooks_v2.py app/services/notifications_v2 app/services/provider_connections/notifications.py app/services/provider_reporting_engine/notifications.py app/services/claim_operations_v2/notifications.py app/services/temporal_trust_v2/notifications.py app/services/feedback_centre_v1/notifications.py app/scripts/preflight_notifications_source_projector.py app/scripts/run_notifications_source_projector.py app/scripts/run_notifications_dispatcher.py
           bash -n scripts/start_notifications_source_projector.sh scripts/start_notifications_dispatcher.sh
       - name: Test source contracts, catalogue, projector safety and current publishers
         run: |
