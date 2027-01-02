@@ -633,6 +633,34 @@ class ProvenanceBuilder:
             ),
         }
 
+        # Provider DEAL is the canonical fill/execution-level record for
+        # adapters that do not expose a separate Execution entity. Its typed
+        # RawEvidence fields use entry_price/executed_at, while the Desktop
+        # Evidence contract correctly names the semantic fields price/deal_time.
+        # Resolve those aliases explicitly instead of marking real fills
+        # incomplete or weakening the DEAL contract.
+        evidence_specific: dict[str, dict[str, tuple[str, ...]]] = {
+            "DEAL": {
+                "price": (
+                    "trading.entry_price",
+                    "trading.execution_price",
+                    "trading.price",
+                    "custom_fields.price",
+                    "raw_payload.price",
+                ),
+                "deal_time": (
+                    "timing.executed_at",
+                    "custom_fields.deal_time",
+                    "raw_payload.deal_time",
+                    "raw_payload.time",
+                    "raw_payload.timestamp",
+                ),
+            },
+        }
+        specific_aliases = evidence_specific.get(evidence_type, {}).get(field_name)
+        if specific_aliases is not None:
+            return specific_aliases
+
         return common.get(field_name, (
             f"custom_fields.{field_name}",
             f"trading.{field_name}",
