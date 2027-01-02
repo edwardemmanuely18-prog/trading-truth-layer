@@ -1,0 +1,121 @@
+name: IIS primary and institution-related subjects regression
+
+on:
+  push:
+    branches:
+      - feat/iis-primary-subjects-and-institution-related-entities
+    paths:
+      - "backend/app/services/investigation_center_v2/services/canonical_subject_resolution.py"
+      - "backend/app/services/investigation_center_v2/services/intake_subject_resolution.py"
+      - "backend/app/services/investigation_center_v2/services/intake_triage.py"
+      - "backend/app/services/investigation_center_v2/repositories/**"
+      - "backend/app/services/investigation_center_v2/tests/test_iis01_*.py"
+      - "backend/tests/test_iis_case_repository_institution_subject_matching.py"
+      - "backend/tests/test_ptl_institutional_iis_subject_filter.py"
+      - "frontend/src/components/institutional-investigation-v2/intake/**"
+      - "frontend/src/lib/public-trust-layer-api.ts"
+      - "frontend/tests/iis01PrimaryAndRelatedSubjects.source.regression.mjs"
+      - "frontend/tests/iisRelatedSubjectOptions.regression.ts"
+      - "frontend/package.json"
+      - ".github/workflows/iis-primary-related-subjects-regression.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "backend/app/services/investigation_center_v2/services/canonical_subject_resolution.py"
+      - "backend/app/services/investigation_center_v2/services/intake_subject_resolution.py"
+      - "backend/app/services/investigation_center_v2/services/intake_triage.py"
+      - "backend/app/services/investigation_center_v2/repositories/**"
+      - "backend/app/services/investigation_center_v2/tests/test_iis01_*.py"
+      - "backend/tests/test_iis_case_repository_institution_subject_matching.py"
+      - "backend/tests/test_ptl_institutional_iis_subject_filter.py"
+      - "frontend/src/components/institutional-investigation-v2/intake/**"
+      - "frontend/src/lib/public-trust-layer-api.ts"
+      - "frontend/tests/iis01PrimaryAndRelatedSubjects.source.regression.mjs"
+      - "frontend/tests/iisRelatedSubjectOptions.regression.ts"
+      - "frontend/package.json"
+      - ".github/workflows/iis-primary-related-subjects-regression.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iis-primary-related-subjects-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-iis-regressions:
+    name: IIS intake, identity and persistence regressions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: sqlite:///./iis-primary-related-subjects-ci.db
+      TTL_DATABASE_SERVICE: api
+      APP_ENV: test
+      SECRET_KEY: ttl-iis-primary-related-subjects-ci-only
+      TTL_ENTITLEMENTS_V2_ENABLED: "true"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install backend requirements
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pytest
+      - name: Compile changed IIS services and resolvers
+        run: |
+          python -m compileall -q \
+            app/services/investigation_center_v2/services/canonical_subject_resolution.py \
+            app/services/investigation_center_v2/services/intake_subject_resolution.py \
+            app/services/investigation_center_v2/services/intake_triage.py \
+            app/services/investigation_center_v2/repositories/intake_repository.py \
+            app/services/investigation_center_v2/repositories/case_repository.py
+      - name: Run IIS subject, source-context and route regressions
+        run: |
+          python -m pytest -q \
+            app/services/investigation_center_v2/tests/test_iis01_intake_subject_resolution.py \
+            app/services/investigation_center_v2/tests/test_iis01_intake_subject_resolution_route_contract.py \
+            app/services/investigation_center_v2/tests/test_iis01_intake_source_context_repository.py \
+            app/services/investigation_center_v2/tests/test_iis01_intake_source_context_sql_contract.py \
+            app/services/investigation_center_v2/tests/test_iis01_contracts.py \
+            app/services/investigation_center_v2/tests/test_iis01_route_contract.py \
+            tests/test_iis_case_repository_institution_subject_matching.py \
+            tests/test_ptl_institutional_iis_subject_filter.py
+
+  frontend-iis-regressions:
+    name: IIS primary and related subject frontend regressions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Run PTL related-subject and IIS integration regressions
+        run: npm run test:iis-related-subjects
+      - name: Lint changed IIS and PTL source files
+        run: |
+          npx eslint \
+            src/components/institutional-investigation-v2/intake/InvestigationIntakeForm.tsx \
+            src/components/institutional-investigation-v2/intake/iisRelatedSubjectOptions.ts \
+            src/lib/public-trust-layer-api.ts
+      - name: TypeScript validation
+        run: npx tsc --noEmit

@@ -70,7 +70,7 @@ def test_referral_keeps_source_timestamps_distinct_and_timezone_aware():
             "canonical_references": [],
             "limitations": ["Source coverage is incomplete"],
             "scope": {"period": "2026-Q3"},
-            "subject_reference": {"type": "FUND", "id": "fund:1"},
+            "subject_reference": {"type": "INSTITUTION", "id": "iec-profile:1", "reported_label": "Example institution"},
         }
     )
     assert normalized["source_occurred_at"] == occurred
@@ -233,7 +233,7 @@ def test_internal_intake_requires_subject_and_exact_snapshot_for_claim_linkage()
     with pytest.raises(ValueError, match="composite_snapshot_id"):
         IntakeTriageService._normalize_intake_payload({
             **base,
-            "subject_reference": {"type": "FUND", "id": "fund:1"},
+            "subject_reference": {"type": "INSTITUTION", "id": "iec-profile:1"},
             "claim_id": 123,
             "claim_version": 2,
         })
