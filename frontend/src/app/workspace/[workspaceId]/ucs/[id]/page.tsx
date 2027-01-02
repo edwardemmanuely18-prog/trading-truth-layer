@@ -1404,33 +1404,20 @@ export default function InternalClaimViewPage() {
         const message =
           error instanceof Error ? error.message : String(error);
         setMaterializationError(message);
-        if (error instanceof TerminalMaterializationFailure) {
-          setMaterializationProgress((current) =>
-            current
-              ? {
-                  ...current,
-                  status: "FAILED",
-                  stage: "Materialization failed",
-                  message,
-                }
-              : null,
-          );
-        } else {
-          // A status/authorization error does not prove the durable operation
-          // failed. Retain its locator so a later refresh can retry the read.
-          setMaterializationProgress((current) =>
-            current
-              ? {
-                  ...current,
-                  status: "RUNNING",
-                  stage: isRetryableMaterializationStatusError(error)
-                    ? "Connection interrupted"
-                    : "Recovery requires attention",
-                  message,
-                }
-              : current,
-          );
-        }
+        // A thrown status/authorization error does not prove the durable
+        // operation failed. Retain its locator for a later refresh/read.
+        setMaterializationProgress((current) =>
+          current
+            ? {
+                ...current,
+                status: "RUNNING",
+                stage: isRetryableMaterializationStatusError(error)
+                  ? "Connection interrupted"
+                  : "Recovery requires attention",
+                message,
+              }
+            : current,
+        );
       } finally {
         materializationInFlightRef.current = false;
         setMaterializing(false);
