@@ -14,7 +14,6 @@ import os
 import re
 import shutil
 import stat
-import csv
 import subprocess
 import tempfile
 import unicodedata
@@ -116,8 +115,20 @@ def canonical_manifest_payload(manifest: Mapping[str, Any]) -> bytes:
     return _SIGNATURE_DOMAIN + encoded
 
 
+def _is_reparse_or_symlink(path: Path) -> bool:
+    """Reject symbolic links and Windows reparse points, including junctions."""
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError:
+        return False
+    if stat.S_ISLNK(metadata.st_mode):
+        return True
+    attributes = getattr(metadata, "st_file_attributes", 0)
+    return bool(attributes & 0x0400)  # FILE_ATTRIBUTE_REPARSE_POINT
+
+
 def _hash_open_file(path: Path):
-    if path.is_symlink():
+    if _is_reparse_or_symlink(path):
         raise PackageTrustError("package_archive_symlink_rejected")
     flags = os.O_RDONLY
     if hasattr(os, "O_NOFOLLOW"):
@@ -216,7 +227,7 @@ def _ensure_secure_directory(path: Path) -> None:
     cursor = Path(absolute.anchor)
     for part in absolute.parts[1:]:
         cursor = cursor / part
-        if cursor.exists() and cursor.is_symlink():
+        if cursor.exists() and _is_reparse_or_symlink(cursor):
             raise PackageTrustError("package_install_directory_symlink_rejected")
         try:
             cursor.mkdir(mode=0o700)
@@ -224,7 +235,7 @@ def _ensure_secure_directory(path: Path) -> None:
             pass
         except OSError as exc:
             raise PackageTrustError("package_install_directory_invalid") from exc
-        if cursor.is_symlink() or not cursor.is_dir():
+        if _is_reparse_or_symlink(cursor) or not cursor.is_dir():
             raise PackageTrustError("package_install_directory_invalid")
 
     # The caller passes only directories owned by this installer (install
@@ -253,6 +264,8 @@ def _safe_archive_name(name: str) -> tuple[str, ...]:
     parts = tuple(raw_parts)
     if any(part.endswith((".", " ")) for part in parts):
         raise PackageTrustError("package_archive_path_invalid")
+    if any(any(char in part for char in '<>"|?*') for part in parts):
+        raise PackageTrustError("package_archive_path_invalid")
     reserved = {"install.json", "manifest.json", "package.zip"}
     if parts[0].casefold() in reserved or any(part.casefold() == ".archive-input.tmp" for part in parts):
         raise PackageTrustError("package_archive_reserved_path")
@@ -267,7 +280,7 @@ def _safe_archive_name(name: str) -> tuple[str, ...]:
 
 
 def _atomic_json(path: Path, value: Mapping[str, Any]) -> None:
-    if path.is_symlink():
+    if _is_reparse_or_symlink(path):
         raise PackageTrustError("package_activation_pointer_symlink_rejected")
     temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     payload = json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -303,7 +316,7 @@ def verify_installed_package_for_launch(
     if trust_store is None:
         raise PackageTrustError("package_trust_store_unavailable")
     path = Path(package_path)
-    if path.is_symlink():
+    if _is_reparse_or_symlink(path):
         raise PackageTrustError("package_activation_path_invalid")
     try:
         resolved = path.resolve(strict=True)
@@ -403,7 +416,7 @@ class SignedPackageInstaller:
 
     @staticmethod
     def _copy_archive_snapshot(source: Path, destination: Path) -> str:
-        if source.is_symlink():
+        if _is_reparse_or_symlink(source):
             raise PackageTrustError("package_archive_symlink_rejected")
         flags = os.O_RDONLY
         if hasattr(os, "O_NOFOLLOW"):
@@ -511,13 +524,13 @@ class SignedPackageInstaller:
         package_path: Path,
         expected_manifest: Mapping[str, Any] | None = None,
     ) -> tuple[ProviderManifest, str]:
-        if package_path.is_symlink() or not package_path.is_dir():
+        if _is_reparse_or_symlink(package_path) or not package_path.is_dir():
             raise PackageTrustError("package_existing_install_invalid")
         manifest_path = package_path / "manifest.json"
         archive_path = package_path / "package.zip"
         metadata_path = package_path / "install.json"
         for candidate in (manifest_path, archive_path, metadata_path):
-            if candidate.is_symlink() or not candidate.is_file():
+            if _is_reparse_or_symlink(candidate) or not candidate.is_file():
                 raise PackageTrustError("package_install_metadata_invalid")
 
         if archive_path.stat().st_size > _MAX_ARCHIVE_BYTES:
@@ -594,7 +607,7 @@ class SignedPackageInstaller:
         actual_files: set[str] = set()
         for candidate in package_path.rglob("*"):
             relative = candidate.relative_to(package_path).as_posix()
-            if candidate.is_symlink():
+            if _is_reparse_or_symlink(candidate):
                 raise PackageTrustError("package_installed_symlink_rejected")
             if candidate.is_file():
                 if relative in {"install.json", "manifest.json", "package.zip"}:
@@ -625,7 +638,7 @@ class SignedPackageInstaller:
             self.install_root / manifest.pack_id / manifest.provider_id
         ).resolve(strict=True)
         resolved = Path(package_path).resolve(strict=True)
-        if not resolved.is_relative_to(provider_root) or Path(package_path).is_symlink():
+        if not resolved.is_relative_to(provider_root) or _is_reparse_or_symlink(Path(package_path)):
             raise PackageTrustError("package_activation_path_invalid")
         verified_manifest, digest = self._verify_installed_package(resolved, manifest_data)
         if (
@@ -683,7 +696,7 @@ class SignedPackageInstaller:
         if previous is None:
             raise PackageTrustError("package_rollback_unavailable")
         version_path = pointer_root / previous["version_dir"]
-        if version_path.is_symlink() or not version_path.is_dir():
+        if _is_reparse_or_symlink(version_path) or not version_path.is_dir():
             raise PackageTrustError("package_rollback_target_invalid")
         verified_manifest, digest = self._verify_installed_package(version_path)
         if digest != previous["package_sha256"]:
