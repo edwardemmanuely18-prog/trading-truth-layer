@@ -1187,15 +1187,25 @@ def _iter_claim_workspace_records(
     query_types = _expand_evidence_type_query_variants(normalized_types)
     iterator_loader = getattr(database_evidence_registry_persistence, "iter_claim_workspace_records", None)
     if callable(iterator_loader):
-        yield from iterator_loader(
-            workspace_id,
-            evidence_types=list(query_types),
-            include_payload=True,
-            registered_at_start=registered_at_start,
-            registered_at_end=registered_at_end,
-            batch_size=100,
-            account_scope_filter=dict(account_scope_filter) if account_scope_filter is not None else None,
-        )
+        iterator_kwargs: dict[str, Any] = {
+            "evidence_types": list(query_types),
+            "include_payload": True,
+            "registered_at_start": registered_at_start,
+            "registered_at_end": registered_at_end,
+            "batch_size": 100,
+        }
+        if account_scope_filter is not None:
+            iterator_parameters = inspect.signature(iterator_loader).parameters
+            accepts_var_kwargs = any(
+                parameter.kind is inspect.Parameter.VAR_KEYWORD
+                for parameter in iterator_parameters.values()
+            )
+            if "account_scope_filter" not in iterator_parameters and not accepts_var_kwargs:
+                raise RuntimeError(
+                    "Evidence Registry iterator does not support canonical account-scope filtering."
+                )
+            iterator_kwargs["account_scope_filter"] = dict(account_scope_filter)
+        yield from iterator_loader(workspace_id, **iterator_kwargs)
         return
 
     # Compatibility fallback for persistence adapters that implement only
