@@ -123,6 +123,17 @@ def test_resend_webhook_database_routines_use_narrow_secdef_grant_and_no_raw_rec
     assert "REVOKE ALL PRIVILEGES ON TABLE public.ttl_notification_email_suppressions_v2 FROM ttl_app_runtime" in sql
 
 
+
+def test_notification_delivery_model_matches_resend_provider_metadata_migration():
+    model = read(BACKEND / "app/models/notifications_delivery_v2.py")
+    outbox = model.split("class NotificationDeliveryOutboxV2", 1)[1].split(
+        "class NotificationDeliveryAttemptV2", 1
+    )[0]
+    assert "provider_delivery_status = Column(String(24), nullable=True)" in outbox
+    assert "provider_delivery_event_at = Column(DateTime(timezone=True), nullable=True)" in outbox
+    assert "provider_delivery_status IN ('DELIVERED','DELIVERY_DELAYED','BOUNCED','COMPLAINED','SUPPRESSED')" in outbox
+    assert "RECIPIENT_EMAIL_SUPPRESSED" in outbox
+
 def test_resend_webhook_postcheck_covers_rls_function_ownership_trigger_and_public_grants():
     postcheck = read(SQL_ROOT / "035_notifications_v2_resend_webhook_postcheck_read_only.sql")
     for token in (
