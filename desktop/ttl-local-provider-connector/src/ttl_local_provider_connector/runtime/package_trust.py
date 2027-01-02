@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import csv
 import hashlib
 import json
 import os
@@ -153,11 +154,15 @@ def _hash_open_file(path: Path):
         raise PackageTrustError("package_archive_unavailable") from exc
 
     digest = hashlib.sha256()
-    stream.seek(0)
-    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-        digest.update(chunk)
-    stream.seek(0)
-    return stream, digest.hexdigest()
+    try:
+        stream.seek(0)
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+        stream.seek(0)
+        return stream, digest.hexdigest()
+    except OSError as exc:
+        stream.close()
+        raise PackageTrustError("package_archive_read_failed") from exc
 
 
 def verify_signed_package(
@@ -353,7 +358,9 @@ class SignedPackageInstaller:
             raise ValueError("Archive entry limit is invalid.")
         if not 1 <= max_total_uncompressed_bytes <= _MAX_TOTAL_UNCOMPRESSED:
             raise ValueError("Archive size limit is invalid.")
-        self.install_root = Path(install_root)
+        if not isinstance(trust_store, PackageTrustStore):
+            raise ValueError("A configured PackageTrustStore is required.")
+        self.install_root = Path(install_root).expanduser().absolute()
         self.trust_store = trust_store
         self.max_archive_entries = max_archive_entries
         self.max_total_uncompressed_bytes = max_total_uncompressed_bytes
@@ -404,8 +411,10 @@ class SignedPackageInstaller:
                 "installed_at": datetime.now(timezone.utc).isoformat(),
             }
             _atomic_json(staging / "install.json", metadata)
+            # Validate the complete staged tree before publishing a final version
+            # directory. A failed check leaves no partially published package.
+            self._verify_installed_package(staging, manifest_data)
             os.replace(staging, destination)
-            self._verify_installed_package(destination, manifest_data)
             return destination
         except PackageTrustError:
             shutil.rmtree(staging, ignore_errors=True)
