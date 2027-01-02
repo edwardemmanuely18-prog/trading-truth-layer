@@ -14,8 +14,12 @@ const resolver = await readFile(
   "utf8",
 );
 
-assert.match(form, /const SUBJECT_TYPES = \[[\s\S]*?value: "INSTITUTION"[\s\S]*?value: "ACCOUNT"[\s\S]*?value: "CLAIM"[\s\S]*?\] as const/);
-assert.doesNotMatch(form, /\{ value: "(?:MANAGER|FUND|STRATEGY|PORTFOLIO|PROVIDER|MARKET|OTHER)", label:/);
+const subjectTypes = form.slice(
+  form.indexOf("const SUBJECT_TYPES = ["),
+  form.indexOf("const REFERRAL_REASONS = ["),
+);
+const subjectTypeValues = [...subjectTypes.matchAll(/value: "([A-Z_]+)"/g)].map((match) => match[1]);
+assert.deepEqual(subjectTypeValues, ["INSTITUTION", "ACCOUNT", "CLAIM"]);
 assert.match(form, /related_subject_ids:\s*selectedRelatedSubjectIds/);
 assert.match(form, /getPTLRelationshipGraph\(workspaceId, ptlInstitution\.subject_id\)/);
 assert.match(form, /iec_institutional_profile_id === iecProfileId/);
@@ -36,4 +40,4 @@ assert.match(resolver, /INSTITUTION_MANAGES_STRATEGY/);
 assert.match(resolver, /FUND_HAS_STRATEGY/);
 assert.match(resolver, /profile_status <> 'ARCHIVED'/);
 
-console.log("IIS primary / related subject source regression: 18 assertions PASS");
+console.log("IIS primary / related subject source regression: 19 assertions PASS");
