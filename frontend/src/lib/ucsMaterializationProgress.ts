@@ -200,3 +200,12 @@ export function completedMaterializationProgress<
     stage_count: 13,
   };
 }
+
+
+/** A server-reported terminal failure, distinct from a failed status read. */
+export class TerminalMaterializationFailure extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TerminalMaterializationFailure";
+  }
+}
