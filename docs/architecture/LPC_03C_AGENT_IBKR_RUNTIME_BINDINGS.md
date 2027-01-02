@@ -68,9 +68,11 @@ provider-native Gateway snapshot are not returned.
 `IBKRBridgeRuntimeAdapter` requires the canonical engine resolver to confirm
 that `ibkr` belongs to `gateway`. It consumes an existing Bridge object in
 the same process. **It is not an IPC client and does not control a separately
-running Bridge executable.** A future cross-process binding requires a
-separately designed, authenticated local IPC protocol and must not expose a
-network listener or copy the Bridge credential.
+running Bridge executable.** This remains the LPC-03C contract. LPC-03D adds a
+separate `IBKRLocalIPCRuntimeAdapter` client and a Bridge-owned
+`IBKRLocalIPCService` with mutual authentication, encrypted loopback frames,
+OS-backed credential storage and a read-only summary allowlist. See
+`LPC_03D_AUTHENTICATED_IBKR_BRIDGE_IPC.md` for the cross-process contract.
 
 ## 4. Thread and lifecycle management
 
@@ -92,13 +94,13 @@ Account-count reads use the existing account lock.
 - No new pairing, enrollment, command-polling or Provider Connection lifecycle
   is introduced.
 - No provider is automatically registered, enabled or launched.
-- No listener, IPC socket, WebSocket, cloud transport or command queue is
-  added.
+- LPC-03C itself adds no listener, IPC socket, WebSocket, cloud transport or
+  command queue. The separate Bridge loopback IPC is an LPC-03D addition.
 - No account IDs or raw Gateway snapshots cross the IBKR summary port.
 - No order placement/modification/cancellation, transfer or withdrawal
   operation is added.
 - No Windows/macOS OS sandbox, installer, package signature verifier or
-  production deployment is added by this slice.
+  production deployment is added by LPC-03C or LPC-03D.
 
 ## 6. Validation
 
