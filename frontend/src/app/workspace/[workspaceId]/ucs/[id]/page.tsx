@@ -15,9 +15,12 @@ import {
 } from "@/lib/api";
 import {
   clearMaterializationRecovery,
+  completedMaterializationProgress,
   createImmediateUcsMaterializationProgress,
   expiredMaterializationLease,
   isRetryableMaterializationStatusError,
+  isUcsMaterializedSnapshotReady,
+  materializationRefreshRetryDelay,
   isMissingMaterializationOperationError,
   materializationRecoveryStorageKey,
   waitForBrowserPaint,
@@ -937,34 +940,68 @@ export default function InternalClaimViewPage() {
     }
   }, [workspaceId, claimId, requestedType, requestedVersion]);
 
-  // Refresh after a server-side action without doing a full browser reload.
-  // Plane A updates immediately; the potentially slow Plane B hydration stays
-  // visible as a localized loading state instead of replacing the whole page.
-  const refreshAfterAction = useCallback(async () => {
+  // Refresh the exact claim/version after a server-side action without a
+  // browser reload. Read the complete response atomically so a Plane A-only
+  // intermediate read cannot replace an already-committed Plane B projection.
+  const refreshAfterAction = useCallback(async (
+    requireMaterializedSnapshot = false,
+  ) => {
     setPlaneBError("");
     setPlaneBLoading(true);
 
+    const maximumAttempts = requireMaterializedSnapshot ? 6 : 3;
+    let lastRefreshMessage = "";
+
     try {
-      const planeA = await api.getUcsV2Claim(
-        workspaceId,
-        claimId,
-        requestedType ?? undefined,
-        requestedVersion,
-        false,
-      );
+      for (let attempt = 0; attempt < maximumAttempts; attempt += 1) {
+        try {
+          // Read the complete canonical response in one request. A Plane A
+          // intermediate response would replace the page with PENDING while
+          // the immutable Plane B revision is already committed.
+          const full = await api.getUcsV2Claim(
+            workspaceId,
+            claimId,
+            requestedType ?? undefined,
+            requestedVersion,
+            true,
+          );
 
-      setResponse(planeA);
-      setLoadState("ready");
+          if (
+            !requireMaterializedSnapshot ||
+            isUcsMaterializedSnapshotReady(full)
+          ) {
+            setResponse(full);
+            setLoadState("ready");
+            setPlaneBError("");
+            return;
+          }
 
-      const full = await api.getUcsV2Claim(
-        workspaceId,
-        claimId,
-        requestedType ?? undefined,
-        requestedVersion,
-        true,
-      );
+          lastRefreshMessage =
+            "The materialization is committed, but the new Plane B snapshot is not visible in the claim read model yet.";
+        } catch (error) {
+          lastRefreshMessage =
+            error instanceof Error ? error.message : String(error);
+          if (
+            !isRetryableMaterializationStatusError(error) ||
+            attempt === maximumAttempts - 1
+          ) {
+            throw error;
+          }
+        }
 
-      setResponse(full);
+        if (attempt < maximumAttempts - 1) {
+          await new Promise((resolve) =>
+            setTimeout(resolve, materializationRefreshRetryDelay(attempt)),
+          );
+        }
+      }
+
+      if (requireMaterializedSnapshot) {
+        setPlaneBError(
+          lastRefreshMessage ||
+            "Materialization completed, but the committed Plane B snapshot could not be confirmed. The durable operation was not repeated.",
+        );
+      }
     } catch (error) {
       setPlaneBError(
         error instanceof Error
@@ -1064,8 +1101,21 @@ export default function InternalClaimViewPage() {
         materializationIdempotencyKeyRef.current = null;
         materializationRecoveryStartedRef.current = null;
         setMaterializationError("");
+        // Render the authoritative terminal result at 100%, while Plane B
+        // begins refreshing independently. The completed banner then closes.
+        setMaterializationProgress(
+          completedMaterializationProgress(
+            status,
+            normalizedStatus === "COMPLETED_WITH_WARNINGS"
+              ? "COMPLETED_WITH_WARNINGS"
+              : "COMPLETED",
+          ),
+        );
+        setMaterializing(false);
+        const refreshed = refreshAfterAction(true);
+        await new Promise((resolve) => setTimeout(resolve, 450));
         setMaterializationProgress(null);
-        await refreshAfterAction();
+        await refreshed;
         return;
       }
 
@@ -1821,14 +1871,16 @@ function ClaimHero({
           <button
             type="button"
             onClick={onMaterialize}
-            disabled={materializing}
+            disabled={materializing || planeBLoading}
             className="rounded-xl border border-slate-950 bg-white px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {materializing
               ? `Updating · ${Math.round(Number(materializationProgress?.progress_percent ?? 0))}%`
-              : materialized
-                ? "Refresh Evidence"
-                : "Materialize Evidence"}
+              : planeBLoading
+                ? "Refreshing sections…"
+                : materialized
+                  ? "Refresh Evidence"
+                  : "Materialize Evidence"}
           </button>
 
           <Link href={`/workspace/${workspaceId}/claim-operations/library`} className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-100">Claim Library</Link>

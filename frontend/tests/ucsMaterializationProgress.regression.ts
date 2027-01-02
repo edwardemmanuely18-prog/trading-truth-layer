@@ -2,6 +2,8 @@ import {
   createImmediateUcsMaterializationProgress,
   expiredMaterializationLease,
   isRetryableMaterializationStatusError,
+  isUcsMaterializedSnapshotReady,
+  materializationRefreshRetryDelay,
   waitForBrowserPaint,
 } from "../src/lib/ucsMaterializationProgress";
 
@@ -182,3 +184,45 @@ assertEqual(terminalProgress.stage_index, 13, "terminal stage index");
 assertEqual(terminalProgress.stage_count, 13, "terminal stage count");
 assertEqual(terminalProgress.snapshot_id, "immutable-snapshot-id", "terminal normalization preserves snapshot identity");
 console.log("PASS  completed durable status is rendered as 100 percent at stage 13 of 13");
+
+const readySnapshotResponse = {
+  metadata: { snapshot_available: true },
+  state: { materialized: true },
+};
+assertEqual(
+  isUcsMaterializedSnapshotReady(readySnapshotResponse),
+  true,
+  "Plane B is ready only when the canonical snapshot is attached",
+);
+assertEqual(
+  isUcsMaterializedSnapshotReady({
+    metadata: { snapshot_available: false },
+    state: { materialized: false },
+  }),
+  false,
+  "Plane A-only response cannot masquerade as refreshed Plane B",
+);
+assertEqual(
+  isUcsMaterializedSnapshotReady({
+    metadata: { snapshot_available: true },
+    state: { materialized: false },
+  }),
+  false,
+  "snapshot marker must agree with materialized state",
+);
+assertEqual(
+  materializationRefreshRetryDelay(0),
+  500,
+  "first refresh retry is short",
+);
+assertEqual(
+  materializationRefreshRetryDelay(2),
+  2000,
+  "refresh retry backs off for an eventually visible projection",
+);
+assertEqual(
+  materializationRefreshRetryDelay(99),
+  4000,
+  "refresh retry delay is capped",
+);
+console.log("PASS  terminal refresh requires the newly committed Plane B snapshot and uses bounded backoff");

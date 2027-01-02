@@ -203,6 +203,26 @@ export function completedMaterializationProgress<
 
 
 
+
+/** True only when Plane B is backed by an attached canonical snapshot. */
+export function isUcsMaterializedSnapshotReady(response: {
+  metadata?: { snapshot_available?: boolean | null } | null;
+  state?: { materialized?: boolean | null } | null;
+} | null | undefined): boolean {
+  return Boolean(
+    response?.metadata?.snapshot_available === true &&
+      response.state?.materialized !== false,
+  );
+}
+
+/** Bounded backoff for reading a snapshot immediately after its commit. */
+export function materializationRefreshRetryDelay(attempt: number): number {
+  const boundedAttempt = Number.isFinite(attempt)
+    ? Math.max(0, Math.min(4, Math.floor(attempt)))
+    : 0;
+  return Math.min(500 * 2 ** boundedAttempt, 4000);
+}
+
 /** A 404 from the durable status route means this operation locator is stale. */
 export function isMissingMaterializationOperationError(error: unknown): boolean {
   if (!error || typeof error !== "object" || !("status" in error)) {
