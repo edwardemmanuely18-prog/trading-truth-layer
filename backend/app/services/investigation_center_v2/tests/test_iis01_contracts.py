@@ -70,7 +70,7 @@ def test_referral_keeps_source_timestamps_distinct_and_timezone_aware():
             "canonical_references": [],
             "limitations": ["Source coverage is incomplete"],
             "scope": {"period": "2026-Q3"},
-            "subject_reference": {"type": "FUND", "id": "fund:1"},
+            "subject_reference": {"type": "INSTITUTION", "id": "iec-profile:1", "reported_label": "Example institution"},
         }
     )
     assert normalized["source_occurred_at"] == occurred
