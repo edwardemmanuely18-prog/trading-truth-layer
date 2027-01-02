@@ -161,7 +161,7 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7
 
-    FRONTEND_BASE_URL: str = "https://tradingtruthlayer.com"
+    FRONTEND_BASE_URL: str = "https://www.tradingtruthlayer.com"
 
     RESEND_API_KEY: str | None = None
     # Svix signing secret for the dedicated Resend Notifications V2 webhook endpoint.
