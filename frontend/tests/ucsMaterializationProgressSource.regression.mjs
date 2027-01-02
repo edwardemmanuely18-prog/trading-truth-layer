@@ -69,7 +69,7 @@ assert.match(monitor, /getUcsV2MaterializationStatus\(/,
   "existing durable server status polling must remain");
 assert.match(monitor, /normalizedStatus === "FAILED"/,
   "durable failure handling must remain");
-assert.match(monitor, /completedMaterializationProgress\\(\\s*status/,
+assert.match(monitor, /completedMaterializationProgress\(\s*status/,
   "durable success must normalize to the final progress stage");
 assert.match(monitor, /refreshAfterAction\(\)/,
   "the canonical claim view must refresh after durable success");
