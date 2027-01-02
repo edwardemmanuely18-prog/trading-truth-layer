@@ -67,6 +67,16 @@ class TrustedSigningKey:
         object.__setattr__(self, "allowed_packs", packs)
 
 
+@dataclass(frozen=True, slots=True)
+class PackageTrustReadiness:
+    total_keys: int
+    active_keys: int
+    verify_only_keys: int
+    revoked_keys: int
+    active_packs: tuple[str, ...]
+    install_ready: bool
+
+
 class PackageTrustStore:
     """Immutable trust-anchor snapshot with explicit rotation/revocation states."""
 
@@ -80,6 +90,29 @@ class PackageTrustStore:
             normalized[key_id] = record
         from types import MappingProxyType
         self._keys = MappingProxyType(normalized)
+
+    def readiness(self) -> PackageTrustReadiness:
+        """Return aggregate trust health without exposing key IDs or key material."""
+        records = tuple(self._keys.values())
+        active = tuple(record for record in records if record.status == "active")
+        return PackageTrustReadiness(
+            total_keys=len(records),
+            active_keys=len(active),
+            verify_only_keys=sum(record.status == "verify_only" for record in records),
+            revoked_keys=sum(record.status == "revoked" for record in records),
+            active_packs=tuple(sorted({
+                pack for record in active for pack in record.allowed_packs
+            })),
+            install_ready=bool(active),
+        )
+
+    def can_install(self, pack_id: str) -> bool:
+        if pack_id not in {"desktop", "gateway", "financial"}:
+            return False
+        return any(
+            record.status == "active" and pack_id in record.allowed_packs
+            for record in self._keys.values()
+        )
 
     def resolve_for_install(self, key_id: str, pack_id: str) -> TrustedSigningKey:
         record = self._keys.get(key_id)
