@@ -13,6 +13,7 @@ def _test_process_only_sandbox(monkeypatch):
     # treated as a production sandbox. The production factory remains fail-closed.
     monkeypatch.setattr(worker_module, "_create_worker_containment", lambda: None)
     monkeypatch.setattr(worker_module, "_verify_package_for_launch", lambda *_args: None)
+    monkeypatch.setattr(worker_module, "_assert_worker_execution_allowed", lambda *_args: None)
 
 from ttl_local_provider_connector.contracts.worker_protocol import WorkerRequest
 from ttl_local_provider_connector.runtime.worker_host import (
@@ -447,4 +448,32 @@ def test_worker_readiness_reports_partial_windows_job_boundary_or_missing_helper
     assert readiness.containment_mode == "windows_job_object_partial"
     assert readiness.full_security_boundary is False
     assert readiness.execution_ready is False
+    assert "worker_full_sandbox_policy_unavailable" in readiness.issues
+
+
+@pytest.mark.asyncio
+async def test_production_worker_execution_fails_closed_before_process_creation(tmp_path, monkeypatch):
+    host = make_host(tmp_path)
+    definition = host._definitions["ibkr"]
+    production_host = WorkerProcessHost({"ibkr": definition})
+    calls = []
+    async def forbidden_spawn(*_args, **_kwargs):
+        calls.append(True)
+        raise AssertionError("worker process must not be spawned")
+
+    monkeypatch.setattr(worker_module.asyncio, "create_subprocess_exec", forbidden_spawn)
+
+    with pytest.raises(WorkerExecutionError, match="worker_os_sandbox_unavailable"):
+        await production_host.execute(make_request())
+
+    assert calls == []
+    assert production_host.health().active_processes == 0
+
+
+def test_worker_readiness_is_blocked_without_complete_sandbox_even_with_trust_store(tmp_path):
+    host = make_host(tmp_path)
+    readiness = host.readiness()
+    assert readiness.execution_ready is False
+    assert readiness.full_security_boundary is False
+    assert readiness.containment_mode in {"unavailable", "windows_job_object_partial"}
     assert "worker_full_sandbox_policy_unavailable" in readiness.issues
