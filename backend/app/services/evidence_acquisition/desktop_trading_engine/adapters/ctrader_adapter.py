@@ -1359,6 +1359,20 @@ class _CTraderOpenApiClient:
             }
         return list(self._history_orders_cache), dict(self._history_query_bounds_cache)
 
+    @staticmethod
+    def _native_order_id(order: Any) -> str | None:
+        """Read a native order key without depending on adapter-layer helpers."""
+        if isinstance(order, dict):
+            value = order.get("orderId", order.get("order_id"))
+        else:
+            value = getattr(order, "orderId", None)
+            if value is None:
+                value = getattr(order, "order_id", None)
+        if value is None:
+            return None
+        token = str(value).strip()
+        return token or None
+
     def _order_record(self, order: Any, *, observation_source: str) -> dict[str, Any]:
         trade_data = getattr(order, "tradeData", None)
         volume_initial = self._scale_volume(getattr(trade_data, "volume", None))
@@ -1405,13 +1419,13 @@ class _CTraderOpenApiClient:
         merged_by_id: dict[str, Any] = {}
         unkeyed: list[tuple[Any, str]] = []
         for order in historical_orders:
-            order_id = self._identifier(order, "orderId", "order_id")
+            order_id = self._native_order_id(order)
             if order_id:
                 merged_by_id[order_id] = (order, "HISTORICAL_ORDER_LIST")
             else:
                 unkeyed.append((order, "HISTORICAL_ORDER_LIST"))
         for order in current_orders:
-            order_id = self._identifier(order, "orderId", "order_id")
+            order_id = self._native_order_id(order)
             if order_id:
                 merged_by_id[order_id] = (order, "CURRENT_RECONCILE")
             else:
