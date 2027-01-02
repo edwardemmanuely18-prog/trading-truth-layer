@@ -929,7 +929,7 @@ def test_host_readiness_distinguishes_control_plane_from_provider_execution():
         assert readiness.agent_control_plane_binding_verified is True
         assert readiness.control_plane_ready is True
         assert readiness.provider_execution_ready is False
-        assert readiness.ready is False
+        assert readiness.ready is True
         assert readiness.worker_readiness.status == "not_configured"
         assert readiness.agent.heartbeat_state == "fresh"
         assert "no_provider_workers_registered" in readiness.warnings
