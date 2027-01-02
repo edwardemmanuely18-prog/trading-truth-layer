@@ -71,6 +71,11 @@ def _verify_package_for_launch(package_root: Path, provider_id: str, trust_store
         raise WorkerExecutionError("worker_package_untrusted") from exc
 
 
+def _worker_containment_mode() -> str:
+    """Describe only the current process containment implementation."""
+    return "windows_job_object_partial" if os.name == "nt" else "unavailable"
+
+
 def _create_worker_containment():
     """Return an OS-enforced containment handle or fail closed.
 
@@ -289,9 +294,7 @@ class WorkerProcessHost:
                 except WorkerExecutionError as exc:
                     issues.append(f"{provider_id}:{exc.code}")
 
-        containment_mode = (
-            "windows_job_object_partial" if os.name == "nt" else "unavailable"
-        )
+        containment_mode = _worker_containment_mode()
         if containment_mode == "unavailable":
             issues.append("worker_os_sandbox_unavailable")
         # Current Windows implementation lacks restricted-token/AppContainer,
