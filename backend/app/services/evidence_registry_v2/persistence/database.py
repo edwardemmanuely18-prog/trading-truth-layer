@@ -103,63 +103,69 @@ def _apply_workspace_registry_filters(
 
 
 def _apply_claim_account_scope_filter(query, account_scope_filter: dict[str, Any] | None):
-    """Apply exact active-source lineage filters to a claim Registry query.
+    """Apply exact canonical-account/source-binding pairs to a claim query.
 
-    Only active topology bindings are passed by Claim Operations. An unresolved
-    canonical ACCOUNT boundary is deliberately converted to an always-false
-    predicate; the Registry must never silently fall back to workspace-wide
-    evidence for an explicitly account-scoped claim.
+    Account IDs and connection/PSC IDs must remain paired. A source connection
+    can expose multiple native accounts, so independent IN lists would permit
+    cross-account matches. Unresolved explicit account scope always returns
+    zero rows rather than widening the query.
     """
     if account_scope_filter is None:
         return query
 
-    status = str(account_scope_filter.get("status") or "").strip().upper()
-    if status != "RESOLVED":
+    if str(account_scope_filter.get("status") or "").strip().upper() != "RESOLVED":
         return query.filter(false())
 
-    psc_ids = tuple(dict.fromkeys(
-        str(value).strip()
-        for value in (account_scope_filter.get("provider_source_context_ids") or ())
-        if str(value).strip()
-    ))
-    connection_ids = tuple(dict.fromkeys(
-        str(value).strip()
-        for value in (account_scope_filter.get("provider_connection_ids") or ())
-        if str(value).strip()
-    ))
-    broker_account_ids = tuple(dict.fromkeys(
-        str(value).strip()
-        for value in (account_scope_filter.get("broker_account_ids") or ())
-        if str(value).strip()
-    ))
-    if (not psc_ids and not connection_ids) or not broker_account_ids:
+    account_filters = tuple(account_scope_filter.get("account_source_filters") or ())
+    if not account_filters:
         return query.filter(false())
 
-    predicates = []
-    if psc_ids:
-        predicates.append(
-            EvidenceRegistryModel.metadata_payload["provider_source_context_id"]
-            .as_string()
-            .in_(psc_ids)
-        )
-    if connection_ids:
-        predicates.extend(
-            EvidenceRegistryModel.metadata_payload[field].as_string().in_(connection_ids)
-            for field in (
-                "provider_connection_id",
-                "source_connection_id",
-                "connection_id",
+    account_predicates = []
+    for account_filter in account_filters:
+        if not isinstance(account_filter, dict):
+            return query.filter(false())
+        native_id = str(account_filter.get("broker_account_id") or "").strip()
+        if not native_id:
+            return query.filter(false())
+
+        source_predicates = []
+        psc_ids = tuple(dict.fromkeys(
+            str(value).strip()
+            for value in (account_filter.get("provider_source_context_ids") or ())
+            if str(value).strip()
+        ))
+        connection_ids = tuple(dict.fromkeys(
+            str(value).strip()
+            for value in (account_filter.get("provider_connection_ids") or ())
+            if str(value).strip()
+        ))
+        if psc_ids:
+            source_predicates.append(
+                EvidenceRegistryModel.metadata_payload["provider_source_context_id"]
+                .as_string()
+                .in_(psc_ids)
             )
-        )
-    # Source lineage alone can cover more than one provider account when a
-    # desktop connection exposes multiple accounts. Require the exact native
-    # account ID as a second conjunct; never infer identity from provider name.
-    return query.filter(
-        and_(
-            EvidenceRegistryModel.broker_account_id.in_(broker_account_ids),
-            or_(*predicates),
-        )
-    )
+        if connection_ids:
+            source_predicates.extend(
+                EvidenceRegistryModel.metadata_payload[field].as_string().in_(connection_ids)
+                for field in (
+                    "provider_connection_id",
+                    "source_connection_id",
+                    "connection_id",
+                )
+            )
+        if not source_predicates:
+            return query.filter(false())
+
+        account_predicates.append(and_(
+            EvidenceRegistryModel.broker_account_id == native_id,
+            or_(*source_predicates),
+        ))
+
+    if not account_predicates:
+        return query.filter(false())
+    return query.filter(or_(*account_predicates))
+
 
 
 def _registry_keyset_cursor_expression(
