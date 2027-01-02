@@ -1533,6 +1533,24 @@ def get_v2_claim_registry_context(
             "semantic_evidence_type_counts": dict(sorted(semantic_evidence_type_counts.items())),
             "required_evidence_types": tuple(canonical_evidence_type(value) for value in normalized_types),
             "claim_scoped": True,
+            "account_scope_filter": (
+                {
+                    "status": account_scope_filter.get("status"),
+                    "reason": account_scope_filter.get("reason"),
+                    "workspace_account_count": len(account_scope_filter.get("workspace_account_ids") or ()),
+                    "account_source_filters": tuple(
+                        {
+                            "workspace_account_id": item.get("workspace_account_id"),
+                            "broker_account_id": item.get("broker_account_id"),
+                            "provider_source_context_ids": tuple(item.get("provider_source_context_ids") or ()),
+                            "provider_connection_ids": tuple(item.get("provider_connection_ids") or ()),
+                        }
+                        for item in (account_scope_filter.get("account_source_filters") or ())
+                        if isinstance(item, Mapping)
+                    ),
+                }
+                if account_scope_filter is not None else {"status": "NOT_APPLICABLE"}
+            ),
             "reconciliation_status": explicit_reconciliation_status,
         },
         "observed_scope": observed_scope,
@@ -1561,6 +1579,16 @@ def get_v2_claim_registry_context(
                     "broker_account_ids": tuple(account_scope_filter.get("broker_account_ids") or ()),
                     "provider_source_context_ids": tuple(account_scope_filter.get("provider_source_context_ids") or ()),
                     "provider_connection_ids": tuple(account_scope_filter.get("provider_connection_ids") or ()),
+                    "account_source_filters": tuple(
+                        {
+                            "workspace_account_id": item.get("workspace_account_id"),
+                            "broker_account_id": item.get("broker_account_id"),
+                            "provider_source_context_ids": tuple(item.get("provider_source_context_ids") or ()),
+                            "provider_connection_ids": tuple(item.get("provider_connection_ids") or ()),
+                        }
+                        for item in (account_scope_filter.get("account_source_filters") or ())
+                        if isinstance(item, Mapping)
+                    ),
                 }
                 if account_scope_filter is not None else {"status": "NOT_APPLICABLE"}
             ),
