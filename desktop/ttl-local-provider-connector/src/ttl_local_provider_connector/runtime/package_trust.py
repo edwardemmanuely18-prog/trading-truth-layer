@@ -14,7 +14,11 @@ import os
 import re
 import shutil
 import stat
+import csv
+import subprocess
 import tempfile
+import unicodedata
+import uuid
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -102,9 +106,12 @@ def canonical_manifest_payload(manifest: Mapping[str, Any]) -> bytes:
         signature.pop("value")
     except (KeyError, TypeError, AttributeError) as exc:
         raise PackageTrustError("package_manifest_signature_missing") from exc
-    return _SIGNATURE_DOMAIN + json.dumps(
+    encoded = json.dumps(
         data, sort_keys=True, separators=(",", ":"), ensure_ascii=False
     ).encode("utf-8")
+    if len(encoded) > _MAX_MANIFEST_BYTES:
+        raise PackageTrustError("package_manifest_too_large")
+    return _SIGNATURE_DOMAIN + encoded
 
 
 def _hash_open_file(path: Path):
@@ -195,19 +202,21 @@ def _safe_archive_name(name: str) -> tuple[str, ...]:
     ):
         raise PackageTrustError("package_archive_path_invalid")
     normalized = name[:-1] if name.endswith("/") else name
-    path = PurePosixPath(normalized)
-    parts = path.parts
-    if (
-        not parts
-        or path.is_absolute()
-        or any(part in {"", ".", ".."} for part in parts)
-        or any(part.endswith((".", " ")) for part in parts)
-        or any(part.split(".")[0].upper() in {
-            "CON", "PRN", "AUX", "NUL",
-            *(f"COM{i}" for i in range(1, 10)),
-            *(f"LPT{i}" for i in range(1, 10)),
-        } for part in parts)
-    ):
+    raw_parts = normalized.split("/")
+    if any(part in {"", ".", ".."} for part in raw_parts):
+        raise PackageTrustError("package_archive_path_invalid")
+    parts = tuple(raw_parts)
+    if any(part.endswith((".", " ")) for part in parts):
+        raise PackageTrustError("package_archive_path_invalid")
+    reserved = {"install.json", "manifest.json", "package.zip"}
+    if parts[0].casefold() in reserved:
+        raise PackageTrustError("package_archive_reserved_path")
+    windows_reserved = {
+        "CON", "PRN", "AUX", "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }
+    if any(part.split(".")[0].upper() in windows_reserved for part in parts):
         raise PackageTrustError("package_archive_path_invalid")
     return parts
 
@@ -215,7 +224,7 @@ def _safe_archive_name(name: str) -> tuple[str, ...]:
 def _atomic_json(path: Path, value: Mapping[str, Any]) -> None:
     if path.is_symlink():
         raise PackageTrustError("package_activation_pointer_symlink_rejected")
-    temp = path.with_name(f".{path.name}.{os.getpid()}.{next(tempfile._get_candidate_names())}.tmp")
+    temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     payload = json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     if hasattr(os, "O_NOFOLLOW"):
@@ -265,85 +274,36 @@ class SignedPackageInstaller:
         manifest_data: Mapping[str, Any],
     ) -> Path:
         archive_path = Path(archive_path)
-        manifest, digest = verify_signed_package(
-            archive_path, manifest_data, self.trust_store, for_install=True
-        )
-        _ensure_secure_directory(self.install_root)
-        provider_root = (
-            self.install_root / manifest.pack_id / manifest.provider_id
-        )
-        _ensure_secure_directory(provider_root)
-        destination = provider_root / f"{manifest.plugin_version}-{digest[:16]}"
-        if destination.exists():
-            self._verify_installed_metadata(destination, manifest, digest)
-            return destination
+        try:
+            manifest = ProviderManifest.from_mapping(manifest_data)
+        except ProviderManifestError as exc:
+            raise PackageTrustError("package_manifest_invalid") from exc
 
+        _ensure_secure_directory(self.install_root)
+        provider_root = self.install_root / manifest.pack_id / manifest.provider_id
+        _ensure_secure_directory(provider_root)
         staging = Path(tempfile.mkdtemp(prefix=".install-", dir=provider_root))
         if os.name != "nt":
             os.chmod(staging, 0o700)
+
+        archive_snapshot = staging / ".archive-input.tmp"
         try:
-            with zipfile.ZipFile(archive_path, "r") as archive:
-                entries = archive.infolist()
-                if not entries or len(entries) > self.max_archive_entries:
-                    raise PackageTrustError("package_archive_entry_limit_exceeded")
-                seen: set[tuple[str, ...]] = set()
-                total = 0
-                for entry in entries:
-                    parts = _safe_archive_name(entry.filename)
-                    if parts in seen:
-                        raise PackageTrustError("package_archive_duplicate_path")
-                    seen.add(parts)
-                    mode = (entry.external_attr >> 16) & 0xFFFF
-                    if stat.S_ISLNK(mode):
-                        raise PackageTrustError("package_archive_symlink_entry_rejected")
-                    if entry.flag_bits & 0x1:
-                        raise PackageTrustError("package_archive_encrypted_entry_rejected")
-                    if entry.file_size < 0 or entry.file_size > _MAX_FILE_UNCOMPRESSED:
-                        raise PackageTrustError("package_archive_file_limit_exceeded")
-                    total += entry.file_size
-                    if total > self.max_total_uncompressed_bytes:
-                        raise PackageTrustError("package_archive_size_limit_exceeded")
-                    if entry.file_size and entry.compress_size == 0:
-                        raise PackageTrustError("package_archive_compression_ratio_invalid")
-                    if entry.compress_size and entry.file_size / entry.compress_size > _MAX_COMPRESSION_RATIO:
-                        raise PackageTrustError("package_archive_compression_ratio_exceeded")
-
-                    target = staging.joinpath(*parts)
-                    if entry.is_dir():
-                        _ensure_secure_directory(target)
-                        continue
-                    _ensure_secure_directory(target.parent)
-                    if target.exists() or target.is_symlink():
-                        raise PackageTrustError("package_archive_duplicate_path")
-                    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-                    if hasattr(os, "O_NOFOLLOW"):
-                        flags |= os.O_NOFOLLOW
-                    try:
-                        descriptor = os.open(target, flags, 0o600)
-                    except OSError as exc:
-                        raise PackageTrustError("package_archive_extract_failed") from exc
-                    written = 0
-                    with archive.open(entry, "r") as source:
-                        with os.fdopen(descriptor, "wb", closefd=True) as output:
-                            while True:
-                                chunk = source.read(1024 * 1024)
-                                if not chunk:
-                                    break
-                                written += len(chunk)
-                                if written > entry.file_size:
-                                    raise PackageTrustError("package_archive_size_mismatch")
-                                output.write(chunk)
-                            output.flush()
-                            os.fsync(output.fileno())
-                    if written != entry.file_size:
-                        raise PackageTrustError("package_archive_size_mismatch")
-
-            # Re-hash after extraction to detect mutation during the install.
-            stream, final_digest = _hash_open_file(archive_path)
-            stream.close()
-            if final_digest != digest:
+            digest = self._copy_archive_snapshot(archive_path, archive_snapshot)
+            verified_manifest, verified_digest = verify_signed_package(
+                archive_snapshot, manifest_data, self.trust_store, for_install=True
+            )
+            if verified_digest != digest or verified_manifest != manifest:
                 raise PackageTrustError("package_archive_changed_during_install")
 
+            destination = provider_root / f"{manifest.plugin_version}-{digest[:16]}"
+            if destination.exists() or destination.is_symlink():
+                self._verify_installed_package(destination, manifest_data)
+                shutil.rmtree(staging, ignore_errors=True)
+                return destination
+
+            self._extract_archive(archive_snapshot, staging)
+            os.replace(archive_snapshot, staging / "package.zip")
+            _atomic_json(staging / "manifest.json", manifest_data)
             metadata = {
                 "schema_version": 1,
                 "pack_id": manifest.pack_id,
@@ -355,6 +315,7 @@ class SignedPackageInstaller:
             }
             _atomic_json(staging / "install.json", metadata)
             os.replace(staging, destination)
+            self._verify_installed_package(destination, manifest_data)
             return destination
         except PackageTrustError:
             shutil.rmtree(staging, ignore_errors=True)
@@ -363,28 +324,225 @@ class SignedPackageInstaller:
             shutil.rmtree(staging, ignore_errors=True)
             raise PackageTrustError("package_install_failed") from exc
 
-    def activate(self, manifest: ProviderManifest, package_path: Path) -> None:
-        provider_root = (
-            self.install_root / manifest.pack_id / manifest.provider_id
-        ).resolve(strict=True)
-        resolved = Path(package_path).resolve(strict=True)
-        if not resolved.is_relative_to(provider_root) or resolved.is_symlink():
-            raise PackageTrustError("package_activation_path_invalid")
-        metadata_path = resolved / "install.json"
-        if metadata_path.is_symlink() or not metadata_path.is_file():
-            raise PackageTrustError("package_install_metadata_invalid")
+    @staticmethod
+    def _copy_archive_snapshot(source: Path, destination: Path) -> str:
+        if source.is_symlink():
+            raise PackageTrustError("package_archive_symlink_rejected")
+        flags = os.O_RDONLY
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
         try:
+            source_fd = os.open(source, flags)
+            source_stat = os.fstat(source_fd)
+            if not stat.S_ISREG(source_stat.st_mode):
+                os.close(source_fd)
+                raise PackageTrustError("package_archive_not_regular_file")
+            dest_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            if hasattr(os, "O_NOFOLLOW"):
+                dest_flags |= os.O_NOFOLLOW
+            dest_fd = os.open(destination, dest_flags, 0o600)
+        except PackageTrustError:
+            raise
+        except OSError as exc:
+            raise PackageTrustError("package_archive_unavailable") from exc
+
+        digest = hashlib.sha256()
+        try:
+            with os.fdopen(source_fd, "rb", closefd=True) as source_stream:
+                with os.fdopen(dest_fd, "wb", closefd=True) as dest_stream:
+                    for chunk in iter(lambda: source_stream.read(1024 * 1024), b""):
+                        digest.update(chunk)
+                        dest_stream.write(chunk)
+                    dest_stream.flush()
+                    os.fsync(dest_stream.fileno())
+        except OSError as exc:
+            destination.unlink(missing_ok=True)
+            raise PackageTrustError("package_archive_snapshot_failed") from exc
+        return digest.hexdigest()
+
+    def _extract_archive(self, archive_snapshot: Path, staging: Path) -> None:
+        with zipfile.ZipFile(archive_snapshot, "r") as archive:
+            entries = archive.infolist()
+            if not entries or len(entries) > self.max_archive_entries:
+                raise PackageTrustError("package_archive_entry_limit_exceeded")
+            seen: set[str] = set()
+            total = 0
+            for entry in entries:
+                parts = _safe_archive_name(entry.filename)
+                normalized_name = unicodedata.normalize("NFKC", "/".join(parts)).casefold()
+                if normalized_name in seen:
+                    raise PackageTrustError("package_archive_duplicate_path")
+                seen.add(normalized_name)
+
+                mode = (entry.external_attr >> 16) & 0xFFFF
+                file_type = stat.S_IFMT(mode)
+                if file_type == stat.S_IFLNK:
+                    raise PackageTrustError("package_archive_symlink_entry_rejected")
+                if file_type not in {0, stat.S_IFREG, stat.S_IFDIR}:
+                    raise PackageTrustError("package_archive_special_file_rejected")
+                if entry.flag_bits & 0x1:
+                    raise PackageTrustError("package_archive_encrypted_entry_rejected")
+                if entry.file_size < 0 or entry.file_size > _MAX_FILE_UNCOMPRESSED:
+                    raise PackageTrustError("package_archive_file_limit_exceeded")
+                total += entry.file_size
+                if total > self.max_total_uncompressed_bytes:
+                    raise PackageTrustError("package_archive_size_limit_exceeded")
+                if entry.file_size and entry.compress_size == 0:
+                    raise PackageTrustError("package_archive_compression_ratio_invalid")
+                if entry.compress_size and entry.file_size / entry.compress_size > _MAX_COMPRESSION_RATIO:
+                    raise PackageTrustError("package_archive_compression_ratio_exceeded")
+
+                target = staging.joinpath(*parts)
+                if entry.is_dir():
+                    _ensure_secure_directory(target)
+                    continue
+                _ensure_secure_directory(target.parent)
+                if target.exists() or target.is_symlink():
+                    raise PackageTrustError("package_archive_duplicate_path")
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                if hasattr(os, "O_NOFOLLOW"):
+                    flags |= os.O_NOFOLLOW
+                try:
+                    descriptor = os.open(target, flags, 0o600)
+                except OSError as exc:
+                    raise PackageTrustError("package_archive_extract_failed") from exc
+                written = 0
+                with archive.open(entry, "r") as source:
+                    with os.fdopen(descriptor, "wb", closefd=True) as output:
+                        while True:
+                            chunk = source.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            written += len(chunk)
+                            if written > entry.file_size:
+                                raise PackageTrustError("package_archive_size_mismatch")
+                            output.write(chunk)
+                        output.flush()
+                        os.fsync(output.fileno())
+                if written != entry.file_size:
+                    raise PackageTrustError("package_archive_size_mismatch")
+
+    def _verify_installed_package(
+        self,
+        package_path: Path,
+        expected_manifest: Mapping[str, Any] | None = None,
+    ) -> tuple[ProviderManifest, str]:
+        if package_path.is_symlink() or not package_path.is_dir():
+            raise PackageTrustError("package_existing_install_invalid")
+        manifest_path = package_path / "manifest.json"
+        archive_path = package_path / "package.zip"
+        metadata_path = package_path / "install.json"
+        for candidate in (manifest_path, archive_path, metadata_path):
+            if candidate.is_symlink() or not candidate.is_file():
+                raise PackageTrustError("package_install_metadata_invalid")
+
+        try:
+            manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
             metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise PackageTrustError("package_install_metadata_invalid") from exc
+        if expected_manifest is not None and manifest_data != dict(expected_manifest):
+            raise PackageTrustError("package_install_manifest_mismatch")
+
+        manifest, digest = verify_signed_package(
+            archive_path, manifest_data, self.trust_store, for_install=False
+        )
         if (
             metadata.get("schema_version") != 1
             or metadata.get("pack_id") != manifest.pack_id
             or metadata.get("provider_id") != manifest.provider_id
             or metadata.get("plugin_version") != manifest.plugin_version
-            or not isinstance(metadata.get("package_sha256"), str)
+            or metadata.get("package_sha256") != digest
+            or metadata.get("signing_key_id") != manifest.signature_key_id
         ):
             raise PackageTrustError("package_install_metadata_mismatch")
+
+        expected_files: dict[str, str] = {}
+        with zipfile.ZipFile(archive_path, "r") as archive:
+            entries = archive.infolist()
+            if not entries or len(entries) > self.max_archive_entries:
+                raise PackageTrustError("package_archive_entry_limit_exceeded")
+            total = 0
+            seen: set[str] = set()
+            for entry in entries:
+                parts = _safe_archive_name(entry.filename)
+                name = "/".join(parts)
+                key = unicodedata.normalize("NFKC", name).casefold()
+                if key in seen:
+                    raise PackageTrustError("package_archive_duplicate_path")
+                seen.add(key)
+                mode = (entry.external_attr >> 16) & 0xFFFF
+                file_type = stat.S_IFMT(mode)
+                if file_type == stat.S_IFLNK:
+                    raise PackageTrustError("package_archive_symlink_entry_rejected")
+                if file_type not in {0, stat.S_IFREG, stat.S_IFDIR}:
+                    raise PackageTrustError("package_archive_special_file_rejected")
+                total += entry.file_size
+                if total > self.max_total_uncompressed_bytes:
+                    raise PackageTrustError("package_archive_size_limit_exceeded")
+                if entry.file_size > _MAX_FILE_UNCOMPRESSED:
+                    raise PackageTrustError("package_archive_file_limit_exceeded")
+                if entry.is_dir():
+                    continue
+                file_hash = hashlib.sha256()
+                with archive.open(entry, "r") as source:
+                    read_total = 0
+                    while True:
+                        chunk = source.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        read_total += len(chunk)
+                        if read_total > entry.file_size:
+                            raise PackageTrustError("package_archive_size_mismatch")
+                        file_hash.update(chunk)
+                if read_total != entry.file_size:
+                    raise PackageTrustError("package_archive_size_mismatch")
+                expected_files[name] = file_hash.hexdigest()
+
+        actual_files: set[str] = set()
+        for candidate in package_path.rglob("*"):
+            relative = candidate.relative_to(package_path).as_posix()
+            if candidate.is_symlink():
+                raise PackageTrustError("package_installed_symlink_rejected")
+            if candidate.is_file():
+                if relative in {"install.json", "manifest.json", "package.zip"}:
+                    continue
+                actual_files.add(relative)
+                if relative not in expected_files:
+                    raise PackageTrustError("package_installed_unexpected_file")
+                file_hash = hashlib.sha256()
+                with candidate.open("rb") as stream:
+                    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                        file_hash.update(chunk)
+                if file_hash.hexdigest() != expected_files[relative]:
+                    raise PackageTrustError("package_installed_file_integrity_mismatch")
+            elif not candidate.is_dir():
+                raise PackageTrustError("package_installed_special_file_rejected")
+        if actual_files != set(expected_files):
+            raise PackageTrustError("package_installed_file_set_mismatch")
+
+        return manifest, digest
+
+    def activate(
+        self,
+        manifest: ProviderManifest,
+        package_path: Path,
+        manifest_data: Mapping[str, Any],
+    ) -> None:
+        provider_root = (
+            self.install_root / manifest.pack_id / manifest.provider_id
+        ).resolve(strict=True)
+        resolved = Path(package_path).resolve(strict=True)
+        if not resolved.is_relative_to(provider_root) or Path(package_path).is_symlink():
+            raise PackageTrustError("package_activation_path_invalid")
+        verified_manifest, digest = self._verify_installed_package(resolved, manifest_data)
+        if (
+            verified_manifest.provider_id != manifest.provider_id
+            or verified_manifest.pack_id != manifest.pack_id
+            or verified_manifest.plugin_version != manifest.plugin_version
+            or verified_manifest.package_sha256 != manifest.package_sha256
+        ):
+            raise PackageTrustError("package_activation_manifest_mismatch")
 
         pointer_root = self.install_root / manifest.pack_id / manifest.provider_id
         active = pointer_root / "active.json"
@@ -395,9 +553,53 @@ class SignedPackageInstaller:
         _atomic_json(active, {
             "schema_version": 1,
             "version_dir": resolved.name,
-            "package_sha256": metadata["package_sha256"],
+            "package_sha256": digest,
         })
 
+    @staticmethod
+    def _read_pointer(path: Path) -> dict[str, Any] | None:
+        if path.is_symlink():
+            raise PackageTrustError("package_activation_pointer_symlink_rejected")
+        if not path.exists():
+            return None
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise PackageTrustError("package_activation_pointer_invalid") from exc
+        if (
+            not isinstance(value, dict)
+            or set(value) != {"schema_version", "version_dir", "package_sha256"}
+            or value.get("schema_version") != 1
+            or not isinstance(value.get("version_dir"), str)
+            or not re.fullmatch(
+                r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?-[a-f0-9]{16}",
+                value["version_dir"],
+            )
+            or not isinstance(value.get("package_sha256"), str)
+            or not re.fullmatch(r"[a-f0-9]{64}", value["package_sha256"])
+        ):
+            raise PackageTrustError("package_activation_pointer_invalid")
+        return value
+
+    def rollback(self, pack_id: str, provider_id: str) -> None:
+        if pack_id not in {"desktop", "gateway", "financial"}:
+            raise PackageTrustError("package_rollback_scope_invalid")
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", provider_id):
+            raise PackageTrustError("package_rollback_scope_invalid")
+        pointer_root = self.install_root / pack_id / provider_id
+        previous = self._read_pointer(pointer_root / "previous.json")
+        if previous is None:
+            raise PackageTrustError("package_rollback_unavailable")
+        version_path = pointer_root / previous["version_dir"]
+        if version_path.is_symlink() or not version_path.is_dir():
+            raise PackageTrustError("package_rollback_target_invalid")
+        verified_manifest, digest = self._verify_installed_package(version_path)
+        if digest != previous["package_sha256"]:
+            raise PackageTrustError("package_rollback_digest_mismatch")
+        current = self._read_pointer(pointer_root / "active.json")
+        if current is not None:
+            _atomic_json(pointer_root / "previous.json", current)
+        _atomic_json(pointer_root / "active.json", previous)
     @staticmethod
     def _read_pointer(path: Path) -> dict[str, Any] | None:
         if path.is_symlink():
@@ -437,30 +639,3 @@ class SignedPackageInstaller:
             _atomic_json(pointer_root / "previous.json", current)
         _atomic_json(pointer_root / "active.json", previous)
 
-    @staticmethod
-    def _verify_installed_metadata(
-        path: Path, manifest: ProviderManifest, digest: str
-    ) -> None:
-        if path.is_symlink() or not path.is_dir():
-            raise PackageTrustError("package_existing_install_invalid")
-        SignedPackageInstaller._read_install_metadata(path, digest)
-        metadata = json.loads((path / "install.json").read_text(encoding="utf-8"))
-        if metadata.get("provider_id") != manifest.provider_id or metadata.get("pack_id") != manifest.pack_id:
-            raise PackageTrustError("package_existing_install_invalid")
-
-    @staticmethod
-    def _read_install_metadata(path: Path, expected_digest: str) -> dict[str, Any]:
-        metadata_path = path / "install.json"
-        if metadata_path.is_symlink() or not metadata_path.is_file():
-            raise PackageTrustError("package_install_metadata_invalid")
-        try:
-            value = json.loads(metadata_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            raise PackageTrustError("package_install_metadata_invalid") from exc
-        if (
-            not isinstance(value, dict)
-            or value.get("schema_version") != 1
-            or value.get("package_sha256") != expected_digest
-        ):
-            raise PackageTrustError("package_install_metadata_mismatch")
-        return value
