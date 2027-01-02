@@ -454,7 +454,6 @@ def test_worker_readiness_reports_partial_windows_job_boundary_or_missing_helper
 
 
 @pytest.mark.asyncio
-async @pytest.mark.asyncio
 async def test_production_worker_execution_fails_closed_before_process_creation(tmp_path, monkeypatch):
     host = make_host(tmp_path)
     definition = host._definitions["ibkr"]
