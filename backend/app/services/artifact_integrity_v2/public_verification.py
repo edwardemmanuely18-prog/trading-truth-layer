@@ -846,6 +846,13 @@ def ensure_public_artifact_verification(
     before PDF rendering. This helper verifies that source row and the exact
     AIV2 Ed25519 manifest, then appends the grant and ISSUED event on AIV2.
     """
+    # Keep the workspace preference lookup lazy with the optional proof path.
+    # This function is invoked after artifact rendering/registration and must
+    # fail closed when the workspace has not enabled public artifact verification.
+    from app.services.workspace_settings_v2.public_trust_preferences import (
+        workspace_public_trust_preference_enabled,
+    )
+
     if not workspace_public_trust_preference_enabled(session, workspace_id=workspace_id, preference="public_artifact_verification"):
         return {"status": "DISABLED", "idempotent": True}
     return issue_public_artifact_verification(

@@ -19,9 +19,14 @@ def test_ptl_generation_stages_auto_proof_before_commit_and_commits_after_source
 def test_only_safe_ptl_report_types_are_auto_enrolled_and_iis_is_not_public_granted():
     source = (SOURCE_ROOT / "services/artifact_integrity_v2/public_verification.py").read_text(encoding="utf-8")
     issue = source.split("def issue_public_artifact_verification(", 1)[1].split("def ensure_public_artifact_verification(", 1)[0]
-    assert '"VERIFICATION_CERTIFICATE", "INSTITUTIONAL_CLAIM_REPORT"' in issue
-    assert 'artifact_type != "INSTITUTIONAL_CLAIM_REPORT"' in issue
-    assert 'ptl["artifact_status"] != "GENERATED_INTERNAL_PREVIEW"' in issue
+    eligible_type_guard = issue.split(
+        'if (str(ptl["artifact_type"] or "").strip().upper() not in {',
+        1,
+    )[1].split("}", 1)[0]
+    assert '"VERIFICATION_CERTIFICATE"' in eligible_type_guard
+    assert '"INSTITUTIONAL_CLAIM_REPORT"' in eligible_type_guard
+    assert '"ALLOCATOR_DUE_DILIGENCE_REPORT"' in eligible_type_guard
+    assert 'ptl["artifact_status"] != "GENERATED_INTERNAL_PREVIEW"' in eligible_type_guard or 'ptl["artifact_status"] != "GENERATED_INTERNAL_PREVIEW"' in issue
     assert 'ptl["publication_authorized"] is not False' in issue
     assert 'ptl["external_access_enabled"] is not False' in issue
     assert 'manifest.artifact_role != "PTL_INTERNAL_ARTIFACT"' in source
@@ -134,3 +139,40 @@ def test_existing_artifact_qr_reference_flows_through_existing_frontend_and_api_
     assert "verification_id=verification_id" in route
     assert '"X-TTL-Document-Access": "NOT_AUTHORIZED"' in route
     assert "ensure_public_artifact_verification" not in route
+
+
+def test_automatic_public_artifact_verification_uses_workspace_preference_gate(monkeypatch):
+    from uuid import uuid4
+
+    from app.services.artifact_integrity_v2 import public_verification
+    from app.services.workspace_settings_v2 import public_trust_preferences
+
+    observed = {}
+
+    def preference_disabled(session, *, workspace_id, preference):
+        observed["session"] = session
+        observed["workspace_id"] = workspace_id
+        observed["preference"] = preference
+        return False
+
+    monkeypatch.setattr(
+        public_trust_preferences,
+        "workspace_public_trust_preference_enabled",
+        preference_disabled,
+    )
+    production_session = object()
+    result = public_verification.ensure_public_artifact_verification(
+        production_session,
+        integrity_session=object(),
+        workspace_id=1,
+        ptl_artifact_id=uuid4(),
+        ptl_artifact_version=1,
+        actor_user_id=7,
+    )
+
+    assert observed == {
+        "session": production_session,
+        "workspace_id": 1,
+        "preference": "public_artifact_verification",
+    }
+    assert result == {"status": "DISABLED", "idempotent": True}
