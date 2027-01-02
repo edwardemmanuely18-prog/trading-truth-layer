@@ -362,7 +362,7 @@ class WorkerProcessHost:
         if os.name == "nt":
             creation_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
             if job is not None:
-                creation_options["creationflags"] |= subprocess.CREATE_SUSPENDED
+                creation_options["creationflags"] |= 0x00000004
         else:
             # Not a sandbox; tests only can replace the fail-closed factory.
             creation_options["start_new_session"] = True
