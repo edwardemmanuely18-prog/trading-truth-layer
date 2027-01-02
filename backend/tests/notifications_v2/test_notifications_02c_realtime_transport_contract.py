@@ -45,6 +45,14 @@ class _DB:
         self.queries.append((entities, query))
         return query
 
+    def execute(self, *_args, **_kwargs):
+        class ScalarResult:
+            @staticmethod
+            def scalar():
+                # Unit tests default to the fail-closed platform email policy.
+                return False
+        return ScalarResult()
+
 
 def _inbox_item(workspace_id=17, recipient_user_id=29):
     now = datetime(2026, 11, 28, 17, 0, tzinfo=timezone.utc)
