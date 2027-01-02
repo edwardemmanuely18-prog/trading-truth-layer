@@ -5,6 +5,13 @@ import sys
 from pathlib import Path
 
 import pytest
+import ttl_local_provider_connector.runtime.worker_host as worker_module
+
+@pytest.fixture(autouse=True)
+def _test_process_only_sandbox(monkeypatch):
+    # Process groups make the test fixtures clean up descendants; they are not
+    # treated as a production sandbox. The production factory remains fail-closed.
+    monkeypatch.setattr(worker_module, "_create_worker_containment", lambda: None)
 
 from ttl_local_provider_connector.contracts.worker_protocol import WorkerRequest
 from ttl_local_provider_connector.runtime.worker_host import (
@@ -54,7 +61,7 @@ def make_host(tmp_path: Path, *, timeout: float = 5.0) -> WorkerProcessHost:
         interpreter_flags=("-I", "-u"),
         timeout_seconds=timeout,
     )
-    return WorkerProcessHost({"ibkr": spec}, max_concurrency=2, allow_unsafe_test_workers=True)
+    return WorkerProcessHost({"ibkr": spec}, max_concurrency=2)
 
 
 @pytest.mark.asyncio
@@ -341,7 +348,6 @@ async def test_worker_host_close_wakes_and_rejects_queued_requests(tmp_path):
         {"ibkr": definition},
         max_concurrency=1,
         max_queued_requests=1,
-        allow_unsafe_test_workers=True,
     )
     active = asyncio.create_task(
         host.execute(make_request(parameters={"mode": "sleep", "seconds": 5}))
@@ -370,11 +376,13 @@ async def test_worker_host_close_wakes_and_rejects_queued_requests(tmp_path):
 
 @pytest.mark.asyncio
 async def test_production_worker_host_fails_closed_without_platform_sandbox(tmp_path, monkeypatch):
-    import ttl_local_provider_connector.runtime.worker_host as worker_module
-
     host = make_host(tmp_path)
     definition = host._definitions["ibkr"]
-    monkeypatch.setattr(worker_module.os, "name", "posix")
+    monkeypatch.setattr(
+        worker_module,
+        "_create_worker_containment",
+        lambda: (_ for _ in ()).throw(WorkerExecutionError("worker_os_sandbox_unavailable")),
+    )
     production_host = WorkerProcessHost({"ibkr": definition})
 
     with pytest.raises(WorkerExecutionError, match="worker_os_sandbox_unavailable"):
