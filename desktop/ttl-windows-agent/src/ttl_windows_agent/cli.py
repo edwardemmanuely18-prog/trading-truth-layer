@@ -29,6 +29,7 @@ from .startup import StartupRegistrationError, install_startup, remove_startup
 from .state import AgentStateStore
 from .support import create_support_bundle
 from .provider_plugins import configure_mt5_local_session_discovery
+from .ninjatrader_acquisition import execute_ninjatrader_connector_command
 from .dashboard import AgentDashboard, request_existing_agent_window
 
 
@@ -208,7 +209,14 @@ def _run_agent(*, paths: AgentPaths, use_tray: bool, background: bool = False) -
             return 2
 
     if identity is not None:
-        transport_client = AgentTransportClient(identity=identity, state_store=state_store, logger=logger)
+        transport_client = AgentTransportClient(
+            identity=identity,
+            state_store=state_store,
+            logger=logger,
+            provider_connector_executors={
+                "ninjatrader": execute_ninjatrader_connector_command,
+            },
+        )
         def run_transport() -> None:
             asyncio.run(transport_client.run_forever(transport_stop))
         transport_worker = threading.Thread(target=run_transport, name="TTLWindowsAgentTransport", daemon=True)
