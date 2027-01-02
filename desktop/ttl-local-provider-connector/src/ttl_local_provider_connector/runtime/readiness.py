@@ -13,9 +13,12 @@ from ttl_local_provider_connector.runtime.worker_host import WorkerHostHealth, W
 class LocalProviderConnectorReadiness:
     """One safe snapshot spanning lifecycle, Agent control plane and worker security.
 
-    `ready` means all local execution prerequisites are met. It is deliberately
-    distinct from provider authorization, vendor connectivity, account consent,
-    evidence ingestion, or TTL verification.
+    `ready` means the configured host scope is ready. For a control-plane-only
+    host with no provider workers registered, it can be true while
+    `provider_execution_ready` remains false. Once workers are configured,
+    their package-trust and complete OS-sandbox prerequisites must also pass.
+    This is distinct from provider authorization, vendor connectivity, account
+    consent, evidence ingestion, or TTL verification.
     """
 
     checked_at: str
