@@ -65,12 +65,16 @@ jobs:
           python -m pip install pytest
       - name: Compile notification foundation and audit packages
         run: |
-          python -m compileall -q app/api/routes/resend_webhooks_v2.py app/services/notifications_v2 app/services/provider_connections/notifications.py app/services/provider_reporting_engine/notifications.py app/services/claim_operations_v2/notifications.py app/services/temporal_trust_v2/notifications.py app/services/feedback_centre_v1/notifications.py app/scripts/preflight_notifications_source_projector.py app/scripts/run_notifications_source_projector.py
-          bash -n scripts/start_notifications_source_projector.sh
+          python -m compileall -q app/api/routes/resend_webhooks_v2.py app/services/notifications_v2 app/services/provider_connections/notifications.py app/services/provider_reporting_engine/notifications.py app/services/claim_operations_v2/notifications.py app/services/temporal_trust_v2/notifications.py app/services/feedback_centre_v1/notifications.py app/scripts/preflight_notifications_source_projector.py app/scripts/run_notifications_source_projector.py app/scripts/run_notifications_dispatcher.py
+          bash -n scripts/start_notifications_source_projector.sh scripts/start_notifications_dispatcher.sh
       - name: Test source contracts, catalogue, projector safety and current publishers
         run: |
           python -m pytest -q \
             tests/notifications_v2/test_notifications_v2_event_catalog.py \
+            tests/notifications_v2/test_notifications_v2_resend_webhook.py \
+            tests/notifications_v2/test_notifications_v2_resend_webhook_contract.py \
+            tests/notifications_v2/test_notifications_01c_delivery_contract.py \
+            tests/notifications_v2/test_notifications_01c_deployment_contract.py \
             tests/notifications_v2/test_notifications_source_projector_contract.py \
             tests/notifications_v2/test_notifications_source_projector_runtime_acceptance.py \
             tests/notifications_v2/test_iean_publisher_contract.py \
