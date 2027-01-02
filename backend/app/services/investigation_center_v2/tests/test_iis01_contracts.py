@@ -86,7 +86,7 @@ def test_referral_rejects_naive_timestamp_and_unpaired_claim_version():
         "event_type": "REFERRAL",
         "reason": "An institutional signal requires investigation.",
         "idempotency_key": "referral:request:0002",
-        "subject_reference": {"type": "INSTITUTION", "id": "iec-profile:1"},
+        "subject_reference": {"type": "FUND", "id": "fund:1"},
     }
     with pytest.raises(ContractValidationError):
         normalize_referral_payload({**base, "source_occurred_at": datetime(2026, 11, 9, 8, 0)})
@@ -233,7 +233,7 @@ def test_internal_intake_requires_subject_and_exact_snapshot_for_claim_linkage()
     with pytest.raises(ValueError, match="composite_snapshot_id"):
         IntakeTriageService._normalize_intake_payload({
             **base,
-            "subject_reference": {"type": "FUND", "id": "fund:1"},
+            "subject_reference": {"type": "INSTITUTION", "id": "iec-profile:1"},
             "claim_id": 123,
             "claim_version": 2,
         })
