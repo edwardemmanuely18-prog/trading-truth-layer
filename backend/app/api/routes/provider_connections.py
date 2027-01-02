@@ -1223,6 +1223,24 @@ def finalize_ctrader_enrollment(
                 user_id=int(current_user.id),
             )
         else:
+            descriptor = next(
+                (
+                    item for item in provider_catalog()
+                    if str(item.get("provider_key") or "").strip().lower() == provider_key
+                ),
+                {},
+            )
+            if (
+                descriptor.get("authorization_method") != "native_connector"
+                or descriptor.get("connector_required") is not True
+            ):
+                raise HTTPException(
+                    status_code=404,
+                    detail={
+                        "code": "provider_not_in_live_release",
+                        "message": "This provider does not use the native desktop connector finalization flow.",
+                    },
+                )
             # Native local connectors use the shared opaque-account binding
             # adapter; provider availability remains controlled by the catalog.
             result = native_connector_enrollment_adapter.finalize(
