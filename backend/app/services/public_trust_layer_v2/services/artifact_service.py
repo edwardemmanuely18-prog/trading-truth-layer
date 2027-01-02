@@ -325,9 +325,9 @@ def _canonical_claim_verification_url(
     if not isinstance(artifact_id, UUID):
         raise PTLArtifactSourceUnavailable("A canonical PTL artifact identity is required for internal verification.")
     return (
-        f"{_trusted_frontend_origin()}/verify/internal/claim/"
-        f"{int(workspace_id)}/{artifact_id}/{int(artifact_version)}/"
-        f"{quote(verification_ref, safe='')}"
+        f"{_trusted_frontend_origin()}/verify/internal/artifact/"
+        f"{int(workspace_id)}/{artifact_id}/{int(artifact_version)}"
+        f"?certificate_id={quote(verification_ref, safe='')}"
     )
 
 
