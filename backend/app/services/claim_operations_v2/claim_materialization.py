@@ -6587,6 +6587,27 @@ class ClaimMaterializationService:
         if not include_boundaries:
             return None
 
+        exclude_boundaries = [
+            boundary for boundary in account_boundaries
+            if str(getattr(
+                getattr(boundary, "mode", None),
+                "value",
+                getattr(boundary, "mode", ""),
+            ) or "").strip().upper() == "EXCLUDE"
+        ]
+        if exclude_boundaries:
+            empty_filter = {
+                "enabled": True,
+                "status": "UNRESOLVED",
+                "reason": "CONFLICTING_ACCOUNT_INCLUDE_AND_EXCLUDE_BOUNDARIES",
+                "workspace_account_ids": (),
+                "broker_account_ids": (),
+                "provider_source_context_ids": (),
+                "provider_connection_ids": (),
+                "account_source_filters": (),
+            }
+            return empty_filter
+
         canonical_ids = tuple(dict.fromkeys(
             str(value).strip()
             for boundary in include_boundaries
