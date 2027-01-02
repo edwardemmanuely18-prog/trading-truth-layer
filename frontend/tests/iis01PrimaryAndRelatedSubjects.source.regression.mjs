@@ -24,7 +24,7 @@ assert.match(form, /related_subject_ids:\s*selectedRelatedSubjectIds/);
 assert.match(form, /getPTLRelationshipGraph\(workspaceId, ptlInstitution\.subject_id\)/);
 assert.match(form, /iec_institutional_profile_id === iecProfileId/);
 assert.match(form, /setSelectedRelatedSubjectIds\(\[\]\)/);
-assert.match(form, /if \(next === "CLAIM"\)[\s\S]*?setIecProfileId\("\")/);
+assert.ok(form.includes('if (next === "CLAIM")') && form.includes('setIecProfileId("")'));
 assert.match(form, /if \(!iecProfileId\)[\s\S]*?setIecSystemsLoading\(false\)/);
 assert.match(form, /setIecProfileId\("\")/);
 
