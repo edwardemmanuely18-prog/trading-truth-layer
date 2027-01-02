@@ -25,6 +25,13 @@ from ttl_local_provider_connector.runtime.local_ipc import (
     provision_local_ipc_secret,
     read_verified_endpoint,
 )
+from ttl_local_provider_connector.runtime.package_trust import (
+    PackageTrustError,
+    PackageTrustStore,
+    SignedPackageInstaller,
+    TrustedSigningKey,
+    verify_signed_package,
+)
 from ttl_local_provider_connector.runtime.worker_host import (
     WorkerExecutionError,
     WorkerHostHealth,
@@ -56,4 +63,9 @@ __all__ = [
     "WorkerHostHealth",
     "WorkerLaunchSpec",
     "WorkerProcessHost",
+    "PackageTrustError",
+    "PackageTrustStore",
+    "SignedPackageInstaller",
+    "TrustedSigningKey",
+    "verify_signed_package",
 ]
