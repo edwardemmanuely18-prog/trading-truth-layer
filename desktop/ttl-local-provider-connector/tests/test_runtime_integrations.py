@@ -740,11 +740,11 @@ def test_agent_control_plane_snapshot_drops_untrusted_error_text_and_unknown_sta
 def test_agent_control_plane_adapter_requires_aware_time_and_readonly_state_port():
     store = FakeAgentStateStore({"status": "running"})
     identity = AgentIdentityProjection(None, None, "not_paired")
-    with pytest.raises(RuntimeIntegrationError, match="state_read_port_unavailable"):
+    with pytest.raises(AgentControlPlaneError, match="agent_state_read_port_unavailable"):
         AgentControlPlaneAdapter(identity, object())
 
     adapter = AgentControlPlaneAdapter(identity, store)
-    with pytest.raises(RuntimeIntegrationError, match="timezone_aware"):
+    with pytest.raises(AgentControlPlaneError, match="agent_snapshot_time_must_be_timezone_aware"):
         adapter.snapshot(now=datetime(2027, 1, 2))
 
 
