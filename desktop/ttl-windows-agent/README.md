@@ -53,6 +53,14 @@ No PowerShell, command-line arguments, or pasted bearer tokens are required for 
 
 The activation code is for device enrollment only. It does not authenticate a broker account or create/verify a Provider Connection. Those remain explicit operations in TTL's existing provider workflows.
 
+### NinjaTrader local read-only AddOn
+
+An internal NinjaTrader 8 AddOn source is maintained in `../ninjatrader-addon/TTLProviderAddOn.cs`. It binds only to `127.0.0.1:17843` and provides authenticated GET-only views of accounts, current snapshots, positions, orders and current-session executions. It does not expose order submission, cancellation, transfers, withdrawals or account-connection controls. Historical history and derived performance endpoints are explicitly marked unsupported.
+
+The Agent provisions a separate local bearer key and stores only a Windows DPAPI CurrentUser-protected envelope under its per-user Local AppData directory. The key is not the Agent cloud bearer token and is not synchronized to TTL. The Agent sends the key only to the loopback AddOn endpoints. A malformed or unavailable protected key fails closed; the Agent does not silently rotate an existing invalid key.
+
+The AddOn source must be imported and compiled in NinjaTrader's NinjaScript Editor. That vendor-runtime build, live broker/account acceptance, explicit account-isolation checks, restart/revocation tests and AddOn packaging are still outstanding. The source is not a customer release artifact.
+
 ## Desktop provider family boundary
 
 Exactly ten Desktop providers are included in discovery: MetaTrader 4, MetaTrader 5, cTrader, MotiveWave, MultiCharts, NinjaTrader, Quantower, Sierra Chart, TradeStation and Trading Technologies.
