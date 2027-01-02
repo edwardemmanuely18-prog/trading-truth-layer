@@ -922,8 +922,10 @@ class LocalProviderConnectorHost:
             binding = self._agent_executor_binding
             transport = self._agent_transport_ref() if self._agent_transport_ref else None
             attached = transport is not None
-            binding_state = "attached" if binding is not None else (
-                "attached" if attached else "detached"
+            binding_state = (
+                "attached"
+                if binding is not None and not binding.drained
+                else "control_plane_only" if attached else "detached"
             )
             binding_verified = bool(
                 attached
@@ -1011,7 +1013,12 @@ class LocalProviderConnectorHost:
             attached and binding_verified and agent_ok and lifecycle_state == "running"
         )
         ibkr_state = "configured" if self.ibkr_gateway_adapter is not None else "not_configured"
-        ready = control_plane_ready and provider_execution_ready and not issues
+        configured_provider_workers = worker_readiness.registered_workers > 0
+        ready = (
+            control_plane_ready
+            and (provider_execution_ready if configured_provider_workers else True)
+            and not issues
+        )
         status = "ready" if ready else ("degraded" if lifecycle_state == "degraded" else "blocked")
         return LocalProviderConnectorReadiness(
             checked_at=checked_at,
