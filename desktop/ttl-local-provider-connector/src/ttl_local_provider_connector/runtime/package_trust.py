@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import csv
 import hashlib
 import json
 import os
@@ -37,6 +38,7 @@ _SIGNATURE_DOMAIN = b"TTL-LPC-SIGNED-PACKAGE-V1\x00"
 _KEY_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$")
 _MAX_MANIFEST_BYTES = 128 * 1024
 _MAX_ARCHIVE_ENTRIES = 10_000
+_MAX_ARCHIVE_BYTES = 256 * 1024 * 1024
 _MAX_TOTAL_UNCOMPRESSED = 512 * 1024 * 1024
 _MAX_FILE_UNCOMPRESSED = 128 * 1024 * 1024
 _MAX_COMPRESSION_RATIO = 250
@@ -60,10 +62,10 @@ class TrustedSigningKey:
             raise ValueError("Ed25519 public keys must contain exactly 32 bytes.")
         if self.status not in {"active", "verify_only", "revoked"}:
             raise ValueError("Signing key status must be active, verify_only or revoked.")
-        if not self.allowed_packs or not self.allowed_packs.issubset(
-            {"desktop", "gateway", "financial"}
-        ):
+        packs = frozenset(self.allowed_packs)
+        if not packs or not packs.issubset({"desktop", "gateway", "financial"}):
             raise ValueError("Signing key pack scope is invalid.")
+        object.__setattr__(self, "allowed_packs", packs)
 
 
 class PackageTrustStore:
@@ -77,7 +79,8 @@ class PackageTrustStore:
             if key_id in normalized:
                 raise ValueError("Duplicate signing key identifier.")
             normalized[key_id] = record
-        self._keys = normalized
+        from types import MappingProxyType
+        self._keys = MappingProxyType(normalized)
 
     def resolve_for_install(self, key_id: str, pack_id: str) -> TrustedSigningKey:
         record = self._keys.get(key_id)
@@ -177,6 +180,30 @@ def verify_signed_package(
     return parsed, digest
 
 
+def _apply_windows_install_acl(path: Path) -> None:
+    """Restrict installer-managed directories to the current user and SYSTEM."""
+    if os.name != "nt":
+        return
+    try:
+        result = subprocess.run(
+            ["whoami.exe", "/user", "/fo", "csv", "/nh"],
+            check=True, capture_output=True, text=True, timeout=5.0, shell=False,
+        )
+        rows = list(csv.reader(result.stdout.splitlines()))
+        sid = rows[0][-1].strip() if rows and rows[0] else ""
+        if not sid.startswith("S-1-"):
+            raise ValueError("Current user SID is unavailable.")
+        subprocess.run(
+            [
+                "icacls.exe", str(path), "/inheritance:r", "/grant:r",
+                f"*{sid}:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F",
+            ],
+            check=True, capture_output=True, text=True, timeout=10.0, shell=False,
+        )
+    except Exception as exc:
+        raise PackageTrustError("package_windows_acl_unavailable") from exc
+
+
 def _ensure_secure_directory(path: Path) -> None:
     absolute = path.absolute()
     cursor = Path(absolute.anchor)
@@ -189,6 +216,8 @@ def _ensure_secure_directory(path: Path) -> None:
             raise PackageTrustError("package_install_directory_invalid")
     if os.name != "nt":
         os.chmod(absolute, 0o700)
+    else:
+        _apply_windows_install_acl(absolute)
 
 
 def _safe_archive_name(name: str) -> tuple[str, ...]:
@@ -248,6 +277,38 @@ def _atomic_json(path: Path, value: Mapping[str, Any]) -> None:
         temp.unlink(missing_ok=True)
 
 
+
+def verify_installed_package_for_launch(
+    package_path: Path,
+    provider_id: str,
+    trust_store: PackageTrustStore | None,
+) -> tuple[ProviderManifest, str]:
+    """Revalidate signatures and the installed tree immediately before launch."""
+    if trust_store is None:
+        raise PackageTrustError("package_trust_store_unavailable")
+    path = Path(package_path)
+    if path.is_symlink():
+        raise PackageTrustError("package_activation_path_invalid")
+    try:
+        resolved = path.resolve(strict=True)
+        if len(resolved.parents) < 3 or resolved.parent.name != provider_id:
+            raise PackageTrustError("package_provider_scope_mismatch")
+        pack_id = resolved.parent.parent.name
+        if pack_id not in {"desktop", "gateway", "financial"}:
+            raise PackageTrustError("package_pack_scope_mismatch")
+        installer = SignedPackageInstaller(resolved.parents[2], trust_store)
+        manifest, digest = installer._verify_installed_package(resolved)
+        if manifest.provider_id != provider_id or manifest.pack_id != pack_id:
+            raise PackageTrustError("package_provider_scope_mismatch")
+        if resolved.name != f"{manifest.plugin_version}-{digest[:16]}":
+            raise PackageTrustError("package_install_path_mismatch")
+        return manifest, digest
+    except PackageTrustError:
+        raise
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise PackageTrustError("package_install_verification_failed") from exc
+
+
 class SignedPackageInstaller:
     """Install verified immutable package versions and manage atomic activation."""
 
@@ -279,6 +340,8 @@ class SignedPackageInstaller:
         except ProviderManifestError as exc:
             raise PackageTrustError("package_manifest_invalid") from exc
 
+        if archive_path.stat().st_size > _MAX_ARCHIVE_BYTES:
+            raise PackageTrustError("package_archive_file_limit_exceeded")
         _ensure_secure_directory(self.install_root)
         provider_root = self.install_root / manifest.pack_id / manifest.provider_id
         _ensure_secure_directory(provider_root)
@@ -334,6 +397,9 @@ class SignedPackageInstaller:
         try:
             source_fd = os.open(source, flags)
             source_stat = os.fstat(source_fd)
+            if source_stat.st_size > _MAX_ARCHIVE_BYTES:
+                os.close(source_fd)
+                raise PackageTrustError("package_archive_file_limit_exceeded")
             if not stat.S_ISREG(source_stat.st_mode):
                 os.close(source_fd)
                 raise PackageTrustError("package_archive_not_regular_file")
@@ -600,42 +666,3 @@ class SignedPackageInstaller:
         if current is not None:
             _atomic_json(pointer_root / "previous.json", current)
         _atomic_json(pointer_root / "active.json", previous)
-    @staticmethod
-    def _read_pointer(path: Path) -> dict[str, Any] | None:
-        if path.is_symlink():
-            raise PackageTrustError("package_activation_pointer_symlink_rejected")
-        if not path.exists():
-            return None
-        try:
-            value = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            raise PackageTrustError("package_activation_pointer_invalid") from exc
-        if (
-            not isinstance(value, dict)
-            or set(value) != {"schema_version", "version_dir", "package_sha256"}
-            or value.get("schema_version") != 1
-            or not isinstance(value.get("version_dir"), str)
-            or not isinstance(value.get("package_sha256"), str)
-            or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+-[a-f0-9]{16}", value["version_dir"])
-        ):
-            raise PackageTrustError("package_activation_pointer_invalid")
-        return value
-
-    def rollback(self, pack_id: str, provider_id: str) -> None:
-        if pack_id not in {"desktop", "gateway", "financial"}:
-            raise PackageTrustError("package_rollback_scope_invalid")
-        if not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", provider_id):
-            raise PackageTrustError("package_rollback_scope_invalid")
-        pointer_root = self.install_root / pack_id / provider_id
-        previous = self._read_pointer(pointer_root / "previous.json")
-        if previous is None:
-            raise PackageTrustError("package_rollback_unavailable")
-        version_path = pointer_root / previous["version_dir"]
-        if version_path.is_symlink() or not version_path.is_dir():
-            raise PackageTrustError("package_rollback_target_invalid")
-        self._read_install_metadata(version_path, previous["package_sha256"])
-        current = self._read_pointer(pointer_root / "active.json")
-        if current is not None:
-            _atomic_json(pointer_root / "previous.json", current)
-        _atomic_json(pointer_root / "active.json", previous)
-
