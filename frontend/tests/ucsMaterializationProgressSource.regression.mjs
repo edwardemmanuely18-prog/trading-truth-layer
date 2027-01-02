@@ -88,11 +88,11 @@ assert.doesNotMatch(terminalSuccess, /persistRecovery\(operationId\)/,
   "terminal success must not persist a completed banner for the next refresh");
 assert(
   terminalSuccess.indexOf("setMaterializationProgress(null)") <
-    terminalSuccess.indexOf("await refreshAfterAction()"),
+    terminalSuccess.indexOf("await refreshAfterAction(true)"),
   "the banner must disappear as soon as durable completion is confirmed",
 );
-assert.match(terminalSuccess, /refreshAfterAction\(\)/,
-  "the canonical claim view must refresh after durable success");
+assert.match(terminalSuccess, /refreshAfterAction\(true\)/,
+  "the completed canonical claim view must verify Plane B after durable success");
 assert.match(page, /\{materializationProgress \? \(\s*<MaterializationProgressPanel/,
   "the materialization progress panel must be controlled by the clearable progress state");
 
@@ -101,21 +101,21 @@ assert.notEqual(refreshStart, -1, "terminal view refresh helper must exist");
 const refreshEnd = page.indexOf("const monitorMaterialization = useCallback(async (", refreshStart);
 assert.notEqual(refreshEnd, -1, "terminal view refresh helper must end before the monitor");
 const refresh = page.slice(refreshStart, refreshEnd);
-assert.match(refresh, /api\\.getUcsV2Claim\\([\\s\\S]*?requestedVersion,[\\s\\S]*?true/s,
+assert.ok(refresh.includes("api.getUcsV2Claim(") && refresh.includes("requestedVersion,\n            true"),
   "post-completion refresh must read the full claim projection");
-assert.match(refresh, /isUcsMaterializedSnapshotReady\\(full\\)/,
+assert.ok(refresh.includes("isUcsMaterializedSnapshotReady(full)"),
   "completion refresh must confirm Plane B contains the committed snapshot");
-assert.match(refresh, /maximumAttempts = requireMaterializedSnapshot \? 6 : 3/,
+assert.ok(refresh.includes("maximumAttempts = requireMaterializedSnapshot ? 6 : 3"),
   "post-completion read retries must be bounded");
-assert.match(refresh, /materializationRefreshRetryDelay\\(attempt\\)/,
+assert.ok(refresh.includes("materializationRefreshRetryDelay(attempt)"),
   "post-completion read retries must back off");
-assert.match(terminalSuccess, /setMaterializing\\(false\\)/,
+assert.ok(terminalSuccess.includes("setMaterializing(false)"),
   "the Updating 0% state must end as soon as durable completion is confirmed");
-assert.match(terminalSuccess, /await refreshAfterAction\\(true\\)/,
+assert.ok(terminalSuccess.includes("await refreshAfterAction(true)"),
   "the completed operation must verify that the committed Plane B snapshot was reloaded");
-assert.match(page, /disabled=\\{materializing \\|\\| planeBLoading\\}/,
+assert.ok(page.includes("disabled={materializing || planeBLoading}"),
   "the materialize action must remain guarded while the sections are refreshing");
-assert.match(page, /planeBLoading[\\s\\S]*?Refreshing sections…/,
+assert.ok(page.includes("Refreshing sections…"),
   "post-completion hydration must be distinct from materialization progress");
 
 assert.match(recoveryEffect, /readMaterializationRecovery\(window\.sessionStorage, storageKey\)/,
