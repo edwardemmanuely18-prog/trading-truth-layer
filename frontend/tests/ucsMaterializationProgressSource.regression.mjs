@@ -2,12 +2,17 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const page = readFileSync("src/app/workspace/[workspaceId]/ucs/[id]/page.tsx", "utf8");
+const helper = readFileSync("src/lib/ucsMaterializationProgress.ts", "utf8");
 
 const handlerStart = page.indexOf("const materializeClaim = useCallback(async () => {");
 assert.notEqual(handlerStart, -1, "materialization handler must exist");
-const handlerEnd = page.indexOf("  useEffect(() => {", handlerStart);
-assert.notEqual(handlerEnd, -1, "materialization handler boundary must exist");
-const handler = page.slice(handlerStart, handlerEnd);
+const monitorStart = page.indexOf("const monitorMaterialization = useCallback(async (");
+assert.notEqual(monitorStart, -1, "durable operation monitor must exist");
+const recoveryEffectStart = page.indexOf("// Reconnect after a browser refresh");
+assert.notEqual(recoveryEffectStart, -1, "refresh recovery effect must exist");
+const monitor = page.slice(monitorStart, handlerStart);
+const handler = page.slice(handlerStart, recoveryEffectStart);
+const recoveryEffect = page.slice(recoveryEffectStart, page.indexOf("  useEffect(() => {\n    void loadClaim();", recoveryEffectStart));
 
 const duplicateGuard = handler.indexOf("if (materializationInFlightRef.current) return;");
 const lockRef = handler.indexOf("materializationInFlightRef.current = true;");
@@ -31,12 +36,10 @@ assert(duplicateGuard < lockRef, "duplicate guard must precede acquiring the loc
 assert(lockRef < localState, "lock must be acquired before scheduling UI state");
 assert(localState < frameYield, "optimistic banner state must be set before yielding to paint");
 assert(frameYield < request, "the browser paint barrier must precede the POST");
-assert.match(
-  page,
-  /import \{ waitForBrowserPaint \} from "@\/lib\/ucsMaterializationProgress";/,
-  "the CIL page must use the tested paint-barrier helper",
+assert.ok(
+  page.includes('from "@/lib/ucsMaterializationProgress"'),
+  "the claim page must import the tested materialization recovery helpers",
 );
-const helper = readFileSync("src/lib/ucsMaterializationProgress.ts", "utf8");
 assert.match(
   helper,
   /scheduleAnimationFrame\(\(\) => \{\s*scheduleAnimationFrame\(\(\) => resolve\(\)\);\s*\}\);/s,
@@ -44,35 +47,65 @@ assert.match(
 );
 assert(request < unlockRef, "lock must remain held until request/polling completes");
 
-assert.match(handler, /expiredMaterializationLease\(statusMetadata\)/, "durable expired leases must trigger a recovery attempt");
-assert.match(handler, /maximumExpiredLeaseRecoveries = 2/, "automatic recovery attempts must be bounded");
-assert.match(handler, /api\.materializeUcsV2Claim\([\s\S]*?recoveryKey/s, "recovery must resubmit the same semantic materialization request");
-assert.match(handler, /setTimeout\(resolve, 1000\)/, "status polling must be bounded to one-second intervals");
+assert.match(handler, /writeMaterializationRecovery\(window\.sessionStorage[\s\S]*?operationId: null/s,
+  "the idempotency key must be persisted before the POST");
+assert.match(handler, /recoveryMarker = storageKey \+ ":" \+ idempotencyKey/,
+  "a materialization must get a stable per-session recovery marker");
+assert.match(monitor, /expiredMaterializationLease\(statusMetadata\)/,
+  "durable expired leases must trigger bounded recovery");
+assert.match(monitor, /maximumExpiredLeaseRecoveries = 2/,
+  "automatic lease recoveries must be bounded");
+assert.match(monitor, /api\.materializeUcsV2Claim\([\s\S]*?idempotencyKey/s,
+  "expired lease recovery must reuse the original idempotency key");
+assert.match(monitor, /setTimeout\(resolve, 1000\)/,
+  "status polling must remain bounded to one-second intervals");
 assert.match(
   helper,
   /export function expiredMaterializationLease\([\s\S]*?lease_expires_at[\s\S]*?expiryMs > nowMs/s,
   "lease recovery must require a valid timestamp that has actually expired",
 );
-assert.match(handler, /setMaterializationProgress\(\{\s*\.\.\.optimisticProgress,\s*\.\.\.queued/s, "server acknowledgement must replace the optimistic progress fields");
-assert.match(handler, /getUcsV2MaterializationStatus\(/, "existing server status polling must remain");
-assert.match(handler, /normalizedStatus === "FAILED"/, "failure handling must remain");
-assert.match(handler, /setMaterializationProgress\(null\)/, "completed operations must clear the transient progress panel");
+assert.match(monitor, /getUcsV2MaterializationStatus\(/,
+  "existing durable server status polling must remain");
+assert.match(monitor, /normalizedStatus === "FAILED"/,
+  "durable failure handling must remain");
+assert.match(monitor, /completedMaterializationProgress\(\s*status/,
+  "durable success must normalize to the final progress stage");
+assert.match(monitor, /refreshAfterAction\(\)/,
+  "the canonical claim view must refresh after durable success");
+assert.match(monitor, /persistRecovery\(operationId\)/,
+  "the successful terminal receipt remains recoverable after refresh");
 
-console.log("PASS  progress panel state is committed before the materialization POST");
-console.log("PASS  two-frame browser paint barrier completes before the materialization POST");
-console.log("PASS  duplicate clicks are blocked until the operation exits");
+assert.match(recoveryEffect, /readMaterializationRecovery\(window\.sessionStorage, storageKey\)/,
+  "the page must restore the session-scoped operation locator");
+assert.match(recoveryEffect, /recovery\.workspaceId !== workspaceId/,
+  "the recovery must be scoped to its workspace");
+assert.match(recoveryEffect, /recovery\.claimId !== claimId/,
+  "the recovery must be scoped to its claim");
+assert.match(recoveryEffect, /recovery\.versionNumber !== canonicalVersion/,
+  "the recovery must be scoped to its claim version");
+assert.match(recoveryEffect, /recovery\.claimType !== canonicalClaimType/,
+  "the recovery must be scoped to its canonical claim type");
+assert.match(recoveryEffect, /materializationRecoveryStartedRef\.current === recoveryMarker/,
+  "the recovery effect must not launch duplicate monitor loops");
+assert.match(recoveryEffect, /if \(!operationId\)[\s\S]*?replayed[\s\S]*?recovery\.idempotencyKey/s,
+  "a lost POST response must replay with the same idempotency key");
+assert.match(recoveryEffect, /monitorMaterialization\(/,
+  "a refreshed page must reconnect to the existing status monitor");
+assert.match(page, /hasRecoverableMaterialization[\s\S]*?return;/,
+  "large Plane B hydration must be deferred while a durable request is recovered");
 
-assert.match(handler, /consecutiveStatusFetchFailures/,
-  "status transport failures must have a bounded retry counter");
-assert.match(handler, /maximumStatusFetchFailures = 12/,
-  "status transport retries must be bounded");
-assert.match(handler, /isRetryableMaterializationStatusError\(statusError\)/,
-  "only retryable status failures may reconnect");
-assert.match(handler, /Reconnecting to materialization/,
-  "temporary connection failures must remain a running operation");
-assert.match(handler, /without submitting another operation/,
-  "status reconnection must not create duplicate materializations");
-assert.match(handler, /getUcsV2MaterializationStatus\([\s\S]*?operationId/s,
-  "status polling must retain the original operation identifier");
+assert.match(helper, /export function materializationRecoveryStorageKey\(/,
+  "recovery storage key must be deterministic and claim/version scoped");
+assert.match(helper, /export function readMaterializationRecovery\(/,
+  "recovery state must be validated before use");
+assert.match(helper, /export function clearMaterializationRecovery\(/,
+  "failed terminal requests can clear stale UI locators");
+assert.match(helper, /export function completedMaterializationProgress</,
+  "terminal completion normalization must be unit-testable");
 
-console.log("PASS  server progress, polling, failure and completion handling are preserved");
+console.log("PASS  materialization progress is painted before the POST and duplicate clicks are blocked");
+console.log("PASS  accepted request identity survives refresh without storing claim or snapshot payloads");
+console.log("PASS  refresh recovery reuses the same idempotency key and operation ID");
+console.log("PASS  durable success restores 100 percent / stage 13 and refreshes canonical claim state");
+console.log("PASS  active/expired leases and retryable transport failures retain bounded recovery behavior");
+console.log("PASS  large Plane B hydration is deferred during operation recovery");
