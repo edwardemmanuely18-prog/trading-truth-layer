@@ -24,6 +24,15 @@ import {
   IISAuthenticationState,
 } from "../shared/IISStates";
 import IISActionButton from "../shared/IISActionButton";
+import {
+  getPTLRelationshipGraph,
+  listPTLSubjects,
+  type PTLSubject,
+} from "@/lib/public-trust-layer-api";
+import {
+  buildIISRelatedPTLSubjectOptions,
+  type IISRelatedPTLSubjectOption,
+} from "./iisRelatedSubjectOptions";
 
 const inputClass =
   "mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-slate-500 focus:ring-2 focus:ring-slate-200 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500";
@@ -47,15 +56,8 @@ const CASE_TYPES = [
 
 const SUBJECT_TYPES = [
   { value: "INSTITUTION", label: "Institution" },
-  { value: "MANAGER", label: "Manager" },
-  { value: "FUND", label: "Fund / vehicle" },
-  { value: "STRATEGY", label: "Strategy" },
   { value: "ACCOUNT", label: "Account" },
-  { value: "PORTFOLIO", label: "Portfolio" },
   { value: "CLAIM", label: "Claim" },
-  { value: "PROVIDER", label: "Provider" },
-  { value: "MARKET", label: "Market / instrument" },
-  { value: "OTHER", label: "Other canonical subject" },
 ] as const;
 
 const REFERRAL_REASONS = [
@@ -123,6 +125,12 @@ export default function InvestigationIntakeForm({
   const [iecSystemsLoading, setIecSystemsLoading] = useState(false);
   const [iecSourceContextError, setIecSourceContextError] = useState("");
   const [selectedParentConnectionIds, setSelectedParentConnectionIds] = useState<string[]>([]);
+  const [ptlInstitutionSubjectId, setPtlInstitutionSubjectId] = useState("");
+  const [relatedPTLSubjects, setRelatedPTLSubjects] = useState<IISRelatedPTLSubjectOption[]>([]);
+  const [relatedPTLSubjectsLoading, setRelatedPTLSubjectsLoading] = useState(false);
+  const [relatedPTLSubjectsError, setRelatedPTLSubjectsError] = useState("");
+  const [relatedPTLGraphTruncated, setRelatedPTLGraphTruncated] = useState(false);
+  const [selectedRelatedSubjectIds, setSelectedRelatedSubjectIds] = useState<string[]>([]);
   const [accountsLoading, setAccountsLoading] = useState(false);
   const [accountsError, setAccountsError] = useState("");
   const [claimLinkEnabled, setClaimLinkEnabled] = useState(false);
@@ -198,6 +206,8 @@ export default function InvestigationIntakeForm({
     if (!iecProfileId) {
       setIecSystems([]);
       setSelectedParentConnectionIds([]);
+      setIecSystemsLoading(false);
+      setIecSourceContextError("");
       return;
     }
     let active = true;
@@ -225,6 +235,97 @@ export default function InvestigationIntakeForm({
       .finally(() => { if (active) setIecSystemsLoading(false); });
     return () => { active = false; };
   }, [workspaceId, iecProfileId]);
+
+  useEffect(() => {
+    if (subjectType !== "INSTITUTION" || !iecProfileId) {
+      setPtlInstitutionSubjectId("");
+      setRelatedPTLSubjects([]);
+      setSelectedRelatedSubjectIds([]);
+      setRelatedPTLSubjectsError("");
+      setRelatedPTLGraphTruncated(false);
+      setRelatedPTLSubjectsLoading(false);
+      return;
+    }
+
+    let active = true;
+    setRelatedPTLSubjectsLoading(true);
+    setRelatedPTLSubjectsError("");
+    setRelatedPTLGraphTruncated(false);
+    setPtlInstitutionSubjectId("");
+    setRelatedPTLSubjects([]);
+    setSelectedRelatedSubjectIds([]);
+
+    void (async () => {
+      const institutions: PTLSubject[] = [];
+      let page = 1;
+      let hasMore = true;
+      while (hasMore && page <= 20) {
+        const response = await listPTLSubjects(workspaceId, page, 100, "INSTITUTION");
+        institutions.push(...(Array.isArray(response.items) ? response.items : []));
+        hasMore = response.has_more === true;
+        page += 1;
+      }
+      if (hasMore) {
+        throw new Error("The PTL Institution register exceeds the supported lookup window. Narrow the workspace register before selecting related entities.");
+      }
+
+      const ptlInstitution = institutions.find((item) =>
+        item.workspace_id === workspaceId
+        && item.iec_institutional_profile_id === iecProfileId
+        && item.subject_type === "INSTITUTION"
+        && item.profile_status !== "ARCHIVED",
+      );
+      if (!ptlInstitution) {
+        if (active) {
+          setRelatedPTLSubjectsError(
+            "This IEC profile is not yet linked to a canonical PTL Institution subject. Funds and Strategies cannot be selected until that PTL link exists.",
+          );
+        }
+        return;
+      }
+
+      const graph = await getPTLRelationshipGraph(workspaceId, ptlInstitution.subject_id);
+      const options = buildIISRelatedPTLSubjectOptions(ptlInstitution, graph);
+      if (active) {
+        setPtlInstitutionSubjectId(ptlInstitution.subject_id);
+        setRelatedPTLSubjects(options);
+        setRelatedPTLGraphTruncated(graph.scan?.truncated === true);
+      }
+    })()
+      .catch((cause) => {
+        if (active) {
+          setPtlInstitutionSubjectId("");
+          setRelatedPTLSubjects([]);
+          setSelectedRelatedSubjectIds([]);
+          setRelatedPTLSubjectsError(
+            cause instanceof Error
+              ? cause.message
+              : "Canonical PTL Institution relationships could not be loaded.",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setRelatedPTLSubjectsLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [subjectType, workspaceId, iecProfileId]);
+
+  function toggleRelatedPTLSubject(subjectId: string) {
+    setSelectedRelatedSubjectIds((current) => {
+      if (current.includes(subjectId)) {
+        return current.filter((item) => item !== subjectId);
+      }
+      if (current.length >= 50) {
+        setRelatedPTLSubjectsError("An institution intake may reference at most 50 verified PTL Funds or Strategies.");
+        return current;
+      }
+      setRelatedPTLSubjectsError("");
+      return [...current, subjectId];
+    });
+  }
 
   const eligibleParentConnections = useMemo(
     () => iecSystems.filter((system) =>
@@ -389,6 +490,9 @@ export default function InvestigationIntakeForm({
           type: subjectType,
           ...(subjectId.trim() ? { id: subjectId.trim() } : {}),
           ...(reportedSubjectLabel.trim() ? { reported_label: reportedSubjectLabel.trim() } : {}),
+          ...(subjectType === "INSTITUTION" && selectedRelatedSubjectIds.length > 0
+            ? { related_subject_ids: selectedRelatedSubjectIds }
+            : {}),
         },
         ...(selectedParentConnectionIds.length > 0
           ? { iec_source_context: { institutional_profile_id: iecProfileId, parent_system_connection_ids: selectedParentConnectionIds } }
@@ -407,7 +511,17 @@ export default function InvestigationIntakeForm({
       setPurposeDetail("");
       setSubjectId("");
       setReportedSubjectLabel("");
+      setIecProfileId("");
+      setIecSystems([]);
+      setIecSystemsLoading(false);
+      setIecSourceContextError("");
       setSelectedParentConnectionIds([]);
+      setPtlInstitutionSubjectId("");
+      setRelatedPTLSubjects([]);
+      setRelatedPTLSubjectsLoading(false);
+      setRelatedPTLSubjectsError("");
+      setRelatedPTLGraphTruncated(false);
+      setSelectedRelatedSubjectIds([]);
       setClaimLinkEnabled(false);
       setClaimIdText("");
       setClaimVersionText("");
@@ -501,10 +615,36 @@ export default function InvestigationIntakeForm({
                 Subject type
                 <select className={inputClass} value={subjectType} onChange={(event) => {
                   const next = event.target.value as typeof subjectType;
+                  const selectedInstitutionProfile = next === "INSTITUTION"
+                    ? iecProfiles.find((profile) => profile.institutional_profile_id === iecProfileId)
+                    : undefined;
                   setSubjectType(next);
-                  setSubjectId(next === "CLAIM" && selectedClaim?.id ? String(selectedClaim.id) : "");
-                  setReportedSubjectLabel(next === "CLAIM" && selectedClaim?.name ? selectedClaim.name : "");
+                  setSubjectId(
+                    next === "CLAIM" && selectedClaim?.id
+                      ? String(selectedClaim.id)
+                      : next === "INSTITUTION"
+                        ? iecProfileId
+                        : "",
+                  );
+                  setReportedSubjectLabel(
+                    next === "CLAIM" && selectedClaim?.name
+                      ? selectedClaim.name
+                      : next === "INSTITUTION"
+                        ? selectedInstitutionProfile?.legal_name || ""
+                        : "",
+                  );
+                  setSelectedRelatedSubjectIds([]);
                   setAccountsError("");
+                  if (next === "CLAIM") {
+                    // A Claim primary subject cannot carry IEC source context.
+                    // Clear it now so a previously selected Institution profile
+                    // or parent API cannot leak into the Claim intake payload.
+                    setIecProfileId("");
+                    setIecSystems([]);
+                    setIecSystemsLoading(false);
+                    setSelectedParentConnectionIds([]);
+                    setIecSourceContextError("");
+                  }
                 }} required>
                   {SUBJECT_TYPES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
                 </select>
@@ -534,13 +674,7 @@ export default function InvestigationIntakeForm({
                   <div className="mt-1 break-all font-mono text-xs font-semibold text-slate-800">{subjectId || "Select an IEC institutional profile below"}</div>
                   <p className="mt-1 text-[10px] leading-4 text-blue-800">The IEC workspace profile is the canonical institution reference for this resolver. A parent API connection is separate source context and is not required to identify the profile.</p>
                 </div>
-              ) : (
-                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wide text-amber-800">Owner-domain resolver not yet exposed</div>
-                  <p className="mt-1 text-[11px] leading-5 text-amber-900">IIS cannot verify a canonical {SUBJECT_TYPES.find((item) => item.value === subjectType)?.label.toLowerCase()} identifier through the current registered resolver contracts. Record the reported subject below; the intake will remain PENDING until its owning TTL domain exposes a verified lookup.</p>
-                  <p className="mt-1 text-[10px] text-amber-800">Do not enter or invent a canonical identifier here.</p>
-                </div>
-              )}
+              ) : null}
             </div>
             {subjectType === "ACCOUNT" ? (
               <div className="mt-2 text-[11px] leading-5 text-slate-500">
@@ -576,7 +710,7 @@ export default function InvestigationIntakeForm({
                 <select
                   className={inputClass}
                   value={iecProfileId}
-                  disabled={iecProfilesLoading || iecProfiles.length === 0}
+                  disabled={iecProfilesLoading || iecProfiles.length === 0 || subjectType === "CLAIM"}
                   onChange={(event) => {
                     const nextProfileId = event.target.value;
                     setIecProfileId(nextProfileId);
@@ -585,6 +719,7 @@ export default function InvestigationIntakeForm({
                       const profile = iecProfiles.find((item) => item.institutional_profile_id === nextProfileId);
                       setSubjectId(nextProfileId);
                       setReportedSubjectLabel(profile?.legal_name || "");
+                      setSelectedRelatedSubjectIds([]);
                     }
                   }}
                 >
@@ -622,6 +757,78 @@ export default function InvestigationIntakeForm({
                 <p className="mt-1 text-[10px] text-slate-500">{selectedParentConnectionIds.length} of 20 parent API(s) selected. Selection records only registered connection references.</p>
               </div>
             </div>
+
+            {subjectType === "INSTITUTION" ? (
+              <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className={sectionLabelClass}>PTL · Institution relationships</div>
+                    <h5 className="mt-1 text-xs font-semibold text-slate-900">Related Funds and Strategies</h5>
+                    <p className="mt-1 max-w-2xl text-[11px] leading-5 text-slate-500">
+                      Choose only canonical PTL Funds and Strategies connected to the selected institution by a current relationship. PTL remains the owner of these records; IIS records references only.
+                    </p>
+                  </div>
+                  <span className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[9px] font-semibold text-slate-600">
+                    {selectedRelatedSubjectIds.length} / 50 selected
+                  </span>
+                </div>
+
+                {relatedPTLSubjectsLoading ? (
+                  <p className="mt-3 rounded-lg border border-slate-200 bg-white p-3 text-[11px] text-slate-500">
+                    Resolving the PTL Institution and its current Fund / Strategy relationships…
+                  </p>
+                ) : relatedPTLSubjectsError ? (
+                  <p role="alert" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[11px] leading-5 text-amber-900">
+                    {relatedPTLSubjectsError}
+                  </p>
+                ) : !ptlInstitutionSubjectId ? (
+                  <p className="mt-3 rounded-lg border border-slate-200 bg-white p-3 text-[11px] leading-5 text-slate-500">
+                    Select an IEC institutional profile above. A matching PTL Institution subject is required before related entities can be selected.
+                  </p>
+                ) : relatedPTLSubjects.length === 0 ? (
+                  <p className="mt-3 rounded-lg border border-slate-200 bg-white p-3 text-[11px] leading-5 text-slate-500">
+                    No current, non-archived PTL Funds or Strategies are linked to this institution. Nothing is created automatically.
+                  </p>
+                ) : (
+                  <div className="mt-3 max-h-64 space-y-2 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2">
+                    {relatedPTLSubjects.map((related) => {
+                      const checked = selectedRelatedSubjectIds.includes(related.subject_id);
+                      return (
+                        <label
+                          key={related.subject_id}
+                          className="flex cursor-pointer items-start gap-2 rounded-lg border border-slate-100 p-2.5 hover:bg-slate-50"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleRelatedPTLSubject(related.subject_id)}
+                            className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-slate-900 focus:ring-slate-500"
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="flex flex-wrap items-center gap-2">
+                              <span className="break-words text-xs font-semibold text-slate-800">{related.display_name}</span>
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-slate-600">{related.subject_type}</span>
+                              <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-800">{related.profile_status}</span>
+                            </span>
+                            <span className="mt-1 block text-[10px] text-slate-500">{related.relationship_label}</span>
+                            <span className="mt-1 block break-all font-mono text-[9px] text-slate-400">{related.subject_id}</span>
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+                {relatedPTLGraphTruncated ? (
+                  <p className="mt-2 text-[10px] leading-4 text-amber-800">
+                    The PTL graph reached its 500-edge read limit. The list may be incomplete; every selected ID is revalidated by IIS before it is accepted.
+                  </p>
+                ) : null}
+                <p className="mt-2 text-[10px] text-slate-500">
+                  Selection is optional. Only selected related-entity IDs are stored on this IIS intake.
+                </p>
+              </div>
+            ) : null}
+
             {iecSourceContextError ? <p role="alert" className="mt-2 text-[11px] text-rose-700">{iecSourceContextError}</p> : null}
             {iecProfiles.length === 0 && !iecProfilesLoading && !iecSourceContextError ? <p className="mt-2 text-[11px] text-slate-500">No IEC profiles are registered for this workspace. You can still create the intake without IEC source context.</p> : null}
           </div>

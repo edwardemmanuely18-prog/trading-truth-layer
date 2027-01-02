@@ -39,7 +39,8 @@
     "verify:provider-identity-contract": "node ../scripts/sync-provider-identity-contract.mjs --check",
     "predev": "npm run verify:provider-identity-contract",
     "prebuild": "npm run verify:provider-identity-contract",
-    "test:provider-runtime-capability": "npm run verify:provider-identity-contract && tsc --target ES2020 --module commonjs --strict --skipLibCheck --resolveJsonModule --esModuleInterop --outDir node_modules/.cache/ttl-provider-runtime-capability-tests src/lib/providerIdentity.ts src/lib/providerRuntimeCapability.ts tests/providerRuntimeCapability.regression.ts && node node_modules/.cache/ttl-provider-runtime-capability-tests/tests/providerRuntimeCapability.regression.js"
+    "test:provider-runtime-capability": "npm run verify:provider-identity-contract && tsc --target ES2020 --module commonjs --strict --skipLibCheck --resolveJsonModule --esModuleInterop --outDir node_modules/.cache/ttl-provider-runtime-capability-tests src/lib/providerIdentity.ts src/lib/providerRuntimeCapability.ts tests/providerRuntimeCapability.regression.ts && node node_modules/.cache/ttl-provider-runtime-capability-tests/tests/providerRuntimeCapability.regression.js",
+    "test:iis-related-subjects": "tsc --target ES2020 --module commonjs --strict --skipLibCheck --outDir node_modules/.cache/ttl-iis-related-subject-tests src/components/institutional-investigation-v2/intake/iisRelatedSubjectOptions.ts tests/iisRelatedSubjectOptions.regression.ts && node node_modules/.cache/ttl-iis-related-subject-tests/tests/iisRelatedSubjectOptions.regression.js && node tests/iis01PrimaryAndRelatedSubjects.source.regression.mjs"
   },
   "dependencies": {
     "@sentry/nextjs": "^10.53.1",
