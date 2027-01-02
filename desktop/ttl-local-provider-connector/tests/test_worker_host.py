@@ -12,6 +12,7 @@ def _test_process_only_sandbox(monkeypatch):
     # Process groups make the test fixtures clean up descendants; they are not
     # treated as a production sandbox. The production factory remains fail-closed.
     monkeypatch.setattr(worker_module, "_create_worker_containment", lambda: None)
+    monkeypatch.setattr(worker_module, "_verify_package_for_launch", lambda *_args: None)
 
 from ttl_local_provider_connector.contracts.worker_protocol import WorkerRequest
 from ttl_local_provider_connector.runtime.worker_host import (
@@ -389,3 +390,32 @@ async def test_production_worker_host_fails_closed_without_platform_sandbox(tmp_
         await production_host.execute(make_request())
 
     assert production_host.health().active_processes == 0
+
+
+@pytest.mark.asyncio
+async def test_worker_host_rejects_untrusted_package_before_process_creation(tmp_path, monkeypatch):
+    host = make_host(tmp_path)
+    definition = host._definitions["ibkr"]
+    monkeypatch.setattr(
+        worker_module,
+        "_verify_package_for_launch",
+        lambda *_args: (_ for _ in ()).throw(WorkerExecutionError("package_signing_key_revoked_or_unknown")),
+    )
+    trusted = WorkerProcessHost({"ibkr": definition}, package_trust_store=object())
+    with pytest.raises(WorkerExecutionError, match="package_signing_key_revoked_or_unknown"):
+        await trusted.execute(make_request())
+    assert trusted.health().active_processes == 0
+
+
+@pytest.mark.asyncio
+async def test_windows_worker_is_assigned_to_job_before_resume(tmp_path, monkeypatch):
+    import os
+    if os.name != "nt":
+        pytest.skip("Windows Job Object integration test.")
+    from ttl_local_provider_connector.platform.windows_job import WindowsJobObject
+
+    host = make_host(tmp_path)
+    monkeypatch.setattr(worker_module, "_create_worker_containment", WindowsJobObject)
+    response = await host.execute(make_request())
+    assert response.outcome == "succeeded"
+    assert host.health().active_processes == 0
