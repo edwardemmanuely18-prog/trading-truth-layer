@@ -168,6 +168,32 @@ def test_multiple_accounts_keep_native_ids_paired_with_their_own_sources():
     )
 
 
+def test_conflicting_account_include_and_exclude_boundaries_fail_closed():
+    scope = ClaimScope(
+        account_ids=("48298956",),
+        boundaries=(
+            ScopeBoundary(
+                boundary_type=ScopeBoundaryType.ACCOUNT,
+                mode=ScopeInclusionMode.INCLUDE,
+                values=(ACCOUNT_A,),
+            ),
+            ScopeBoundary(
+                boundary_type=ScopeBoundaryType.ACCOUNT,
+                mode=ScopeInclusionMode.EXCLUDE,
+                values=(ACCOUNT_B,),
+            ),
+        ),
+    )
+    result = ClaimMaterializationService._registry_account_source_filters(
+        workspace_id=WORKSPACE_ID,
+        scope=scope,
+    )
+
+    assert result["status"] == "UNRESOLVED"
+    assert result["reason"] == "CONFLICTING_ACCOUNT_INCLUDE_AND_EXCLUDE_BOUNDARIES"
+    assert result["account_source_filters"] == ()
+
+
 def test_missing_canonical_account_fails_closed():
     result, _ = _resolve_filter(
         _scope((ACCOUNT_A,), ("48298956",)),
