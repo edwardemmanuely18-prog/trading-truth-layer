@@ -87,9 +87,9 @@ class _QueryResult:
 
 
 class _RequestDB:
-    def __init__(self, row: dict):
+    def __init__(self, row: dict, *, events: list[str] | None = None):
         self.row = row
-        self.events: list[str] = []
+        self.events = events if events is not None else []
         self.commit_count = 0
         self.rollback_count = 0
         self.executed_params: list[dict] = []
@@ -199,7 +199,7 @@ class _ProviderSourceContextDouble:
 
 def _install_route_doubles(monkeypatch, *, existing_binding: dict | None = None):
     events: list[str] = []
-    db = _RequestDB(_inventory_row())
+    db = _RequestDB(_inventory_row(), events=events)
     service = _ConnectionService(events)
     psc = _ProviderSourceContextDouble(existing_binding=existing_binding)
 
