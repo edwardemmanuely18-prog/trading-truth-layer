@@ -50,11 +50,31 @@ _MAX_STDERR_BYTES = 64 * 1024
 _STDERR_DRAIN_CHUNK = 4096
 
 
+def _verify_package_for_launch(package_root: Path, provider_id: str, trust_store) -> None:
+    """Revalidate the signed package and installed file tree immediately before launch."""
+    try:
+        from ttl_local_provider_connector.runtime.package_trust import (
+            verify_installed_package_for_launch,
+        )
+        manifest, _digest = verify_installed_package_for_launch(
+            package_root, provider_id, trust_store
+        )
+        if manifest.provider_id != provider_id:
+            raise WorkerExecutionError("worker_package_provider_mismatch")
+    except WorkerExecutionError:
+        raise
+    except Exception as exc:
+        code = getattr(exc, "code", None)
+        if isinstance(code, str) and code.startswith("package_"):
+            raise WorkerExecutionError(code) from exc
+        raise WorkerExecutionError("worker_package_untrusted") from exc
+
+
 def _create_worker_containment():
     """Return an OS-enforced containment handle or fail closed.
 
-    Tests replace this private factory with an explicit process-only fixture;
-    application callers have no public unsafe-worker switch.
+    Tests replace this private factory with a platform-specific fixture;
+    application callers have no public process-only bypass.
     """
     if os.name != "nt":
         raise WorkerExecutionError("worker_os_sandbox_unavailable")
@@ -183,6 +203,7 @@ class WorkerProcessHost:
         *,
         max_concurrency: int = 4,
         max_queued_requests: int | None = None,
+        package_trust_store=None,
     ) -> None:
         if isinstance(max_concurrency, bool) or not 1 <= max_concurrency <= 16:
             raise ValueError("Worker host concurrency must be between 1 and 16.")
@@ -198,6 +219,7 @@ class WorkerProcessHost:
             normalized[provider_id] = definition
 
         self._definitions = MappingProxyType(normalized)
+        self._package_trust_store = package_trust_store
         self._limit = max_concurrency
         self._queue_limit = queue_limit
         self._admission = asyncio.Condition()
@@ -452,6 +474,9 @@ class WorkerProcessHost:
             package_root = definition.package_root.resolve(strict=True)
             if not package_root.is_dir() or definition.package_root.is_symlink():
                 raise WorkerExecutionError("worker_package_root_invalid")
+            _verify_package_for_launch(
+                package_root, definition.provider_id, self._package_trust_store
+            )
 
             if definition.runtime_executable.is_symlink():
                 raise WorkerExecutionError("worker_runtime_symlink_rejected")
