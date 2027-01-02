@@ -1178,7 +1178,6 @@ export default function InternalClaimViewPage() {
     );
 
     let requestAccepted = false;
-    let requestStorageKey = storageKey;
     try {
       const idempotencyKey =
         materializationIdempotencyKeyRef.current ?? globalThis.crypto.randomUUID();
@@ -1243,21 +1242,27 @@ export default function InternalClaimViewPage() {
         // represent a recoverable operation. Remove only this tab's locator;
         // never touch the durable request, claim, revision, or snapshot.
         try {
-          clearMaterializationRecovery(window.sessionStorage, requestStorageKey);
+          clearMaterializationRecovery(window.sessionStorage, storageKey);
         } catch {
           // Storage may be unavailable.
         }
         materializationIdempotencyKeyRef.current = null;
       }
-      if (isRetryableMaterializationStatusError(error)) {
+      if (
+        requestAccepted ||
+        isRetryableMaterializationStatusError(error)
+      ) {
+        // Once accepted, a failed status read is not a failed materialization.
+        // Keep the durable request locator for the next safe reconnect.
         setMaterializationProgress((current) =>
           current
             ? {
                 ...current,
                 status: "RUNNING",
                 stage: "Connection interrupted",
-                message:
-                  "The durable materialization request is retained. Refresh this page to reconnect; no second materialization will be submitted.",
+                message: requestAccepted
+                  ? "The durable request was accepted, but its latest status could not be confirmed. Refresh to reconnect without resubmitting."
+                  : "The durable materialization request may have been accepted. Its idempotency key is retained; refresh to reconcile without creating a duplicate.",
               }
             : current,
         );
@@ -1267,7 +1272,7 @@ export default function InternalClaimViewPage() {
             ? {
                 ...current,
                 status: "FAILED",
-                stage: "Materialization failed",
+                stage: "Materialization request rejected",
                 message,
               }
             : null,
