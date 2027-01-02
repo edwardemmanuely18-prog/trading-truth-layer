@@ -17,6 +17,15 @@ from app.services.institutional_source_topology.persistence import (
     WorkspaceAccountSourceBindingModel,
 )
 from app.services.provider_connections import validation_evidence
+from app.services.claim_operations_v2.evidence_eligibility import (
+    ClaimEvidenceEligibilityResolver,
+)
+from app.services.claim_operations_v2.models import (
+    ClaimScope,
+    ClaimType,
+    ScopeBoundary,
+    ScopeBoundaryType,
+)
 
 
 WORKSPACE_ID = 2
@@ -75,7 +84,7 @@ def projection_context(monkeypatch):
             "access_token_expires_at": "2027-01-27T17:53:44.424382Z",
         },
         status="authorized",
-        authorized_at=created_at,
+        authorized_at=_utc("2026-12-28T07:53:44.726Z"),
         expires_at=_utc("2027-01-27T17:53:44Z"),
         revoked_at=None,
         created_at=created_at,
@@ -266,3 +275,93 @@ def test_provider_validation_never_uses_an_account_from_another_workspace(
         )
 
     assert persisted == []
+
+def _claim_62_scope(*, canonical_account_id=WORKSPACE_ACCOUNT_ID):
+    return ClaimScope(
+        period_start="2026-12-25",
+        period_end="2026-12-31",
+        account_ids=(PROVIDER_ACCOUNT_ID,),
+        boundaries=(
+            ScopeBoundary(
+                boundary_type=ScopeBoundaryType.ACCOUNT,
+                values=(canonical_account_id,),
+                source="UCS_CLAIM_SCOPE",
+                required=True,
+            ),
+        ),
+    )
+
+
+def _claim_62_registry_context(*, canonical_account_id=WORKSPACE_ACCOUNT_ID):
+    account = {
+        "canonical_evidence_id": "CE-ACCOUNT-CLAIM-62",
+        "evidence_type": "ACCOUNT",
+        "workspace_id": WORKSPACE_ID,
+        "origin": "ACQUISITION",
+        "source_engine": "DESKTOP_TRADING_ENGINE",
+        "timestamp": "2026-12-28T07:53:44.726Z",
+        "metadata": {
+            "origin": "ACQUISITION",
+            "source_engine": "DESKTOP_TRADING_ENGINE",
+            "account_id": PROVIDER_ACCOUNT_ID,
+            "provider_account_id": PROVIDER_ACCOUNT_ID,
+            "provider": "ctrader",
+            "environment": "demo",
+            "workspace_account_id": canonical_account_id,
+        },
+    }
+    authentication = {
+        "canonical_evidence_id": "CE-AUTHENTICATION-CLAIM-62",
+        "evidence_type": "AUTHENTICATION",
+        "workspace_id": WORKSPACE_ID,
+        "origin": "ACQUISITION",
+        "source_engine": "DESKTOP_TRADING_ENGINE",
+        "timestamp": "2026-12-28T07:53:44.726Z",
+        "registered_at": "2027-01-02T08:00:00Z",
+        "metadata": {
+            "origin": "ACQUISITION",
+            "source_engine": "DESKTOP_TRADING_ENGINE",
+            "authentication_id": "ctrader:workspace-2:account-48298956:authorization",
+            "authentication_method": "provider_connection_validation",
+            "authenticated": True,
+            "provider": "ctrader",
+            "account_id": PROVIDER_ACCOUNT_ID,
+            "provider_account_id": PROVIDER_ACCOUNT_ID,
+            "workspace_account_id": canonical_account_id,
+            "environment": "demo",
+            "validity_period_start": "2026-12-28T07:53:44.726Z",
+            "validity_period_end": "2027-01-27T17:53:44.424382Z",
+            "token_present": True,
+            "permissions": ["accounts"],
+            "credential_material_exposed": False,
+        },
+    }
+    return {"evidence": {"registry_items": [account, authentication]}}
+
+
+def test_projected_authentication_evidence_satisfies_claim_62_period_and_account_scope():
+    result = ClaimEvidenceEligibilityResolver().resolve(
+        claim_type=ClaimType.IDENTITY,
+        scope=_claim_62_scope(),
+        registry_context=_claim_62_registry_context(),
+    )
+
+    by_type = {record.evidence_type: record for record in result.records}
+    assert by_type["ACCOUNT"].eligible is True
+    assert by_type["AUTHENTICATION"].eligible is True
+    assert result.missing_required_requirements == ()
+
+
+def test_projected_authentication_evidence_cannot_cross_canonical_workspace_account_scope():
+    result = ClaimEvidenceEligibilityResolver().resolve(
+        claim_type=ClaimType.IDENTITY,
+        scope=_claim_62_scope(),
+        registry_context=_claim_62_registry_context(
+            canonical_account_id="acct:another-workspace-account"
+        ),
+    )
+
+    by_type = {record.evidence_type: record for record in result.records}
+    assert by_type["AUTHENTICATION"].eligible is False
+    assert "OUTSIDE_CANONICAL_ACCOUNT_SCOPE" in by_type["AUTHENTICATION"].excluded_reasons
+    assert "AUTHENTICATION" in result.missing_required_requirements
