@@ -14,9 +14,14 @@ import {
   type UCSRequirementStatus,
 } from "@/lib/api";
 import {
+  clearMaterializationRecovery,
+  completedMaterializationProgress,
   createImmediateUcsMaterializationProgress,
   expiredMaterializationLease,
   isRetryableMaterializationStatusError,
+  materializationRecoveryStorageKey,
+  readMaterializationRecovery,
+  writeMaterializationRecovery,
 } from "@/lib/ucsMaterializationProgress";
 import { readV2SnapshotDisplayTimezone } from "@/components/claim-operations/v2WorkspaceTimezone";
 import { useWorkspaceTime } from "@/components/WorkspaceTimeProvider";
@@ -807,6 +812,7 @@ export default function InternalClaimViewPage() {
   const [materializing, setMaterializing] = useState(false);
   const materializationInFlightRef = useRef(false);
   const materializationIdempotencyKeyRef = useRef<string | null>(null);
+  const materializationRecoveryStartedRef = useRef<string | null>(null);
   const [materializationError, setMaterializationError] = useState("");
   const [materializationProgress, setMaterializationProgress] =
     useState<UCSClaimMaterializationResponse | null>(null);
@@ -940,6 +946,154 @@ export default function InternalClaimViewPage() {
   }, [workspaceId, claimId, requestedType, requestedVersion]);
 
 
+  const monitorMaterialization = useCallback(async (
+    initialOperationId: string,
+    canonicalClaimType: UCSClaimType,
+    canonicalVersion: number,
+    idempotencyKey: string,
+    storageKey: string,
+  ) => {
+    let operationId = initialOperationId;
+    let expiredLeaseRecoveries = 0;
+    const maximumExpiredLeaseRecoveries = 2;
+    let consecutiveStatusFetchFailures = 0;
+    const maximumStatusFetchFailures = 12;
+
+    const persistRecovery = (nextOperationId: string | null) => {
+      if (typeof window === "undefined") return;
+      try {
+        writeMaterializationRecovery(window.sessionStorage, storageKey, {
+          workspaceId,
+          claimId,
+          versionNumber: canonicalVersion,
+          claimType: canonicalClaimType,
+          idempotencyKey,
+          operationId: nextOperationId,
+        });
+      } catch {
+        // Storage can be unavailable in privacy-restricted browser contexts.
+        // The in-memory operation remains safe; durable server state is intact.
+      }
+    };
+
+    persistRecovery(operationId);
+
+    while (true) {
+      let status: UCSClaimMaterializationResponse;
+      try {
+        status = await api.getUcsV2MaterializationStatus(
+          workspaceId,
+          claimId,
+          operationId,
+          canonicalVersion,
+        );
+        consecutiveStatusFetchFailures = 0;
+      } catch (statusError) {
+        if (
+          !isRetryableMaterializationStatusError(statusError) ||
+          consecutiveStatusFetchFailures >= maximumStatusFetchFailures
+        ) {
+          throw statusError;
+        }
+
+        consecutiveStatusFetchFailures += 1;
+        const retryDelayMs = Math.min(
+          1000 * 2 ** (consecutiveStatusFetchFailures - 1),
+          5000,
+        );
+        setMaterializationProgress((current) =>
+          current
+            ? {
+                ...current,
+                status: "RUNNING",
+                stage: "Reconnecting to materialization",
+                message:
+                  "The service connection was interrupted. Reconnecting to the existing durable request without submitting another materialization.",
+              }
+            : current,
+        );
+        await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+        continue;
+      }
+
+      const normalizedStatus = String(status.status ?? "").toUpperCase();
+      if (
+        normalizedStatus === "COMPLETED" ||
+        normalizedStatus === "COMPLETED_WITH_WARNINGS"
+      ) {
+        // The durable request ledger is authoritative. Keep the terminal
+        // receipt visible at 100% while rehydrating the canonical claim view.
+        const completed = completedMaterializationProgress(status) as UCSClaimMaterializationResponse;
+        if (normalizedStatus === "COMPLETED_WITH_WARNINGS") {
+          completed.status = "COMPLETED_WITH_WARNINGS";
+        }
+        setMaterializationProgress(completed);
+        setMaterializationError("");
+        persistRecovery(operationId);
+        await refreshAfterAction();
+        materializationIdempotencyKeyRef.current = null;
+        return;
+      }
+
+      setMaterializationProgress(status);
+
+      if (normalizedStatus === "FAILED") {
+        if (typeof window !== "undefined") {
+          try {
+            clearMaterializationRecovery(window.sessionStorage, storageKey);
+          } catch {
+            // A stale locator is harmless; a later manual attempt uses a new key.
+          }
+        }
+        materializationIdempotencyKeyRef.current = null;
+        throw new Error(
+          status.error ??
+            status.message ??
+            "Materialization failed before the new institutional snapshot was persisted.",
+        );
+      }
+
+      const statusMetadata = status.metadata && typeof status.metadata === "object"
+        ? status.metadata as Record<string, unknown>
+        : null;
+      const expiredLease = normalizedStatus === "RUNNING"
+        ? expiredMaterializationLease(statusMetadata)
+        : null;
+
+      if (expiredLease && expiredLeaseRecoveries < maximumExpiredLeaseRecoveries) {
+        expiredLeaseRecoveries += 1;
+        setMaterializationProgress({
+          ...status,
+          message: "The previous materialization process stopped. Recovering the existing request with its original idempotency key.",
+        });
+        // Reuse exactly the same key. The server's durable reservation path
+        // reclaims the existing request; it cannot create a duplicate revision.
+        const recovered = await api.materializeUcsV2Claim(
+          workspaceId,
+          claimId,
+          canonicalClaimType,
+          canonicalVersion,
+          true,
+          idempotencyKey,
+        );
+        if (recovered.operation_id) {
+          operationId = recovered.operation_id;
+          persistRecovery(operationId);
+        }
+        setMaterializationProgress(recovered);
+        continue;
+      }
+
+      if (expiredLease && expiredLeaseRecoveries >= maximumExpiredLeaseRecoveries) {
+        throw new Error(
+          "The materialization worker stopped repeatedly. The durable request and previous snapshot were preserved; inspect Render logs before another retry.",
+        );
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }, [workspaceId, claimId, refreshAfterAction]);
+
   const materializeClaim = useCallback(async () => {
     if (materializationInFlightRef.current) return;
 
@@ -969,10 +1123,12 @@ export default function InternalClaimViewPage() {
 
     const canonicalVersion =
       response?.claim?.version_number ?? requestedVersion ?? 1;
+    const storageKey = materializationRecoveryStorageKey(
+      workspaceId,
+      claimId,
+      canonicalVersion,
+    );
 
-    // Commit visible feedback locally before waiting for the materialization
-    // endpoint. This is an acknowledgement of submission, not server-reported
-    // progress; the accepted operation response replaces it below.
     materializationInFlightRef.current = true;
     setMaterializing(true);
     setMaterializationError("");
@@ -984,15 +1140,35 @@ export default function InternalClaimViewPage() {
     });
     setMaterializationProgress(optimisticProgress);
 
-    // A single animation-frame callback still runs before paint. Cross two
-    // frames so the browser can present the optimistic banner before the POST.
     await waitForBrowserPaint((callback) =>
       window.requestAnimationFrame(callback),
     );
 
     try {
-      const idempotencyKey = materializationIdempotencyKeyRef.current ?? globalThis.crypto.randomUUID();
+      const idempotencyKey =
+        materializationIdempotencyKeyRef.current ?? globalThis.crypto.randomUUID();
       materializationIdempotencyKeyRef.current = idempotencyKey;
+      const recoveryMarker = storageKey + ":" + idempotencyKey;
+      materializationRecoveryStartedRef.current = recoveryMarker;
+
+      // Save the key before the POST. If the browser is interrupted after the
+      // server reserves the request but before it returns operation_id, a
+      // refresh can safely replay this same idempotency key.
+      if (typeof window !== "undefined") {
+        try {
+          writeMaterializationRecovery(window.sessionStorage, storageKey, {
+            workspaceId,
+            claimId,
+            versionNumber: canonicalVersion,
+            claimType: canonicalClaimType,
+            idempotencyKey,
+            operationId: null,
+          });
+        } catch {
+          // Session storage is best-effort; the durable backend request remains.
+        }
+      }
+
       const queued = await api.materializeUcsV2Claim(
         workspaceId,
         claimId,
@@ -1002,138 +1178,54 @@ export default function InternalClaimViewPage() {
         idempotencyKey,
       );
 
-      // Replace only the optimistic acknowledgement with authoritative server
-      // fields while retaining the validated canonical request identity.
       setMaterializationProgress({
         ...optimisticProgress,
         ...queued,
         status: String(queued.status ?? "QUEUED").toUpperCase(),
       });
 
-      let operationId = queued.operation_id;
-      let expiredLeaseRecoveries = 0;
-      const maximumExpiredLeaseRecoveries = 2;
-      let consecutiveStatusFetchFailures = 0;
-      const maximumStatusFetchFailures = 12;
+      const operationId = queued.operation_id;
       if (!operationId) {
         throw new Error(
-          "Materialization was accepted but no operation identifier was returned.",
+          "Materialization was accepted but no operation identifier was returned. Its idempotency key has been retained for safe recovery after refresh.",
         );
       }
 
-      while (true) {
-        let status: UCSClaimMaterializationResponse;
-        try {
-          status = await api.getUcsV2MaterializationStatus(
-            workspaceId,
-            claimId,
-            operationId,
-            canonicalVersion,
-          );
-          consecutiveStatusFetchFailures = 0;
-        } catch (statusError) {
-          if (
-            !isRetryableMaterializationStatusError(statusError) ||
-            consecutiveStatusFetchFailures >= maximumStatusFetchFailures
-          ) {
-            throw statusError;
-          }
-
-          consecutiveStatusFetchFailures += 1;
-          const retryDelayMs = Math.min(
-            1000 * 2 ** (consecutiveStatusFetchFailures - 1),
-            5000,
-          );
-          setMaterializationProgress((current) =>
-            current
-              ? {
-                  ...current,
-                  status: "RUNNING",
-                  stage: "Reconnecting to materialization",
-                  message:
-                    "The service connection was interrupted. Reconnecting to the existing materialization without submitting another operation.",
-                }
-              : current,
-          );
-          await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
-          continue;
-        }
-
-        setMaterializationProgress(status);
-
-        const normalizedStatus = String(status.status ?? "").toUpperCase();
-
-        const statusMetadata = status.metadata && typeof status.metadata === "object"
-          ? status.metadata as Record<string, unknown>
-          : null;
-        const expiredLease = normalizedStatus === "RUNNING"
-          ? expiredMaterializationLease(statusMetadata)
-          : null;
-
-        if (expiredLease && expiredLeaseRecoveries < maximumExpiredLeaseRecoveries) {
-          expiredLeaseRecoveries += 1;
-          const recoveryKey: string =
-            materializationIdempotencyKeyRef.current ?? globalThis.crypto.randomUUID();
-          materializationIdempotencyKeyRef.current = recoveryKey;
-          setMaterializationProgress({
-            ...status,
-            message: "The previous materialization process stopped. Recovering the existing request safely.",
-          });
-          const recovered = await api.materializeUcsV2Claim(
-            workspaceId,
-            claimId,
-            canonicalClaimType,
-            canonicalVersion,
-            true,
-            recoveryKey,
-          );
-          setMaterializationProgress(recovered);
-          if (recovered.operation_id) {
-            operationId = recovered.operation_id;
-          }
-          continue;
-        }
-
-        if (expiredLease && expiredLeaseRecoveries >= maximumExpiredLeaseRecoveries) {
-          throw new Error(
-            "The materialization worker stopped repeatedly. The durable request and previous snapshot were preserved; inspect Render logs before another retry.",
-          );
-        }
-
-        if (normalizedStatus === "COMPLETED" || normalizedStatus === "COMPLETED_WITH_WARNINGS") {
-          // Do not hydrate the newly persisted large snapshot while the
-          // materialization worker still holds its working set. Refresh only
-          // after the durable request ledger reports a terminal success.
-          await refreshAfterAction();
-          materializationIdempotencyKeyRef.current = null;
-          setMaterializationProgress(null);
-          break;
-        }
-
-        if (normalizedStatus === "FAILED") {
-          throw new Error(
-            status.error ??
-              status.message ??
-              "Materialization failed before the new institutional snapshot was persisted.",
-          );
-        }
-
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-      }
+      await monitorMaterialization(
+        operationId,
+        canonicalClaimType,
+        canonicalVersion,
+        idempotencyKey,
+        storageKey,
+      );
     } catch (error) {
       const message =
         error instanceof Error ? error.message : String(error);
       setMaterializationError(message);
-      setMaterializationProgress((current) =>
-        current
-          ? {
-              ...current,
-              status: "FAILED",
-              stage: "Materialization failed",
-              message,
-            }
-          : null,
-      );
+      if (isRetryableMaterializationStatusError(error)) {
+        setMaterializationProgress((current) =>
+          current
+            ? {
+                ...current,
+                status: "RUNNING",
+                stage: "Connection interrupted",
+                message:
+                  "The durable materialization request is retained. Refresh this page to reconnect; no second materialization will be submitted.",
+              }
+            : current,
+        );
+      } else {
+        setMaterializationProgress((current) =>
+          current
+            ? {
+                ...current,
+                status: "FAILED",
+                stage: "Materialization failed",
+                message,
+              }
+            : null,
+        );
+      }
     } finally {
       materializationInFlightRef.current = false;
       setMaterializing(false);
@@ -1144,7 +1236,156 @@ export default function InternalClaimViewPage() {
     requestedType,
     requestedVersion,
     response,
-    refreshAfterAction,
+    monitorMaterialization,
+  ]);
+
+  // Reconnect after a browser refresh using only the small session-scoped
+  // operation locator. If the POST response was lost, replay its original
+  // idempotency key; the backend resolves it to the same durable request.
+  useEffect(() => {
+    if (
+      loadState !== "ready" ||
+      planeBLoading ||
+      !response?.claim
+    ) {
+      return;
+    }
+
+    const canonicalClaimType = response.claim.claim_type;
+    const canonicalVersion = response.claim.version_number ?? requestedVersion ?? 1;
+    const storageKey = materializationRecoveryStorageKey(
+      workspaceId,
+      claimId,
+      canonicalVersion,
+    );
+
+    let recovery;
+    try {
+      recovery = readMaterializationRecovery(window.sessionStorage, storageKey);
+    } catch {
+      return;
+    }
+    if (
+      !recovery ||
+      recovery.workspaceId !== workspaceId ||
+      recovery.claimId !== claimId ||
+      recovery.versionNumber !== canonicalVersion ||
+      recovery.claimType !== canonicalClaimType
+    ) {
+      return;
+    }
+
+    const recoveryMarker = storageKey + ":" + recovery.idempotencyKey;
+    if (
+      materializationRecoveryStartedRef.current === recoveryMarker ||
+      materializationInFlightRef.current
+    ) {
+      return;
+    }
+    materializationRecoveryStartedRef.current = recoveryMarker;
+    materializationIdempotencyKeyRef.current = recovery.idempotencyKey;
+    materializationInFlightRef.current = true;
+    setMaterializing(true);
+    setMaterializationError("");
+    const optimisticProgress = createImmediateUcsMaterializationProgress({
+      workspaceId,
+      claimId,
+      versionNumber: canonicalVersion,
+      claimType: canonicalClaimType,
+    });
+    setMaterializationProgress({
+      ...optimisticProgress,
+      status: "RUNNING",
+      stage: "Reconnecting to materialization",
+      message: "Restoring the existing durable materialization request after refresh. No new claim revision is being created.",
+    });
+
+    void (async () => {
+      try {
+        let operationId = recovery.operationId;
+        if (!operationId) {
+          // A refresh may have occurred after the server committed its durable
+          // request but before the original POST returned its operation ID.
+          const replayed = await api.materializeUcsV2Claim(
+            workspaceId,
+            claimId,
+            canonicalClaimType,
+            canonicalVersion,
+            true,
+            recovery.idempotencyKey,
+          );
+          operationId = replayed.operation_id ?? null;
+          setMaterializationProgress({
+            ...optimisticProgress,
+            ...replayed,
+            status: String(replayed.status ?? "QUEUED").toUpperCase(),
+          });
+          if (operationId) {
+            writeMaterializationRecovery(window.sessionStorage, storageKey, {
+              ...recovery,
+              operationId,
+            });
+          }
+        }
+
+        if (!operationId) {
+          throw new Error(
+            "The existing materialization request could not yet be resolved to an operation ID. Its original idempotency key remains available for a later safe reconnect.",
+          );
+        }
+
+        await monitorMaterialization(
+          operationId,
+          canonicalClaimType,
+          canonicalVersion,
+          recovery.idempotencyKey,
+          storageKey,
+        );
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : String(error);
+        setMaterializationError(message);
+        if (isRetryableMaterializationStatusError(error)) {
+          setMaterializationProgress((current) =>
+            current
+              ? {
+                  ...current,
+                  status: "RUNNING",
+                  stage: "Connection interrupted",
+                  message: "The durable request is preserved. Refresh to reconnect to the same operation; no replacement request was created.",
+                }
+              : current,
+          );
+        } else {
+          try {
+            clearMaterializationRecovery(window.sessionStorage, storageKey);
+          } catch {
+            // A stale locator cannot mutate or delete server-side claim data.
+          }
+          setMaterializationProgress((current) =>
+            current
+              ? {
+                  ...current,
+                  status: "FAILED",
+                  stage: "Materialization recovery failed",
+                  message,
+                }
+              : null,
+          );
+        }
+      } finally {
+        materializationInFlightRef.current = false;
+        setMaterializing(false);
+      }
+    })();
+  }, [
+    loadState,
+    planeBLoading,
+    response,
+    workspaceId,
+    claimId,
+    requestedVersion,
+    monitorMaterialization,
   ]);
 
   useEffect(() => {
