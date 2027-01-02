@@ -172,10 +172,18 @@ export function clearMaterializationRecovery(
 }
 
 /** Durable terminal success always renders as the final canonical stage. */
-export function completedMaterializationProgress<T extends object>(
+export type CompletedMaterializationStatus =
+  | "COMPLETED"
+  | "COMPLETED_WITH_WARNINGS";
+
+export function completedMaterializationProgress<
+  T extends object,
+  TStatus extends CompletedMaterializationStatus = "COMPLETED",
+>(
   progress: T,
+  status: TStatus = "COMPLETED" as TStatus,
 ): T & {
-  status: "COMPLETED";
+  status: TStatus;
   progress_percent: 100;
   phase: "completed";
   stage: "Materialization complete";
@@ -184,7 +192,7 @@ export function completedMaterializationProgress<T extends object>(
 } {
   return {
     ...progress,
-    status: "COMPLETED",
+    status,
     progress_percent: 100,
     phase: "completed",
     stage: "Materialization complete",
