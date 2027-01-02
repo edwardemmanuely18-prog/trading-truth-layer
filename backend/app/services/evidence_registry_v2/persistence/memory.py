@@ -210,16 +210,25 @@ class MemoryEvidenceRegistryPersistence(
                     )
                     if str(value).strip()
                 }
-                if not allowed_source_ids:
+                allowed_native_ids = {
+                    str(value).strip()
+                    for value in (account_scope_filter.get("broker_account_ids") or ())
+                    if str(value).strip()
+                }
+                if not allowed_source_ids or not allowed_native_ids:
                     records = []
                 else:
                     records = [
                         record for record in records
-                        if str((record.metadata or {}).get("provider_source_context_id") or "").strip()
-                        in allowed_source_ids
-                        or any(
-                            str((record.metadata or {}).get(key) or "").strip() in allowed_source_ids
-                            for key in ("provider_connection_id", "source_connection_id", "connection_id")
+                        if str(getattr(record.provider, "broker_account_id", "") or "").strip()
+                        in allowed_native_ids
+                        and (
+                            str((record.metadata or {}).get("provider_source_context_id") or "").strip()
+                            in allowed_source_ids
+                            or any(
+                                str((record.metadata or {}).get(key) or "").strip() in allowed_source_ids
+                                for key in ("provider_connection_id", "source_connection_id", "connection_id")
+                            )
                         )
                     ]
 
