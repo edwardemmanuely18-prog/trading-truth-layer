@@ -30,8 +30,9 @@ namespace NinjaTrader.NinjaScript.AddOns
         private const int MaxHeaderBytes = 16384;
         private const int MaxHeaderLines = 32;
         private const int MaxResponseBytes = 262144;
-        private const int MaxAccounts = 128;
-        private const int MaxRecordsPerAccount = 500;
+        private const int MaxAccounts = 32;
+        private const int MaxRecordsPerAccount = 10;
+        private const int MaxRecordsPerEndpoint = 320;
         private const string KeyFileName = "ninjatrader-bridge-key.dpapi.json";
         private static readonly byte[] KeyEntropy = Encoding.UTF8.GetBytes(
             "TradingTruthLayer.NinjaTrader.LocalBridge.ApiKey.v1");
@@ -160,7 +161,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 string target = requestParts[1];
                 if (!target.StartsWith("/", StringComparison.Ordinal) ||
                     target.StartsWith("//", StringComparison.Ordinal) ||
-                    target.IndexOf('#') >= 0 || target.IndexOf('%') >= 0 ||
+                    target.IndexOf('#') >= 0 ||
                     target.IndexOf('\0') >= 0)
                 {
                     WriteResponse(stream, 400, Error("http_target_invalid"));
@@ -233,13 +234,21 @@ namespace NinjaTrader.NinjaScript.AddOns
                     return;
                 }
 
-                string path = target.Split('?')[0];
-                Dictionary<string, string> query = ParseQuery(target);
                 try
                 {
+                    string path = target.Split('?')[0];
+                    Dictionary<string, string> query = ParseQuery(target);
                     int status;
                     object payload = Route(path, query, out status);
                     WriteResponse(stream, status, payload);
+                }
+                catch (InvalidDataException)
+                {
+                    WriteResponse(stream, 400, Error("http_query_invalid"));
+                }
+                catch (UriFormatException)
+                {
+                    WriteResponse(stream, 400, Error("http_query_invalid"));
                 }
                 catch
                 {
@@ -260,9 +269,9 @@ namespace NinjaTrader.NinjaScript.AddOns
             foreach (string pair in raw.Split('&'))
             {
                 string[] parts = pair.Split(new[] { '=' }, 2);
-                string key = Uri.UnescapeDataString(parts[0]);
+                string key = Uri.UnescapeDataString(parts[0].Replace("+", " "));
                 string value = parts.Length == 2
-                    ? Uri.UnescapeDataString(parts[1]) : "";
+                    ? Uri.UnescapeDataString(parts[1].Replace("+", " ")) : "";
                 if (key.Length > 64 || value.Length > 256 ||
                     result.ContainsKey(key))
                     throw new InvalidDataException("query_invalid");
@@ -476,10 +485,31 @@ namespace NinjaTrader.NinjaScript.AddOns
         private static string EnvironmentForAccount(Account account)
         {
             string name = SafeString(GetProperty(account, "Name"));
+            if (String.IsNullOrEmpty(name))
+                return "unknown";
             if (name.StartsWith("Sim", StringComparison.OrdinalIgnoreCase) ||
                 name.StartsWith("Playback", StringComparison.OrdinalIgnoreCase))
                 return "demo";
             return "unknown";
+        }
+
+        private static Dictionary<string, object> FinancialSummary(Account account)
+        {
+            Dictionary<string, object> result = new Dictionary<string, object>();
+            try
+            {
+                // These are read-only AccountItem values from the existing session.
+                result["cash"] = SafeNumber(account.Get(AccountItem.CashValue));
+                result["net_liquidation"] = SafeNumber(account.Get(AccountItem.NetLiquidation));
+                result["currency"] = null;
+            }
+            catch
+            {
+                result["cash"] = null;
+                result["net_liquidation"] = null;
+                result["currency"] = null;
+            }
+            return result;
         }
 
         private static List<object> Snapshot(List<Account> accounts)
@@ -490,7 +520,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 result.Add(new Dictionary<string, object>
                 {
                     { "account", AccountSummary(account) },
-                    { "financial", null },
+                    { "financial", FinancialSummary(account) },
                     { "positions", ProjectCollection(account, "Positions", "position") },
                     { "orders", ProjectCollection(account, "Orders", "order") },
                     { "executions", ProjectCollection(account, "Executions", "execution") }
@@ -511,7 +541,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                         ProjectRecord(item, property.ToLowerInvariant());
                     projected["account_id"] = SafeString(GetProperty(account, "Name"));
                     result.Add(projected);
-                    if (result.Count >= MaxAccounts * MaxRecordsPerAccount)
+                    if (result.Count >= MaxRecordsPerEndpoint)
                         return result;
                 }
             }
@@ -568,17 +598,23 @@ namespace NinjaTrader.NinjaScript.AddOns
             List<object> result = new List<object>();
             try
             {
-                foreach (object item in enumerable)
+                // NinjaTrader documents locking each account collection while
+                // enumerating because order/position/execution updates are concurrent.
+                lock (value)
                 {
-                    if (item != null)
-                        result.Add(item);
-                    if (result.Count >= MaxRecordsPerAccount)
-                        break;
+                    foreach (object item in enumerable)
+                    {
+                        if (item != null)
+                            result.Add(item);
+                        if (result.Count >= MaxRecordsPerAccount)
+                            break;
+                    }
                 }
             }
             catch
             {
                 // An updating vendor collection is reported as an empty sample.
+                result.Clear();
             }
             return result;
         }
