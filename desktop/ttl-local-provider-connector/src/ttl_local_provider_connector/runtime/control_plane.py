@@ -202,7 +202,7 @@ class AgentControlPlaneAdapter:
             if isinstance(raw_runtime, str) and raw_runtime in _ALLOWED_RUNTIME_STATES
             else "unknown"
         )
-        raw_cloud = state.get("cloud_connection_state", "not_paired")
+        raw_cloud = state.get("cloud_connection_state", "unknown")
         cloud_state = (
             raw_cloud
             if isinstance(raw_cloud, str) and raw_cloud in _ALLOWED_CLOUD_STATES
@@ -248,12 +248,12 @@ class AgentTransportControlPlaneAdapter(AgentControlPlaneAdapter):
         *,
         heartbeat_stale_after_seconds: float = 45.0,
     ) -> None:
-        projected = AgentControlPlaneAdapter.from_agent_transport(
-            agent_transport,
-            heartbeat_stale_after_seconds=heartbeat_stale_after_seconds,
+        identity = AgentIdentityProjection.from_device_identity(
+            getattr(agent_transport, "identity", None)
         )
+        state_store = getattr(agent_transport, "state_store", None)
         super().__init__(
-            projected._identity,
-            projected._state_store,
+            identity,
+            state_store,
             heartbeat_stale_after_seconds=heartbeat_stale_after_seconds,
         )
