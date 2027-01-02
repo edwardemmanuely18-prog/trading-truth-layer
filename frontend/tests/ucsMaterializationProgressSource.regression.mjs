@@ -86,9 +86,10 @@ assert.match(terminalSuccess, /materializationRecoveryStartedRef\.current = null
   "terminal success must release its refresh-recovery marker");
 assert.doesNotMatch(terminalSuccess, /persistRecovery\(operationId\)/,
   "terminal success must not persist a completed banner for the next refresh");
+const terminalProgressCall = terminalSuccess.indexOf("completedMaterializationProgress(");
 assert(
-  terminalSuccess.indexOf("completedMaterializationProgress(status, normalizedStatus)") <
-    terminalSuccess.indexOf("const refreshed = refreshAfterAction(true)") &&
+  terminalProgressCall >= 0 &&
+  terminalProgressCall < terminalSuccess.indexOf("const refreshed = refreshAfterAction(true)") &&
   terminalSuccess.indexOf("const refreshed = refreshAfterAction(true)") <
     terminalSuccess.indexOf("setMaterializationProgress(null)"),
   "terminal 100 percent must render while the full refresh runs, then dismiss",
@@ -111,8 +112,11 @@ assert.ok(refresh.includes("maximumAttempts = requireMaterializedSnapshot ? 6 : 
   "post-completion read retries must be bounded");
 assert.ok(refresh.includes("materializationRefreshRetryDelay(attempt)"),
   "post-completion read retries must back off");
-assert.ok(terminalSuccess.includes("completedMaterializationProgress(status, normalizedStatus)"),
-  "durable terminal success must render 100 percent before dismissal");
+assert.match(
+  terminalSuccess,
+  /completedMaterializationProgress\(\s*status,\s*normalizedStatus === "COMPLETED_WITH_WARNINGS"\s*\?\s*"COMPLETED_WITH_WARNINGS"\s*:\s*"COMPLETED"\s*\)/s,
+  "durable terminal success must render 100 percent using an explicitly narrowed terminal status",
+);
 assert.ok(terminalSuccess.includes("setMaterializing(false)"),
   "the Updating 0% state must end as soon as durable completion is confirmed");
 assert.ok(terminalSuccess.includes("const refreshed = refreshAfterAction(true)"),
