@@ -284,65 +284,70 @@ def _log_ptl_performance(stage: str, started_at: float, **fields: Any) -> None:
 _logger = logging.getLogger(__name__)
 
 
-def _canonical_claim_verification_url(certificate_id: str) -> str:
-    """Build the canonical public URL for one exact, already-resolved TVS certificate.
+def _trusted_frontend_origin() -> str:
+    """Return the deployment-configured HTTPS frontend origin for QR locators."""
+    frontend_base_url = str(getattr(settings, "FRONTEND_BASE_URL", "") or "").strip()
+    try:
+        parsed_base = urlsplit(frontend_base_url)
+        _ = parsed_base.port
+    except ValueError as exc:
+        raise PTLArtifactSourceUnavailable("The configured public verification frontend URL is invalid.") from exc
 
-    The frontend base is deployment configuration, not request input. Require HTTPS
-    and reject credentials, query strings, fragments, malformed ports and empty IDs
-    so the generated QR cannot become an open redirect or an ambiguous locator.
-    """
+    if (
+        parsed_base.scheme.lower() != "https"
+        or not parsed_base.netloc
+        or not parsed_base.hostname
+        or parsed_base.username is not None
+        or parsed_base.password is not None
+        or parsed_base.path not in {"", "/"}
+        or parsed_base.query
+        or parsed_base.fragment
+    ):
+        raise PTLArtifactSourceUnavailable("The configured public verification frontend URL must be a trusted HTTPS origin.")
+    return frontend_base_url.rstrip("/")
+
+
+def _canonical_claim_verification_url(
+    certificate_id: str,
+    *,
+    workspace_id: int,
+    artifact_id: UUID,
+    artifact_version: int,
+) -> str:
+    """Build an authenticated, exact-artifact internal-preview claim locator."""
     verification_ref = str(certificate_id or "").strip()
-    if not verification_ref or any(ord(character) < 32 for character in verification_ref):
+    if not re.fullmatch(r"TVS2-[0-9a-fA-F]{32}", verification_ref):
         raise PTLArtifactSourceUnavailable("A canonical TVS certificate reference is required for document verification.")
-
-    frontend_base_url = str(getattr(settings, "FRONTEND_BASE_URL", "") or "").strip()
-    try:
-        parsed_base = urlsplit(frontend_base_url)
-        # Accessing .port validates malformed port syntax and range.
-        _ = parsed_base.port
-    except ValueError as exc:
-        raise PTLArtifactSourceUnavailable("The configured public verification frontend URL is invalid.") from exc
-
-    if (
-        parsed_base.scheme.lower() != "https"
-        or not parsed_base.netloc
-        or not parsed_base.hostname
-        or parsed_base.username is not None
-        or parsed_base.password is not None
-        or parsed_base.query
-        or parsed_base.fragment
-    ):
-        raise PTLArtifactSourceUnavailable("The configured public verification frontend URL must be a trusted HTTPS base URL.")
-
-    return f"{frontend_base_url.rstrip('/')}/verify/claim/{quote(verification_ref, safe='')}"
+    if isinstance(workspace_id, bool) or int(workspace_id) <= 0:
+        raise PTLArtifactSourceUnavailable("A positive workspace identity is required for internal verification.")
+    if isinstance(artifact_version, bool) or int(artifact_version) <= 0:
+        raise PTLArtifactSourceUnavailable("A positive artifact version is required for internal verification.")
+    if not isinstance(artifact_id, UUID):
+        raise PTLArtifactSourceUnavailable("A canonical PTL artifact identity is required for internal verification.")
+    return (
+        f"{_trusted_frontend_origin()}/verify/internal/claim/"
+        f"{int(workspace_id)}/{artifact_id}/{int(artifact_version)}/"
+        f"{quote(verification_ref, safe='')}"
+    )
 
 
-def _canonical_artifact_verification_url(verification_id: UUID | str) -> str:
-    """Build an origin-validated public locator for a report without a TVS certificate."""
-    reference = str(verification_id or "").strip()
-    try:
-        parsed_reference = UUID(reference)
-    except (TypeError, ValueError, AttributeError) as exc:
-        raise PTLArtifactSourceUnavailable("An opaque artifact-verification reference is required.") from exc
-    if parsed_reference.version != 4:
-        raise PTLArtifactSourceUnavailable("The artifact-verification reference must be a random UUIDv4.")
-    frontend_base_url = str(getattr(settings, "FRONTEND_BASE_URL", "") or "").strip()
-    try:
-        parsed_base = urlsplit(frontend_base_url)
-        _ = parsed_base.port
-    except ValueError as exc:
-        raise PTLArtifactSourceUnavailable("The configured public verification frontend URL is invalid.") from exc
-    if (
-        parsed_base.scheme.lower() != "https"
-        or not parsed_base.netloc
-        or not parsed_base.hostname
-        or parsed_base.username is not None
-        or parsed_base.password is not None
-        or parsed_base.query
-        or parsed_base.fragment
-    ):
-        raise PTLArtifactSourceUnavailable("The configured public verification frontend URL must be a trusted HTTPS base URL.")
-    return f"{frontend_base_url.rstrip('/')}/verify/artifact/{quote(str(parsed_reference), safe='')}"
+def _canonical_artifact_verification_url(
+    *,
+    workspace_id: int,
+    artifact_id: UUID,
+    artifact_version: int,
+) -> str:
+    """Build an authenticated, exact-artifact internal-preview integrity locator."""
+    if isinstance(workspace_id, bool) or int(workspace_id) <= 0:
+        raise PTLArtifactSourceUnavailable("A positive workspace identity is required for internal verification.")
+    if isinstance(artifact_version, bool) or int(artifact_version) <= 0:
+        raise PTLArtifactSourceUnavailable("A positive artifact version is required for internal verification.")
+    if not isinstance(artifact_id, UUID):
+        raise PTLArtifactSourceUnavailable("A canonical PTL artifact identity is required for internal verification.")
+    return (
+        f"{_trusted_frontend_origin()}/verify/internal/artifact/"
+        f"{int(workspace_id)}/{artifact_id}/{int(artifact_version)}"
+    )
 
 
 def _mapping(value: Any) -> Mapping[str, Any]:
@@ -4215,7 +4220,7 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
             verification_ref = _mapping(lineage.get("internal_source_refs")).get("verification_certificate_id")
             if verification_ref is not None:
                 verification_ref = str(verification_ref).strip()
-                verification_uri = _canonical_claim_verification_url(verification_ref)
+                verification_uri = _canonical_claim_verification_url(\n                    verification_ref,\n                    workspace_id=workspace_id,\n                    artifact_id=artifact_id,\n                    artifact_version=artifact_version,\n                )
             metadata = {
                 "source_kind": "CANONICAL_UCS_TVS",
                 "publication_authorized": False,
@@ -4229,9 +4234,14 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
             }
             if verification_ref is None and proof_verification_id is not None:
                 # This is an artifact-only proof, not a TVS claim certificate.
-                # The QR resolves a narrow opaque proof reference, never PDF bytes.
-                verification_ref = str(proof_verification_id)
-                verification_uri = _canonical_artifact_verification_url(proof_verification_id)
+                # The QR resolves the exact PTL artifact through authenticated
+                # workspace access; it never uses the public grant endpoint.
+                verification_ref = str(artifact_id)
+                verification_uri = _canonical_artifact_verification_url(
+                    workspace_id=workspace_id,
+                    artifact_id=artifact_id,
+                    artifact_version=artifact_version,
+                )
                 verification_kind = "REPORT_ARTIFACT"
         elif artifact_type == "ALLOCATOR_DUE_DILIGENCE_REPORT":
             source_assembly_started = perf_counter()
@@ -4246,11 +4256,15 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
                 "public_artifact_proof_enrollment": "AUTOMATIC_ON_SUCCESSFUL_AIV2_REGISTRATION",
                 "public_artifact_proof_reference_id": str(proof_verification_id),
             }
-            # Bind the QR to the exact artifact/version UUID before rendering.
-            # The opaque reference resolves only to the AIV2 proof projection;
-            # it never grants access to the PDF or authorizes publication.
-            verification_ref = str(proof_verification_id)
-            verification_uri = _canonical_artifact_verification_url(proof_verification_id)
+            # Bind the QR to the exact PTL artifact/version before rendering.
+            # Its destination requires authenticated workspace read access and
+            # verifies the exact signed AIV2 record without issuing a public grant.
+            verification_ref = str(artifact_id)
+            verification_uri = _canonical_artifact_verification_url(
+                workspace_id=workspace_id,
+                artifact_id=artifact_id,
+                artifact_version=artifact_version,
+            )
             verification_kind = "REPORT_ARTIFACT"
         elif artifact_type == "INVESTIGATION_REPORT_PROJECTION":
             document, lineage, scope, title = _build_investigation_projection(
