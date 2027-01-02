@@ -111,8 +111,14 @@ def test_resend_webhook_database_routines_use_narrow_secdef_grant_and_no_raw_rec
     assert "GRANT EXECUTE ON FUNCTION public.ttl_notifications_apply_resend_event_v2" in sql
     assert "REVOKE ALL ON FUNCTION public.ttl_notifications_apply_resend_event_v2" in sql
     assert "GRANT SELECT" not in sql
-    assert "recipient_email" not in sql.lower()
-    assert "recipient_sha256 char(64)" in sql
+    event_table = sql.split("CREATE TABLE public.ttl_notification_resend_events_v2", 1)[1].split(");", 1)[0]
+    suppression_table = sql.split("CREATE TABLE public.ttl_notification_email_suppressions_v2", 1)[1].split(");", 1)[0]
+    for persisted_columns in (event_table, suppression_table):
+        assert "recipient_email" not in persisted_columns.lower()
+        assert "to_address" not in persisted_columns.lower()
+        assert " email " not in persisted_columns.lower()
+    assert "recipient_sha256 char(64)" in event_table
+    assert "recipient_sha256 char(64)" in suppression_table
     assert "REVOKE ALL PRIVILEGES ON TABLE public.ttl_notification_resend_events_v2 FROM ttl_app_runtime" in sql
     assert "REVOKE ALL PRIVILEGES ON TABLE public.ttl_notification_email_suppressions_v2 FROM ttl_app_runtime" in sql
 
