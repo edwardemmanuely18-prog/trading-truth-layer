@@ -20,6 +20,7 @@ Provider Connections service, or evidence-acquisition engines.
   hash-pinned interpreter and entrypoint paths, a scrubbed environment,
   bounded queue/concurrency, request deadlines, process cleanup and
   sanitized health counters.
+- An opt-in, authenticated IBKR Bridge loopback IPC client/server binding (LPC-03D), limited to read-only operational summaries.
 - Regression tests and a dedicated Python 3.11 / 3.12 GitHub Actions workflow.
 
 ## Worker trust and isolation boundary
@@ -52,6 +53,34 @@ must therefore be installed from a trusted source and protected against
 untrusted writes. Manifests remain descriptive metadata, not execution
 authorization.
 
+## Authenticated IBKR Bridge IPC (LPC-03D)
+
+The existing IBKR Bridge can publish a local endpoint only after the user
+explicitly enables Local Provider Connector in the Bridge desktop UI and
+restarts the Bridge. The setting is machine-local, disabled by default, and
+is forced off when a connection profile is imported. The shared core does not
+start the Bridge or enable this listener on its own.
+
+The listener binds exclusively to 127.0.0.1. A random 256-bit shared secret is
+provisioned into Windows Credential Manager or macOS Keychain; it is not put
+in the profile, endpoint file, environment, command line or logs. The client
+and Bridge perform mutual HMAC challenge/response authentication with fresh
+nonces, derive a session key using HKDF-SHA256, and encrypt framed messages
+with AES-256-GCM. Endpoint metadata is authenticated, restricted to the current
+user, and protected by single-instance process ownership.
+
+The wire allowlist is limited to health, account-discovery counts and
+acquisition collection counts. Requests carry no caller-selected account IDs
+or arbitrary payloads. The Bridge remains the owner of the TWS/IB Gateway
+session, enrollment, connection credential and canonical Gateway adapter.
+This local IPC is not a general remote-control port and does not add trade,
+order, transfer or withdrawal operations.
+
+`IBKRBridgeRuntimeAdapter` remains the in-process adapter for an existing
+Bridge object. `IBKRLocalIPCRuntimeAdapter` is the separate-process client for
+the opt-in Bridge listener. Neither adapter activates a provider or changes
+the existing Windows Agent's command lifecycle.
+
 ## Credential handling
 
 OSCredentialStore explicitly selects Windows Credential Manager or macOS
@@ -74,7 +103,9 @@ service target and the credential-store abstraction fails closed there.
 
 - Cloud/WebSocket transport, device pairing, provider-enrollment polling or
   server command claiming.
-- A local network listener or remotely reachable IPC endpoint.
+- No remotely reachable listener or general inbound control port. The only
+  network socket added in LPC-03D is an authenticated, opt-in 127.0.0.1 IBKR
+  Bridge endpoint described above.
 - Manifest-driven worker registration, dynamic package loading or automatic
   package installation/update.
 - Cryptographic package signature verification, trusted-key rotation or
@@ -102,19 +133,29 @@ order/execution identifiers and secrets are rejected. Worker success is not
 TTL verification: the adapter always returns `verified=false` until a trusted
 downstream ingestion/verification receipt establishes that state.
 
-The IBKR binding is an in-process adapter over an existing `TTLIBKRBridge`
-object, not an IPC client for a separately running Bridge executable. Its
-public Bridge port serializes operations against the existing poll loop and
-returns connection status, account counts and collection counts only. It does
-not return broker account IDs or provider-native snapshots. The Bridge remains
-the owner of the imported connection profile, OS-backed credential, TWS/
-Gateway session and canonical Gateway adapter.
+The LPC-03C IBKR binding is an in-process adapter over an existing
+`TTLIBKRBridge` object. Its public Bridge port serializes operations against
+the existing poll loop and returns connection status, account counts and
+collection counts only. It does not return broker account IDs or
+provider-native snapshots.
 
-The bindings are opt-in libraries, not production wiring. They do not poll,
-pair, claim commands, create a Provider Connection, auto-launch a bridge, open
-a local listener or enable a provider. Production Agent and Bridge startup
-paths remain unchanged until a separately reviewed host-composition change
-provides trusted launch registration, platform isolation and lifecycle ownership.
+LPC-03D adds a distinct `IBKRLocalIPCRuntimeAdapter` client and an
+`IBKRLocalIPCService` hosted by the existing Bridge process. The Bridge
+listener is published only after the local user explicitly enables the
+machine-local setting and restarts the Bridge. It binds to 127.0.0.1, uses an
+OS-credential-store secret, mutually authenticates the peer, encrypts frames,
+and exposes only health, account-discovery counts and acquisition collection
+counts. It does not accept account-selection payloads or mutating broker
+operations. The Bridge remains the owner of the imported connection profile,
+OS-backed credential, TWS/Gateway session and canonical Gateway adapter.
+
+The bindings remain opt-in and do not replace the Agent's command lifecycle.
+They do not poll, pair, claim commands, create a Provider Connection or
+auto-launch the Bridge. The LPC host does not open the listener. Only the
+existing IBKR Bridge opens its loopback listener after explicit local opt-in.
+No provider is automatically registered or activated. Production Agent
+startup remains unchanged; OS-enforced worker isolation and package-signature
+trust are still required before untrusted provider workers can be enabled.
 
 The current worker process host and runtime adapters are executable primitives
 and test targets; no provider is automatically registered or activated.
