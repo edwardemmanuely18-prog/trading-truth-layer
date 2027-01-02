@@ -1,0 +1,33 @@
+services:
+  - type: worker
+    name: ttl-notifications-dispatcher
+    runtime: python
+    plan: starter
+    region: ohio
+    rootDir: backend
+    buildCommand: bash render_build.sh
+    startCommand: bash scripts/start_notifications_dispatcher.sh
+    autoDeploy: false
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: TTL_DATABASE_SERVICE
+        value: notifications_dispatcher
+      - key: TTL_NOTIFICATIONS_DISPATCHER_ENABLED
+        value: "false"
+      - key: TTL_NOTIFICATIONS_DISPATCHER_ACTIVATE
+        value: "false"
+      - key: TTL_NOTIFICATIONS_DISPATCHER_POLL_SECONDS
+        value: "5"
+      - key: TTL_NOTIFICATIONS_DISPATCHER_LEASE_SECONDS
+        value: "180"
+      - key: TTL_IEAN_INVITATION_DISPATCH_ENABLED
+        value: "false"
+      - key: APP_ENV
+        value: production
+      - key: LOG_LEVEL
+        value: INFO

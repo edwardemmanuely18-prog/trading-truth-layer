@@ -573,6 +573,7 @@ class LocalProviderConnectorHost:
         canonical_engine_resolver: CanonicalEngineResolver,
         agent_request_factories: Mapping[str, AgentRequestFactory] | None = None,
         ibkr_ipc_client: Any | None = None,
+        package_trust_store: Any | None = None,
     ) -> None:
         from ttl_local_provider_connector.runtime.worker_host import WorkerProcessHost
 
@@ -581,7 +582,10 @@ class LocalProviderConnectorHost:
         factories = dict(agent_request_factories or {})
         if set(factories) - set(worker_definitions):
             raise RuntimeIntegrationError("agent_factory_without_worker_definition")
-        self.worker_host = WorkerProcessHost(worker_definitions)
+        self.worker_host = WorkerProcessHost(
+            worker_definitions,
+            package_trust_store=package_trust_store,
+        )
         self.worker_runner = WorkerHostThreadRunner(self.worker_host)
         self.agent_provider_executors: dict[
             str, Callable[[dict[str, Any], Any], dict[str, Any]]
@@ -615,6 +619,7 @@ class LocalProviderConnectorHost:
         agent_request_factories: Mapping[str, AgentRequestFactory] | None = None,
         enable_ibkr_ipc: bool = False,
         endpoint_file: Any | None = None,
+        package_trust_store: Any | None = None,
     ) -> "LocalProviderConnectorHost":
         client = None
         if enable_ibkr_ipc:
@@ -626,6 +631,7 @@ class LocalProviderConnectorHost:
             canonical_engine_resolver=canonical_engine_resolver,
             agent_request_factories=agent_request_factories,
             ibkr_ipc_client=client,
+            package_trust_store=package_trust_store,
         )
 
     def close(self) -> None:

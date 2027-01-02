@@ -36,22 +36,27 @@ over stdin, accepts one correlated response from stdout, drains but never
 retains worker stderr, and terminates the worker on timeout, protocol failure,
 cancellation or host shutdown. Queue and process concurrency are bounded.
 
-**This is process supervision, not a complete OS sandbox.** LPC-03B does not
-yet configure Windows restricted tokens/AppContainer/Job Objects, macOS
-sandbox profiles, filesystem ACLs, network denial or resource quotas enforced
-by the operating system. On POSIX the host starts a new process session and
-terminates that process group; on Windows this slice terminates the direct
-worker process only. Before any untrusted provider code is enabled, a later
-platform host must add OS-enforced containment and descendant-process cleanup.
+**This remains partial worker isolation, not a complete OS security sandbox.**
+LPC-03E adds a Windows Job Object around each worker, assigned before the
+suspended process is resumed. The job applies kill-on-close descendant cleanup,
+a one-process limit, memory limits and a per-process CPU-time limit. It does
+not yet apply a restricted token/AppContainer, filesystem write allowlists or
+network denial. Windows Job Objects provide process-tree/resource containment,
+not a complete security boundary against a same-user process.
 
-The package installer and signature-verification/trust-anchor lifecycle are
-also not implemented. Hash pinning detects changes relative to a trusted
-registration record; it does not establish who produced that record and does
-not eliminate a time-of-check/time-of-use race if an attacker can modify the
-package or executable after verification. Runtime and package directories
-must therefore be installed from a trusted source and protected against
-untrusted writes. Manifests remain descriptive metadata, not execution
-authorization.
+On macOS (and all non-Windows production hosts) worker execution now fails
+closed until a separately signed and provisioned sandbox helper is integrated.
+POSIX process groups remain available only to the test fixture and are not
+treated as production isolation.
+
+LPC-03E also adds Ed25519-signed package verification, an explicit trust-store
+model with active / verify-only / revoked key states, bounded ZIP extraction,
+immutable version directories, atomic activation pointers, rollback validation
+and launch-time re-verification of the signed manifest and every installed
+file. Trust-anchor distribution, signed trust-store updates/rotation, code
+signing, notarized helper packaging and the customer installer/update channel
+are still separate release tasks. Manifests remain descriptive metadata, not
+provider authorization.
 
 ## Authenticated IBKR Bridge IPC (LPC-03D)
 
@@ -108,10 +113,11 @@ service target and the credential-store abstraction fails closed there.
   Bridge endpoint described above.
 - Manifest-driven worker registration, dynamic package loading or automatic
   package installation/update.
-- Cryptographic package signature verification, trusted-key rotation or
-  customer-distributable installers.
-- Windows Job Object/restricted-token/AppContainer enforcement or macOS
-  sandbox-profile enforcement.
+- Provisioning and distribution of the trusted signing-key set, signed
+  trust-store updates/rotation, revocation service and customer-distributable
+  installers.
+- Windows restricted-token/AppContainer, filesystem/network policy or macOS
+  signed sandbox-helper enforcement.
 - Provider adapters, live account access, order entry, transfers, withdrawals,
   database migrations, entitlement changes, provider activation or production
   deployment.
