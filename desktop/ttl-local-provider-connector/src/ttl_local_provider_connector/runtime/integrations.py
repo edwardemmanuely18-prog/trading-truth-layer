@@ -558,6 +558,117 @@ class IBKRLocalIPCRuntimeAdapter:
             close()
 
 
+class AgentProviderExecutorBinding:
+    """Attach LPC executors to the Agent's public dispatch port without owning transport.
+
+    The Agent retains identity, pairing, command claiming, completion, revocation,
+    diagnostics and update ownership. This binding only registers callables and
+    drains their claimed work before the LPC host is closed.
+    """
+
+    def __init__(
+        self,
+        agent_transport: Any,
+        executors: Mapping[str, Callable[[dict[str, Any], Any], dict[str, Any]]],
+        *,
+        drain_timeout_seconds: float = 30.0,
+    ) -> None:
+        register = getattr(agent_transport, "register_provider_executor", None)
+        unregister = getattr(agent_transport, "unregister_provider_executor", None)
+        if not callable(register) or not callable(unregister):
+            raise RuntimeIntegrationError("agent_transport_executor_port_unavailable")
+        if (
+            isinstance(drain_timeout_seconds, bool)
+            or not isinstance(drain_timeout_seconds, (int, float))
+            or not 0.1 <= float(drain_timeout_seconds) <= 180.0
+        ):
+            raise RuntimeIntegrationError("agent_executor_drain_timeout_invalid")
+        normalized: list[tuple[str, Callable[[dict[str, Any], Any], dict[str, Any]]]] = []
+        seen: set[str] = set()
+        for provider_key, executor in executors.items():
+            if not isinstance(provider_key, str):
+                raise RuntimeIntegrationError("agent_executor_provider_key_invalid")
+            key = provider_key.strip().lower()
+            if not key or len(key) > 64 or any(
+                character not in "abcdefghijklmnopqrstuvwxyz0123456789_"
+                for character in key
+            ) or not key[0].isalpha():
+                raise RuntimeIntegrationError("agent_executor_provider_key_invalid")
+            if key in seen:
+                raise RuntimeIntegrationError("agent_executor_provider_duplicate")
+            if not callable(executor):
+                raise RuntimeIntegrationError("agent_executor_not_callable")
+            seen.add(key)
+            normalized.append((key, executor))
+        if not normalized:
+            raise RuntimeIntegrationError("agent_executor_binding_empty")
+        self._transport = agent_transport
+        self._executors = tuple(normalized)
+        self._drain_timeout_seconds = float(drain_timeout_seconds)
+        self._registered: list[
+            tuple[str, Callable[[dict[str, Any], Any], dict[str, Any]]]
+        ] = []
+        self._lock = threading.RLock()
+        self._closed = False
+
+    @property
+    def drained(self) -> bool:
+        with self._lock:
+            return not self._registered
+
+    @property
+    def registered_provider_keys(self) -> tuple[str, ...]:
+        with self._lock:
+            return tuple(key for key, _executor in self._registered)
+
+    def attach(self) -> None:
+        with self._lock:
+            if self._closed:
+                raise RuntimeIntegrationError("agent_executor_binding_closed")
+            if self._registered:
+                raise RuntimeIntegrationError("agent_executor_binding_already_attached")
+            try:
+                for provider_key, executor in self._executors:
+                    self._transport.register_provider_executor(provider_key, executor)
+                    self._registered.append((provider_key, executor))
+            except Exception as exc:
+                try:
+                    self._detach_locked()
+                except RuntimeIntegrationError as rollback_error:
+                    raise RuntimeIntegrationError(
+                        "agent_executor_binding_rollback_incomplete"
+                    ) from rollback_error
+                raise RuntimeIntegrationError(
+                    "agent_executor_binding_attach_failed"
+                ) from exc
+
+    def _detach_locked(self) -> None:
+        while self._registered:
+            provider_key, executor = self._registered[-1]
+            try:
+                detached = self._transport.unregister_provider_executor(
+                    provider_key,
+                    executor,
+                    drain_timeout_seconds=self._drain_timeout_seconds,
+                )
+            except Exception as exc:
+                raise RuntimeIntegrationError(
+                    "agent_executor_binding_drain_failed"
+                ) from exc
+            if detached is not True:
+                raise RuntimeIntegrationError(
+                    "agent_executor_binding_ownership_lost"
+                )
+            self._registered.pop()
+        self._closed = True
+
+    def close(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._detach_locked()
+
+
 class LocalProviderConnectorHost:
     """Own worker processes, Agent executor bindings and optional IBKR IPC client.
 
@@ -591,6 +702,8 @@ class LocalProviderConnectorHost:
             str, Callable[[dict[str, Any], Any], dict[str, Any]]
         ] = {}
         self.ibkr_gateway_adapter: IBKRLocalIPCRuntimeAdapter | None = None
+        self._agent_executor_binding: AgentProviderExecutorBinding | None = None
+        self._lifecycle_lock = threading.RLock()
         self._closed = False
         try:
             for provider_id, request_factory in factories.items():
@@ -609,6 +722,34 @@ class LocalProviderConnectorHost:
         except Exception:
             self.worker_runner.close()
             raise
+
+    def attach_agent_transport(
+        self,
+        agent_transport: Any,
+        *,
+        drain_timeout_seconds: float = 30.0,
+    ) -> AgentProviderExecutorBinding:
+        """Register the host's approved executors in the existing Agent dispatch map."""
+        with self._lifecycle_lock:
+            if self._closed:
+                raise RuntimeIntegrationError("local_provider_connector_host_closed")
+            if self._agent_executor_binding is not None:
+                raise RuntimeIntegrationError("agent_executor_binding_already_attached")
+            binding = AgentProviderExecutorBinding(
+                agent_transport,
+                self.agent_provider_executors,
+                drain_timeout_seconds=drain_timeout_seconds,
+            )
+            # Keep the reference before attaching so partial rollback timeouts
+            # remain retryable and cannot be followed by premature host close.
+            self._agent_executor_binding = binding
+            try:
+                binding.attach()
+            except Exception:
+                if binding.drained:
+                    self._agent_executor_binding = None
+                raise
+            return binding
 
     @classmethod
     def from_os_credentials(
@@ -635,14 +776,20 @@ class LocalProviderConnectorHost:
         )
 
     def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        try:
-            self.worker_runner.close()
-        finally:
-            if self.ibkr_gateway_adapter is not None:
-                self.ibkr_gateway_adapter.close()
+        with self._lifecycle_lock:
+            if self._closed:
+                return
+            # Do not stop the worker loop while the Agent may still be executing
+            # a claimed provider command through one of these executor callables.
+            if self._agent_executor_binding is not None:
+                self._agent_executor_binding.close()
+                self._agent_executor_binding = None
+            try:
+                self.worker_runner.close()
+            finally:
+                if self.ibkr_gateway_adapter is not None:
+                    self.ibkr_gateway_adapter.close()
+            self._closed = True
 
     def __enter__(self) -> "LocalProviderConnectorHost":
         return self
