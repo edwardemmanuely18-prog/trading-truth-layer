@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import DesktopAgentConnectionBindingStep from "@/components/provider-connections/DesktopAgentConnectionBindingStep";
 import {
   createDesktopConnection,
   downloadDesktopBridge,
@@ -301,6 +302,12 @@ export default function MT5EnrollmentDesktopPanel({
           <p className="mt-3 break-all font-mono text-[9px] text-slate-400">Connection ID: {created.id}</p>
         </div>
       )}
+
+      <DesktopAgentConnectionBindingStep
+        workspaceId={workspaceId}
+        provider="MetaTrader 5"
+        connectionId={created?.id ?? null}
+      />
 
       <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
         <h3 className="text-sm font-semibold text-slate-950">Install and pair the MT5 Expert Advisor</h3>

@@ -1,5 +1,32 @@
 # TTL Windows Agent — Implementation Stages
 
+## Batch 03 — Desktop Provider Pack
+
+### Implemented in this increment
+
+- [x] Created a NinjaTrader 8 AddOn source project under `desktop/ninjatrader-addon/TTLProviderAddOn.cs`. It binds only to `127.0.0.1:17843`, uses authenticated GET-only requests, enforces bounded request/response sizes, and provides read-only account, snapshot, position, order and current-session execution views.
+- [x] Added explicit unsupported responses for historical history and derived performance/analysis. No order-entry, cancel, account-connection, transfer or withdrawal route is implemented.
+- [x] Added an Agent-owned, per-Windows-user local AddOn key. The Agent generates it once and stores only a DPAPI CurrentUser-protected envelope with domain-separated optional entropy. The key is never included in Agent cloud inventory or replaced with the Agent's cloud bearer token.
+- [x] The existing NinjaTrader Agent discovery probe sends that key only in the loopback Authorization header and fails closed if protected key loading fails.
+- [x] Updated the existing NinjaTrader bridge and adapter to fail closed when an explicitly selected account ID/name is unavailable; they no longer silently substitute another connected account.
+- [x] Added credential-store, authenticated-probe and NinjaTrader account-scope regression tests. The Windows Agent CI workflow now includes the focused backend account-scope tests.
+
+### Remaining implementation and acceptance gates
+
+- [ ] Import and compile the AddOn in the supported NinjaTrader 8 NinjaScript Editor on Windows.
+- [ ] Verify the selected NinjaTrader release exposes every referenced AccountItem and connection property; unsupported optional account values must remain null, not fabricated.
+- [ ] Verify authenticated health/account/snapshot/position/order/execution requests with a real NinjaTrader process and one or more broker connections.
+- [ ] Define and validate the approved handoff from the workstation-local DPAPI AddOn key to the engine bridge runtime. The local key must not be copied into Agent inventory, browser state or cloud telemetry; the engine's existing Provider Connection credential reference remains a separate boundary until that handoff is implemented.
+- [ ] Validate account isolation for explicit account ID/name, missing account, reconnect, platform restart and revoked local key.
+- [ ] Verify AddOn shutdown closes the listener and port conflicts fail closed with a customer-visible diagnostic.
+- [ ] Build/package the AddOn through the supported NinjaTrader installation path and document upgrade/removal behavior.
+- [ ] Complete MT4 and MT5 shared connector integration checks against the existing bridge contracts; do not replace either implementation.
+- [ ] Complete cTrader compatibility acceptance against the existing TTL-managed Spotware OAuth boundary; do not add a second OAuth or credential lifecycle.
+- [ ] Keep NinjaTrader read-only. Historical history, derived trade performance, order entry and mutating operations remain outside this increment.
+- [ ] Run the Agent OS/Python matrix, backend account contract tests and a manual Windows NinjaTrader acceptance pass before closing Batch 03.
+
+The source file is an implementation candidate until it has been imported, compiled and exercised in NinjaTrader itself. CI for the Python Agent/backend contracts cannot substitute for that vendor-runtime validation.
+
 ## Stage 1 — Discovery foundation
 
 - [x] Standalone additive package boundary.
@@ -74,8 +101,8 @@
 
 ### Remaining provider acceptance and integration work
 
-- [ ] MT4: provision its existing per-connection bridge after canonical Provider Connection creation, then verify pairing with a live terminal.
-- [ ] MT5: run live Windows acceptance with multiple existing terminals, confirm process-to-terminal association and account metadata, then bind a selected account through Stage 5.
+- [ ] MT4: complete live Windows acceptance of existing per-connection bridge provisioning and pairing with the intended authenticated terminal. The canonical Provider Connection setup now offers the Stage 5 Agent/install/account binding step.
+- [ ] MT5: run live Windows acceptance with multiple existing terminals; confirm process-to-terminal association, account metadata, and that the Stage 5 Agent/install/account binding selects only the intended terminal/account. The Stage 5 setup and route-binding implementation is complete; this live isolation validation is not.
 - [ ] cTrader: validate an actual TTL-managed Spotware OAuth identity and explicit permitted account selection.
 - [ ] MotiveWave: validate the paired local bridge against a real terminal and configured connection-scoped pairing token.
 - [ ] MultiCharts: validate the local bridge handshake/account response with a real terminal and native account(s).
@@ -89,11 +116,26 @@
 
 ## Stage 5 — TTL connection lifecycle integration
 
-- [ ] Explicit customer selection of discovered terminal/account.
-- [ ] Existing Provider Connections service remains authoritative for connection creation.
-- [ ] Existing engine adapters remain authoritative for connect/verify/acquire.
-- [ ] Existing UEA remains authoritative for canonical evidence handling.
-- [ ] Existing PSC remains authoritative for source context, scope, binding and provenance.
+### Implemented for MT4 and MT5 setup
+
+- [x] Explicit customer selection of an approved Windows Agent, exact provider installation and (when reported) account from the latest inventory snapshot.
+- [x] Bind the selected Agent, installation and account to the canonical Provider Source Context from the existing MT4/MT5 setup lifecycle, using the inventory digest and existing desktop-agent-binding API.
+- [x] Inspect any existing binding before replacement and require explicit operator confirmation; failed binding leaves the created Provider Connection intact and retryable.
+
+### Canonical lifecycle boundaries
+
+- [x] Existing Provider Connections service remains authoritative for connection creation.
+- [x] Existing engine adapters remain authoritative for connect/verify/acquire.
+- [x] Existing UEA remains authoritative for canonical evidence handling.
+- [x] Existing PSC remains authoritative for source context, scope, binding and provenance.
+
+### Remaining Stage 5 coverage
+
+- [x] Keep cTrader on its existing Spotware OAuth and explicit permitted-account selection lifecycle; it does not require a local Windows Agent account binding.
+- [ ] For MotiveWave, MultiCharts, NinjaTrader, Quantower and Sierra Chart, add the provider-specific canonical create/provision/handshake steps before mounting the shared Agent selection/binding step. Keep each existing TTL bridge, AddOn, API-key or DTC authentication boundary authoritative.
+- [ ] For TradeStation and Trading Technologies, preserve the existing server-side OAuth credential-reference and SDK credential boundaries. Add workstation binding only where it contributes actual terminal/install provenance; never collect or copy OAuth or SDK secrets into Agent inventory or PSC authorization.
+- [x] Add route-handler regression coverage for the connection-create → Agent-binding → safe detail-projection flow and replacement conflict path; the Provider Connections regression command executes this file explicitly.
+- [ ] Complete live Windows acceptance, reconnect/revocation, multi-installation/account isolation and provider-specific evidence-scope validation before enabling any provider for customers.
 
 ## Stage 6 — Validation and release
 

@@ -82,6 +82,9 @@ from app.services.provider_connections.ctrader_oauth_authorization import (
 from app.services.provider_connections.ctrader_enrollment import (
     ctrader_enrollment_adapter,
 )
+from app.services.provider_connections.native_connector_enrollment import (
+    native_connector_enrollment_adapter,
+)
 from app.services.provider_connections.ctrader_token_lifecycle import (
     CTraderTokenLifecycleError,
     CTraderReauthorizationRequired,
@@ -157,6 +160,14 @@ class ProviderEnrollmentAccountSelectionRequest(BaseModel):
     snapshot_id: str = Field(min_length=36, max_length=36)
     revision: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
     account_ref: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
+
+
+class NativeConnectorSyncIngestionRequest(BaseModel):
+    """Workspace-authorized ingestion pointer to a completed connector command."""
+
+    enrollment_id: str = Field(min_length=36, max_length=36)
+    connector_id: str = Field(min_length=36, max_length=36)
+    command_id: str = Field(min_length=36, max_length=36)
 
 
 class ProviderEnrollmentCreateRequest(BaseModel):
@@ -1198,25 +1209,46 @@ def finalize_ctrader_enrollment(
             engine_key="desktop_trading",
             provider_code=provider_key,
         )
-        if provider_key != "ctrader":
-            raise HTTPException(
-                status_code=404,
-                detail={
-                    "code": "provider_not_in_live_release",
-                    "message": "Only cTrader enrollment finalization is included in the current production release.",
-                },
+        if provider_key == "ctrader":
+            # Preserve the existing cTrader OAuth-specific authorization gate.
+            _require_ctrader_enrollment_context(
+                db,
+                workspace_id=workspace_id,
+                enrollment_id=enrollment_id,
             )
-        _require_ctrader_enrollment_context(
-            db,
-            workspace_id=workspace_id,
-            enrollment_id=enrollment_id,
-        )
-        result = ctrader_enrollment_adapter.finalize(
-            db,
-            workspace_id=int(workspace_id),
-            enrollment_id=str(enrollment_id),
-            user_id=int(current_user.id),
-        )
+            result = ctrader_enrollment_adapter.finalize(
+                db,
+                workspace_id=int(workspace_id),
+                enrollment_id=str(enrollment_id),
+                user_id=int(current_user.id),
+            )
+        else:
+            descriptor = next(
+                (
+                    item for item in provider_catalog()
+                    if str(item.get("provider_key") or "").strip().lower() == provider_key
+                ),
+                {},
+            )
+            if (
+                descriptor.get("authorization_method") != "native_connector"
+                or descriptor.get("connector_required") is not True
+            ):
+                raise HTTPException(
+                    status_code=404,
+                    detail={
+                        "code": "provider_not_in_live_release",
+                        "message": "This provider does not use the native desktop connector finalization flow.",
+                    },
+                )
+            # Native local connectors use the shared opaque-account binding
+            # adapter; provider availability remains controlled by the catalog.
+            result = native_connector_enrollment_adapter.finalize(
+                db,
+                workspace_id=int(workspace_id),
+                enrollment_id=str(enrollment_id),
+                user_id=int(current_user.id),
+            )
         db.commit()
         return result
     except ProviderEnrollmentError as exc:
@@ -1226,6 +1258,22 @@ def finalize_ctrader_enrollment(
         db.rollback()
         raise HTTPException(status_code=403, detail=str(exc)) from None
 
+
+
+def _project_desktop_agent_binding(
+    detail: dict[str, Any],
+    psc_binding: Any,
+) -> dict[str, Any]:
+    """Expose only the privacy-minimized Agent binding from active PSC authorization."""
+    projected = dict(detail)
+    projected["desktop_agent_binding"] = None
+    if isinstance(psc_binding, dict):
+        authorization = psc_binding.get("authorization")
+        if isinstance(authorization, dict):
+            binding = authorization.get("desktop_agent_binding")
+            if isinstance(binding, dict):
+                projected["desktop_agent_binding"] = dict(binding)
+    return projected
 
 
 # ============================================================================
@@ -1268,7 +1316,7 @@ def get_connection(
             provider_connection_id=str(connection_id),
             db_session=db,
         )
-        return detail
+        return _project_desktop_agent_binding(detail, psc_binding)
 
     except KeyError as exc:
         raise HTTPException(
@@ -2142,6 +2190,7 @@ def _provider_sync_http_exception(exc: BaseException) -> HTTPException:
 def synchronize_connection(
     workspace_id: int,
     connection_id: str,
+    native_ingestion: NativeConnectorSyncIngestionRequest | None = Body(default=None),
     service: ProviderConnectionsService = Depends(
         get_provider_connections_service,
     ),
@@ -2178,13 +2227,34 @@ def synchronize_connection(
 
     configuration = dict(getattr(persisted_connection, "configuration", {}) or {})
     if isinstance(configuration.get("native_connector_enrollment"), dict):
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "code": "native_connector_runtime_not_in_live_release",
-                "message": "Native connector synchronization is not included in the current production release. Existing connection records are preserved.",
-            },
-        )
+        if native_ingestion is None:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "native_connector_ingestion_reference_required",
+                    "message": "Native connector synchronization requires the completed enrollment, connector and command references.",
+                },
+            )
+        try:
+            if entitlements_v2_enabled():
+                _ensure_connection_engine(db, workspace_id, service, connection_id)
+            ingestion = native_connector_enrollment_adapter.ingest_completed_sync_command(
+                db,
+                workspace_id=int(workspace_id),
+                enrollment_id=native_ingestion.enrollment_id,
+                connector_id=native_ingestion.connector_id,
+                command_id=native_ingestion.command_id,
+                provider_connection_id=str(connection_id),
+                user_id=int(current_user.id),
+            )
+            db.commit()
+            return ingestion
+        except ProviderEnrollmentError as exc:
+            db.rollback()
+            raise _provider_enrollment_error(exc) from None
+        except EntitlementError as exc:
+            db.rollback()
+            raise HTTPException(status_code=403, detail=str(exc)) from None
     connection_context = service.get_connection(
         workspace_id=int(workspace_id),
         connection_id=str(connection_id),

@@ -25,6 +25,17 @@ import psutil
 from .catalogue import DESKTOP_PROVIDER_SPECS
 from .models import RunningProcess
 
+
+def _load_ninjatrader_bridge_api_key() -> str:
+    """Load the local AddOn key without exposing it through Agent/cloud state."""
+    import os
+    if os.name != "nt":
+        raise RuntimeError("ninjatrader_bridge_windows_only")
+    from .paths import AgentPaths
+    from .provider_bridge_credentials import NinjaTraderBridgeCredentialStore
+    paths = AgentPaths.from_environment()
+    return NinjaTraderBridgeCredentialStore(paths).get_or_create()
+
 _MT5_LOCAL_SESSION_DISCOVERY_ENABLED = False
 
 
@@ -457,12 +468,20 @@ def _probe_multicharts() -> ProviderProbeResult:
 
 def _probe_ninjatrader() -> ProviderProbeResult:
     base = "http://127.0.0.1:17843"
-    health = _http_json(f"{base}/health")
+    try:
+        api_key = _load_ninjatrader_bridge_api_key()
+    except Exception:
+        return ProviderProbeResult(
+            "local_bridge_key_unavailable",
+            "ninjatrader_local_bridge_key_unavailable",
+        )
+    headers = {"Authorization": f"Bearer {api_key}"}
+    health = _http_json(f"{base}/health", headers=headers)
     if health.status_code in {401, 403}:
         return ProviderProbeResult("local_bridge_auth_required", "ninjatrader_addon_authentication_required")
     if not isinstance(health.payload, dict) or health.payload.get("ok") is not True:
         return _http_auth_or_unavailable(health)
-    accounts_response = _http_json(f"{base}/accounts")
+    accounts_response = _http_json(f"{base}/accounts", headers=headers)
     if accounts_response.status_code in {401, 403}:
         return ProviderProbeResult("local_bridge_auth_required", "ninjatrader_account_endpoint_authentication_required")
     if not isinstance(accounts_response.payload, list):

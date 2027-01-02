@@ -30,6 +30,11 @@ class AgentPaths:
     def lock_file(self) -> Path:
         return self.root / "agent.lock"
 
+    @property
+    def ninjatrader_bridge_key_file(self) -> Path:
+        """DPAPI-protected, per-user key shared with the local NinjaTrader AddOn."""
+        return self.root / "ninjatrader-bridge-key.dpapi.json"
+
     def provider_connector_identity_file(self, enrollment_id: str) -> Path:
         """Return an enrollment-specific identity path without accepting path fragments."""
         import uuid

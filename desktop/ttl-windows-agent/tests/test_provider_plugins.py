@@ -242,19 +242,44 @@ def test_multicharts_requires_correlated_handshake_and_heartbeat(monkeypatch):
 
 
 def test_ninjatrader_requires_addon_health_before_accounts(monkeypatch):
-    calls: list[str] = []
+    calls: list[tuple[str, dict]] = []
+    api_key = "A" * 43
 
-    def fake_http(url: str, **_kwargs):
-        calls.append(url)
+    def fake_http(url: str, **kwargs):
+        calls.append((url, kwargs.get("headers", {})))
         if url.endswith("/health"):
             return plugins._HttpResult(200, {"ok": True, "runtime_ready": True})
         return plugins._HttpResult(200, [{"account_id": "987654321", "account_name": "Primary", "connection_status": "connected"}])
 
+    monkeypatch.setattr(plugins, "_load_ninjatrader_bridge_api_key", lambda: api_key)
     monkeypatch.setattr(plugins, "_http_json", fake_http)
     result = plugins._probe_ninjatrader()
     assert result.status == "local_bridge_healthy"
-    assert calls == ["http://127.0.0.1:17843/health", "http://127.0.0.1:17843/accounts"]
+    assert [item[0] for item in calls] == [
+        "http://127.0.0.1:17843/health",
+        "http://127.0.0.1:17843/accounts",
+    ]
+    assert all(item[1] == {"Authorization": f"Bearer {api_key}"} for item in calls)
     assert result.accounts[0].account_label == "Account ••••4321"
+
+
+def test_ninjatrader_does_not_probe_without_dpapi_key(monkeypatch):
+    monkeypatch.setattr(
+        plugins,
+        "_load_ninjatrader_bridge_api_key",
+        lambda: (_ for _ in ()).throw(RuntimeError("credential unavailable")),
+    )
+    monkeypatch.setattr(
+        plugins,
+        "_http_json",
+        lambda *_args, **_kwargs: pytest.fail("HTTP must not be called without the local key"),
+    )
+
+    result = plugins._probe_ninjatrader()
+
+    assert result.status == "local_bridge_key_unavailable"
+    assert result.reason_code == "ninjatrader_local_bridge_key_unavailable"
+    assert result.accounts == ()
 
 
 def test_quantower_requires_health_before_snapshot_and_masks_accounts(monkeypatch):

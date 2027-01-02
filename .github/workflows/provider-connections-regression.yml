@@ -246,6 +246,7 @@ jobs:
             tests/test_evidence_acquisition_overview_contract.py \
             tests/provider_connections/test_provider_enrollment_v2.py \
             tests/provider_connections/test_desktop_agent_binding.py \
+            tests/provider_connections/test_desktop_agent_binding_route.py \
             tests/ttl_windows_agent_v1/test_mt5_certification_gate.py \
             tests/gateway_engine/test_provider_runtime_parity.py \
             tests/universal_evidence_adapter/test_workspace_scoped_deduplicator.py \
@@ -307,6 +308,7 @@ jobs:
             src/lib/providerRuntimeCapability.ts \
             src/components/provider-connections/MT4EnrollmentDesktopPanel.tsx \
             src/components/provider-connections/MT5EnrollmentDesktopPanel.tsx \
+            src/components/provider-connections/DesktopAgentConnectionBindingStep.tsx \
             src/components/provider-connections/forms/desktop_engine/providers/TradeStationForm.tsx
 
       - name: Verify canonical provider identity mirror

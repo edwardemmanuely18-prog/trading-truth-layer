@@ -464,9 +464,9 @@ class AgentTransportClient:
                     if str(heartbeat.get("connector_id") or "") != str(paired_identity.connector_id):
                         raise AgentTransportError("Provider connector heartbeat identity did not match the paired enrollment.")
 
-                    # MT5 is the only provider with a bounded native executor
-                    # wired in this release. Other providers remain paired and
-                    # heartbeat-only; never claim their queued work.
+                    # Provider commands are claimed only for providers with
+                    # an explicitly registered bounded executor. Pairing and
+                    # heartbeat alone never authorize local provider operations.
                 await self._process_provider_connector_commands(
                     enrollment_id=enrollment_id,
                     provider_key=provider_key,

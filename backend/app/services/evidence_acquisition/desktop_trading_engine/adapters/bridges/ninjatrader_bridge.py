@@ -69,10 +69,11 @@ class NinjaTraderBridge:
 
     def account(self) -> Optional[Dict[str, Any]]:
         accounts = self.accounts()
+        # An explicit account selection is authoritative. Never silently fall
+        # back to another account when the configured identity is unavailable.
         if self.account_id or self.account_name:
             selected = self._select_accounts(accounts)
-            if selected:
-                return dict(selected[0])
+            return dict(selected[0]) if selected else None
         connected = [a for a in accounts if str(a.get("connection_status", "")).strip().lower() == "connected"]
         external = [a for a in connected if str(a.get("provider", "")).strip().lower() not in {"simulator", "playback"}]
         if external: return dict(external[0])
@@ -164,6 +165,8 @@ class NinjaTraderBridge:
             if self.account_id and str(a.get("account_id"))!=str(self.account_id): continue
             if self.account_name and str(a.get("account_name","")).lower()!=self.account_name.lower(): continue
             selected.append(item)
+        if self.account_id or self.account_name:
+            return selected
         return selected or snapshot
 
     def deals(self)->Dict[str,Any]:

@@ -125,6 +125,9 @@ class NinjaTraderAdapter(BaseDesktopAdapter):
             for item in accounts:
                 if str(item.get("account_id")) == str(configured_id):
                     return dict(item)
+            # Explicit account identity is authoritative. Never substitute a
+            # different connected account when the requested account is absent.
+            return None
 
         if configured_name:
             for item in accounts:
@@ -133,6 +136,7 @@ class NinjaTraderAdapter(BaseDesktopAdapter):
                     == str(configured_name).strip().lower()
                 ):
                     return dict(item)
+            return None
 
         connected = [
             item
@@ -597,9 +601,13 @@ class NinjaTraderAdapter(BaseDesktopAdapter):
             normalized.setdefault("metadata", {})
             normalized["metadata"].update(
                 {
-                    "bridge_account_count": diagnostics.get("accounts")
-                    and len(diagnostics.get("accounts", []))
-                    or 0,
+                    "bridge_account_count": (
+                        diagnostics.get("account_count")
+                        if isinstance(diagnostics.get("account_count"), int)
+                        else len(diagnostics.get("accounts", []))
+                        if isinstance(diagnostics.get("accounts"), list)
+                        else 0
+                    ),
                     "bridge_runtime_ready": diagnostics.get("runtime_ready"),
                     "bridge_port": diagnostics.get("port"),
                     "bridge_version": diagnostics.get("bridge_version"),
