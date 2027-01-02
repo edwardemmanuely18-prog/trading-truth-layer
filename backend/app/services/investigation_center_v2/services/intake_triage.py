@@ -196,13 +196,19 @@ class IntakeTriageService:
 
         normalized["iec_source_context"] = {}
         if source_context_selection:
-            if resolution_status != "RESOLVED" or resolved_subject.get("type") != "INSTITUTION":
+            if resolution_status != "RESOLVED":
                 raise ValueError(
-                    "IEC source context can only be attached to an Institution primary subject that has been canonically resolved."
+                    "IEC source context can only be attached after the primary subject has been canonically resolved."
                 )
-            if str(resolved_subject.get("id")) != str(source_context_selection["institutional_profile_id"]):
+            primary_subject_type = str(resolved_subject.get("type") or "").upper()
+            if primary_subject_type == "INSTITUTION":
+                if str(resolved_subject.get("id")) != str(source_context_selection["institutional_profile_id"]):
+                    raise ValueError(
+                        "The IEC source-context profile must be the same canonical institutional profile selected as the primary subject."
+                    )
+            elif primary_subject_type != "ACCOUNT":
                 raise ValueError(
-                    "The IEC source-context profile must be the same canonical institutional profile selected as the primary subject."
+                    "IEC source context is supported for Institution and Account primary subjects only."
                 )
             normalized["iec_source_context"] = self.intakes.resolve_iec_source_context(
                 workspace_id=workspace_id,
