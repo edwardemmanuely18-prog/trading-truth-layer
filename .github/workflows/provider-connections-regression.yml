@@ -76,6 +76,11 @@ on:
       - "backend/app/assets/bridges/mt4/**"
       - "backend/sql/mt4_connection_bridge_authentication/**"
       - "backend/app/services/evidence_acquisition/desktop_trading_engine/**"
+      - "backend/tests/test_claim_lifecycle_gate_all_claim_types.py"
+      - "backend/tests/test_evidence_eligibility_temporal_paths_v2.py"
+      - "backend/app/services/claim_operations_v2/evidence_taxonomy.py"
+      - "backend/app/services/claim_operations_v2/evidence_eligibility.py"
+      - "backend/app/services/universal_evidence_adapter/synchronization/provenance_builder.py"
       - "backend/app/api/routes/ttl_windows_agent_v1.py"
       - "backend/app/services/authorization_v2/route_policy_inventory.json"
       - "backend/tests/ttl_windows_agent_v1/**"
@@ -97,6 +102,11 @@ on:
       - "backend/app/core/config.py"
       - "backend/app/api/routes/provider_connections.py"
       - "backend/app/services/evidence_acquisition/**"
+      - "backend/tests/test_claim_lifecycle_gate_all_claim_types.py"
+      - "backend/tests/test_evidence_eligibility_temporal_paths_v2.py"
+      - "backend/app/services/claim_operations_v2/evidence_taxonomy.py"
+      - "backend/app/services/claim_operations_v2/evidence_eligibility.py"
+      - "backend/app/services/universal_evidence_adapter/synchronization/provenance_builder.py"
       - "backend/app/api/routes/evidence_acquisition.py"
       - "backend/app/services/universal_evidence_adapter/synchronization/synchronizer.py"
       - "backend/tests/universal_evidence_adapter/test_workspace_scoped_deduplicator.py"
@@ -200,6 +210,9 @@ jobs:
             tests/provider_connections/test_ctrader_hosted_runtime_compatibility.py \
             tests/provider_connections/test_ctrader_token_lifecycle.py \
             tests/provider_connections/test_ctrader_desktop_pipeline.py \
+            tests/test_evidence_eligibility_temporal_paths_v2.py \
+            tests/test_ptl_account_scope_evidence_eligibility.py \
+            tests/test_claim_lifecycle_gate_all_claim_types.py \
             tests/provider_connections/test_credential_references.py \
             tests/provider_connections/test_provider_credential_rotation_persistence.py \
             tests/provider_connections/test_mt4_persistent_bridge.py \

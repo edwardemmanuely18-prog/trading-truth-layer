@@ -122,6 +122,98 @@ SEMANTIC_COLLECTION_ALIASES: dict[str, str] = {
 }
 
 
+# Explicit aliases for server-canonical payloads. This is deliberately
+# type-bounded: Claim Operations may read semantic facts from the canonical
+# acquisition subcontracts without recursively trusting arbitrary raw source
+# payloads or using those values to approve source-native mappings.
+CANONICAL_PAYLOAD_FIELD_ALIASES: dict[str, dict[str, tuple[tuple[str, ...], ...]]] = {
+    "DEAL": {
+        "price": (
+            ("execution", "entry_price"),
+            ("execution", "execution_price"),
+            ("metadata", "price"),
+            ("metadata", "entry_price"),
+            ("metadata", "execution_price"),
+        ),
+        "deal_time": (
+            ("timing", "executed_at"),
+            ("timing", "deal_time"),
+            ("metadata", "deal_time"),
+            ("metadata", "executed_at"),
+            ("metadata", "timestamp"),
+        ),
+        "deal_id": (
+            ("execution", "deal_id"),
+            ("identity", "original_deal_id"),
+            ("metadata", "deal_id"),
+        ),
+        "order_id": (
+            ("execution", "order_id"),
+            ("identity", "original_order_id"),
+            ("metadata", "order_id"),
+        ),
+        "position_id": (
+            ("execution", "position_id"),
+            ("identity", "original_position_id"),
+            ("metadata", "position_id"),
+        ),
+        "quantity": (
+            ("execution", "volume"),
+            ("metadata", "quantity"),
+            ("metadata", "volume"),
+        ),
+        "side": (
+            ("execution", "side"),
+            ("metadata", "side"),
+        ),
+        "symbol": (
+            ("instrument", "symbol"),
+            ("metadata", "symbol"),
+        ),
+    },
+    "ORDER": {
+        "order_id": (
+            ("identity", "original_order_id"),
+            ("order", "order_id"),
+            ("metadata", "order_id"),
+        ),
+        "client_order_id": (
+            ("order", "client_order_id"),
+            ("metadata", "client_order_id"),
+        ),
+        "quantity": (
+            ("order", "quantity"),
+            ("order", "volume"),
+            ("metadata", "quantity"),
+        ),
+        "filled_quantity": (
+            ("order", "filled_quantity"),
+            ("metadata", "filled_quantity"),
+        ),
+        "remaining_quantity": (
+            ("order", "remaining_quantity"),
+            ("metadata", "remaining_quantity"),
+        ),
+        "created_at": (
+            ("timing", "created_at"),
+            ("metadata", "created_at"),
+        ),
+        "updated_at": (
+            ("timing", "modified_at"),
+            ("metadata", "updated_at"),
+        ),
+        "symbol": (
+            ("instrument", "symbol"),
+            ("metadata", "symbol"),
+        ),
+        "side": (
+            ("order", "side"),
+            ("metadata", "side"),
+        ),
+    },
+}
+
+
 EVIDENCE_FIELD_CONTRACTS: dict[str, tuple[tuple[str, tuple[str,...]],...]] = {
     'TRADE': (
         ('Identity', ('trade_id', 'broker_trade_id', 'trade_reference', 'parent_trade_id')),
@@ -2752,6 +2844,13 @@ class ClaimEvidenceEligibilityResolver:
     @classmethod
     def _field_state(cls, obj: Any, field_name: str) -> str:
         """Classify field availability without turning absence into a false value."""
+        # Canonical semantic payloads can correct old completeness diagnostics
+        # that were computed against narrower raw paths. Canonical values win;
+        # legacy warnings remain only when the named canonical field is absent.
+        semantic_found, semantic_value = cls._canonical_semantic_field(obj, field_name)
+        if semantic_found and semantic_value is not None:
+            return "PRESENT"
+
         assessment = cls._first_value(obj, "evidence_completeness")
         if isinstance(assessment, Mapping):
             for container_name in ("field_states", "states", "fields"):
@@ -2813,7 +2912,8 @@ class ClaimEvidenceEligibilityResolver:
                 return True
             if container is not None and not isinstance(container, Mapping) and hasattr(container, field_name):
                 return True
-        return False
+        semantic_found, _ = cls._canonical_semantic_field(obj, field_name)
+        return semantic_found
 
     @classmethod
     def _declared_missing_fields(cls, obj: Any) -> tuple[str, ...]:
@@ -2824,7 +2924,12 @@ class ClaimEvidenceEligibilityResolver:
         for key in ("missing_required_fields", "missing_conditional_fields"):
             raw = assessment.get(key)
             if isinstance(raw, (list, tuple, set)):
-                values.extend(str(value) for value in raw)
+                for value in raw:
+                    field_name = str(value)
+                    semantic_found, semantic_value = cls._canonical_semantic_field(obj, field_name)
+                    if semantic_found and semantic_value is not None:
+                        continue
+                    values.append(field_name)
         return tuple(dict.fromkeys(values))
 
     @classmethod
@@ -3436,6 +3541,14 @@ class ClaimEvidenceEligibilityResolver:
             if value is not None:
                 return value
 
+        # Resolve named semantic fields from the server-canonical payload
+        # using the bounded evidence-type aliases above. This is field access
+        # only; source-native mapping approval remains a separate server policy.
+        if len(names) == 1:
+            semantic_found, semantic_value = cls._canonical_semantic_field(obj, names[0])
+            if semantic_found and semantic_value is not None:
+                return semantic_value
+
         # Inspect direct Registry metadata and the server-normalized canonical
         # acquisition wrapper before considering generic/source payloads. This
         # makes connection identity, source environment, and canonical event
@@ -3519,6 +3632,49 @@ class ClaimEvidenceEligibilityResolver:
                     if value is not None:
                         return value
         return None
+
+    @classmethod
+    def _canonical_semantic_field(cls, obj: Any, field_name: str) -> tuple[bool, Any]:
+        """Resolve one explicitly declared semantic alias from canonical data."""
+        if not field_name:
+            return False, None
+        raw_type = cls._field(obj, "evidence_type")
+        if raw_type is None:
+            raw_type = cls._field(obj, "type", cls._field(obj, "kind"))
+        evidence_type = cls._normalize_token(raw_type)
+        field_paths = CANONICAL_PAYLOAD_FIELD_ALIASES.get(evidence_type, {}).get(field_name, ())
+        if not field_paths:
+            return False, None
+
+        roots: list[Mapping[str, Any]] = []
+        canonical_payload = cls._field(obj, "canonical_payload")
+        if isinstance(canonical_payload, Mapping):
+            roots.append(canonical_payload)
+
+        metadata = cls._field(obj, "metadata")
+        if isinstance(metadata, Mapping):
+            wrapped = metadata.get("__ttl_canonical_payload")
+            if isinstance(wrapped, Mapping):
+                roots.append(wrapped)
+
+        provenance_payload = cls._field(obj, "provenance_payload")
+        if isinstance(provenance_payload, Mapping):
+            wrapped = provenance_payload.get("canonical_payload")
+            if isinstance(wrapped, Mapping):
+                roots.append(wrapped)
+
+        for root in roots:
+            for path in field_paths:
+                current: Any = root
+                found = True
+                for segment in path:
+                    if not isinstance(current, Mapping) or segment not in current:
+                        found = False
+                        break
+                    current = current[segment]
+                if found:
+                    return True, current
+        return False, None
 
     @staticmethod
     def _field(obj: Any, name: str, default: Any = None) -> Any:

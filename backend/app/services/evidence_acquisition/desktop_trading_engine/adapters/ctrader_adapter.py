@@ -9,7 +9,7 @@ cTrader Desktop Adapter
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any, Dict, Iterable
+from typing import Any, Dict, Iterable, Mapping
 import importlib.metadata
 import logging
 import threading
@@ -222,6 +222,17 @@ class _CTraderOpenApiClient:
         self._spot_lock = threading.RLock()
         self._position_unrealized_pnl: dict[int, dict[str, float | None]] = {}
         self._position_pnl_lock = threading.RLock()
+        # Historical order rows are also emitted as canonical ORDER evidence.
+        # Cache one provider query per acquisition cycle so orders() and
+        # history() consume the same source response without duplicate calls.
+        self._history_orders_cache: list[Any] | None = None
+        self._history_query_bounds_cache: dict[str, Any] | None = None
+        self._history_deals_cache: list[Any] | None = None
+        self._history_deal_query_bounds_cache: dict[str, Any] | None = None
+        self._historical_request_lock = threading.RLock()
+        self._last_historical_request_monotonic: float | None = None
+        self._historical_request_min_interval_seconds = 0.205
+        self._historical_query_max_windows = 256
         self._version = self._sdk_version()
 
     @staticmethod
@@ -1327,48 +1338,225 @@ class _CTraderOpenApiClient:
             list(getattr(response, "order", [])),
         )
 
-    def orders(self) -> list[dict[str, Any]]:
-        _, orders = self._reconcile()
-        result = []
-        for order in orders:
-            trade_data = getattr(order, "tradeData", None)
-            result.append(
-                {
-                    "order_id": getattr(order, "orderId", None),
-                    "client_order_id": getattr(order, "clientOrderId", None),
-                    "order_type": getattr(order, "orderType", None),
-                    "side": getattr(trade_data, "tradeSide", None),
-                    "status": getattr(order, "orderStatus", None),
-                    "time_in_force": getattr(order, "timeInForce", None),
-                    "symbol_id": getattr(
-                        trade_data,
-                        "symbolId",
-                        None,
-                    ),
-                    "symbol": self._symbol_name(
-                        getattr(trade_data, "symbolId", None)
-                    ),
-                    "volume_initial": self._scale_volume(
-                        getattr(trade_data, "volume", None)
-                    ),
-                    "volume_current": self._scale_volume(
-                        getattr(order, "executedVolume", None)
-                    ),
-                    "price_open": getattr(order, "limitPrice", None),
-                    "price_current": None,
-                    "price_stoplimit": getattr(order, "stopPrice", None),
-                    "stop_loss": getattr(trade_data, "stopLoss", None),
-                    "take_profit": getattr(trade_data, "takeProfit", None),
-                    "comment": getattr(trade_data, "comment", None),
-                    "time": self._ms_datetime(
-                        getattr(trade_data, "openTimestamp", None)
-                    ),
-                    "time_done": self._ms_datetime(
-                        getattr(order, "utcLastUpdateTimestamp", None)
-                    ),
-                }
+    def begin_acquisition(self) -> None:
+        """Clear provider-response caches at the start of a new sync cycle."""
+        self._history_orders_cache = None
+        self._history_query_bounds_cache = None
+        self._history_deals_cache = None
+        self._history_deal_query_bounds_cache = None
+
+    def _send_historical_request(self, request: Any) -> Any:
+        """Respect cTrader's documented historical-data request rate limit."""
+        lock = getattr(self, "_historical_request_lock", None)
+        if lock is None:
+            lock = threading.RLock()
+            self._historical_request_lock = lock
+        minimum_interval = float(
+            getattr(self, "_historical_request_min_interval_seconds", 0.205)
+        )
+        with lock:
+            last = getattr(self, "_last_historical_request_monotonic", None)
+            if last is not None:
+                delay = minimum_interval - (time.monotonic() - last)
+                if delay > 0:
+                    time.sleep(delay)
+            response = self._send(request)
+            self._last_historical_request_monotonic = time.monotonic()
+            return response
+
+    def _fetch_partitioned_historical_records(
+        self,
+        *,
+        request_type: Any,
+        response_field: str,
+        identifier_field: str,
+        from_timestamp: int,
+        to_timestamp: int,
+        max_rows: int | None = None,
+    ) -> tuple[list[Any], dict[str, Any]]:
+        """Fetch every time window, splitting any response marked hasMore.
+
+        The cTrader protocol exposes no offset cursor for these list requests.
+        Splitting the inclusive timestamp range is therefore the only supported
+        way to drain chunks. If a single millisecond still exceeds chunkSize,
+        or the bounded window budget is exceeded, fail the acquisition rather
+        than presenting a partial archive as complete.
+        """
+        max_windows = int(getattr(self, "_historical_query_max_windows", 256))
+        windows_fetched = 0
+        records_by_id: dict[str, Any] = {}
+        records_without_id: list[Any] = []
+        incomplete_windows: list[tuple[int, int]] = []
+
+        def fetch_window(window_start: int, window_end: int) -> None:
+            nonlocal windows_fetched
+            if windows_fetched >= max_windows:
+                incomplete_windows.append((window_start, window_end))
+                return
+
+            windows_fetched += 1
+            request = request_type()
+            request.ctidTraderAccountId = int(self._selected_account["account_id"])
+            request.fromTimestamp = int(window_start)
+            request.toTimestamp = int(window_end)
+            if max_rows is not None:
+                request.maxRows = int(max_rows)
+
+            response = self._send_historical_request(request)
+            rows = list(getattr(response, response_field, []) or [])
+            has_more = bool(getattr(response, "hasMore", False))
+
+            if has_more:
+                if window_start >= window_end:
+                    incomplete_windows.append((window_start, window_end))
+                    return
+                midpoint = (window_start + window_end) // 2
+                if midpoint < window_start or midpoint >= window_end:
+                    incomplete_windows.append((window_start, window_end))
+                    return
+                fetch_window(window_start, midpoint)
+                fetch_window(midpoint + 1, window_end)
+                return
+
+            for row in rows:
+                raw_identifier = getattr(row, identifier_field, None)
+                if raw_identifier is None and isinstance(row, Mapping):
+                    raw_identifier = row.get(identifier_field)
+                identifier = str(raw_identifier).strip() if raw_identifier is not None else ""
+                if identifier and identifier != "0":
+                    records_by_id[identifier] = row
+                else:
+                    records_without_id.append(row)
+
+        fetch_window(int(from_timestamp), int(to_timestamp))
+        if incomplete_windows:
+            sample = ", ".join(f"[{start},{end}]" for start, end in incomplete_windows[:5])
+            raise RuntimeError(
+                "cTrader historical evidence response remained truncated after "
+                f"{windows_fetched} query windows; unresolved windows: {sample}. "
+                "No partial historical collection was returned."
             )
-        return result
+
+        records = [*records_by_id.values(), *records_without_id]
+        bounds = {
+            "query_from_time": datetime.fromtimestamp(from_timestamp / 1000, tz=UTC),
+            "query_to_time": datetime.fromtimestamp(to_timestamp / 1000, tz=UTC),
+            "query_interval_basis": "PROVIDER_QUERY_INTERVAL",
+            "query_complete": True,
+            "query_window_count": windows_fetched,
+            "query_chunk_limit": max_rows,
+        }
+        return records, bounds
+
+    def _history_order_records(self) -> tuple[list[Any], dict[str, Any]]:
+        """Return a complete provider order history for this acquisition cycle."""
+        if self._history_orders_cache is None or self._history_query_bounds_cache is None:
+            from_timestamp = 0
+            to_timestamp = int(time.time() * 1000)
+            self._history_orders_cache, self._history_query_bounds_cache = (
+                self._fetch_partitioned_historical_records(
+                    request_type=self.ProtoOAOrderListReq,
+                    response_field="order",
+                    identifier_field="orderId",
+                    from_timestamp=from_timestamp,
+                    to_timestamp=to_timestamp,
+                )
+            )
+        return list(self._history_orders_cache), dict(self._history_query_bounds_cache)
+
+    def _history_deal_records(self) -> tuple[list[Any], dict[str, Any]]:
+        """Return a complete provider deal history for this acquisition cycle."""
+        if self._history_deals_cache is None or self._history_deal_query_bounds_cache is None:
+            from_timestamp = 0
+            to_timestamp = int(time.time() * 1000)
+            self._history_deals_cache, self._history_deal_query_bounds_cache = (
+                self._fetch_partitioned_historical_records(
+                    request_type=self.ProtoOADealListReq,
+                    response_field="deal",
+                    identifier_field="dealId",
+                    from_timestamp=from_timestamp,
+                    to_timestamp=to_timestamp,
+                    max_rows=1000,
+                )
+            )
+        return list(self._history_deals_cache), dict(self._history_deal_query_bounds_cache)
+
+    @staticmethod
+    def _native_order_id(order: Any) -> str | None:
+        """Read a native order key without depending on adapter-layer helpers."""
+        if isinstance(order, dict):
+            value = order.get("orderId", order.get("order_id"))
+        else:
+            value = getattr(order, "orderId", None)
+            if value is None:
+                value = getattr(order, "order_id", None)
+        if value is None:
+            return None
+        token = str(value).strip()
+        return token or None
+
+    def _order_record(self, order: Any, *, observation_source: str) -> dict[str, Any]:
+        trade_data = getattr(order, "tradeData", None)
+        volume_initial = self._scale_volume(getattr(trade_data, "volume", None))
+        volume_executed = self._scale_volume(getattr(order, "executedVolume", None))
+        # DesktopTranslator interprets volume_current as the unfilled/remaining
+        # quantity and derives filled_quantity = initial - remaining. cTrader's
+        # executedVolume is already-filled volume, so convert it rather than
+        # passing it through under the wrong semantic name.
+        volume_remaining = (
+            max(0.0, volume_initial - volume_executed)
+            if volume_initial is not None and volume_executed is not None
+            else None
+        )
+        return {
+            "order_id": self._native_order_id(order),
+            "client_order_id": getattr(order, "clientOrderId", None),
+            "order_type": getattr(order, "orderType", None),
+            "side": getattr(trade_data, "tradeSide", None),
+            "status": getattr(order, "orderStatus", None),
+            "time_in_force": getattr(order, "timeInForce", None),
+            "symbol_id": getattr(trade_data, "symbolId", None),
+            "symbol": self._symbol_name(getattr(trade_data, "symbolId", None)),
+            "volume_initial": volume_initial,
+            "volume_current": volume_remaining,
+            "volume_executed": volume_executed,
+            "price_open": getattr(order, "limitPrice", None),
+            "price_current": None,
+            "price_stoplimit": getattr(order, "stopPrice", None),
+            "stop_loss": getattr(trade_data, "stopLoss", None),
+            "take_profit": getattr(trade_data, "takeProfit", None),
+            "comment": getattr(trade_data, "comment", None),
+            "time": self._ms_datetime(getattr(trade_data, "openTimestamp", None)),
+            "time_done": self._ms_datetime(getattr(order, "utcLastUpdateTimestamp", None)),
+            "order_observation_source": observation_source,
+        }
+
+    def orders(self) -> list[dict[str, Any]]:
+        _, current_orders = self._reconcile()
+        historical_orders, _ = self._history_order_records()
+
+        # Historical provider orders are first-class ORDER records. Current
+        # reconcile state wins for the same native order id, preventing a stale
+        # archived status from replacing a currently open/updated order.
+        merged_by_id: dict[str, Any] = {}
+        unkeyed: list[tuple[Any, str]] = []
+        for order in historical_orders:
+            order_id = self._native_order_id(order)
+            if order_id:
+                merged_by_id[order_id] = (order, "HISTORICAL_ORDER_LIST")
+            else:
+                unkeyed.append((order, "HISTORICAL_ORDER_LIST"))
+        for order in current_orders:
+            order_id = self._native_order_id(order)
+            if order_id:
+                merged_by_id[order_id] = (order, "CURRENT_RECONCILE")
+            else:
+                unkeyed.append((order, "CURRENT_RECONCILE"))
+
+        return [
+            self._order_record(order, observation_source=source)
+            for order, source in (*merged_by_id.values(), *unkeyed)
+        ]
 
     def positions(self) -> list[dict[str, Any]]:
         positions, _ = self._reconcile()
@@ -1467,19 +1655,10 @@ class _CTraderOpenApiClient:
         return result
 
     def deals(self) -> list[dict[str, Any]]:
-        from_timestamp = 0
-        to_timestamp = int(time.time() * 1000)
-
-        request = self.ProtoOADealListReq()
-        request.ctidTraderAccountId = int(self._selected_account["account_id"])
-        request.fromTimestamp = from_timestamp
-        request.toTimestamp = to_timestamp
-        request.maxRows = 1000
-
-        response = self._send(request)
+        deals, _ = self._history_deal_records()
         result = []
 
-        for deal in getattr(response, "deal", []):
+        for deal in deals:
             close_detail = getattr(
                 deal,
                 "closePositionDetail",
@@ -1673,24 +1852,16 @@ class _CTraderOpenApiClient:
         # corresponds 1:1 with the TTL canonical trade collection.
         return []
 
-    def history(self) -> list[dict[str, Any]]:
-        from_timestamp = 0
-        to_timestamp = int(time.time() * 1000)
-
-        request = self.ProtoOAOrderListReq()
-        request.ctidTraderAccountId = int(self._selected_account["account_id"])
-        request.fromTimestamp = from_timestamp
-        request.toTimestamp = to_timestamp
-        response = self._send(request)
-
+    def history(self) -> dict[str, Any]:
+        records, order_query = self._history_order_records()
+        _, deal_query = self._history_deal_records()
         return {
-            "records": list(getattr(response, "order", [])),
-            # Query bounds describe the request, not the completeness of the
-            # historical archive returned by the provider. Keep them separate
-            # from evidence coverage so temporal eligibility does not overstate it.
-            "query_from_time": datetime.fromtimestamp(from_timestamp / 1000, tz=UTC),
-            "query_to_time": datetime.fromtimestamp(to_timestamp / 1000, tz=UTC),
-            "query_interval_basis": "PROVIDER_QUERY_INTERVAL",
+            "records": records,
+            "source_collection_completeness": {
+                "ORDER": order_query,
+                "DEAL": deal_query,
+            },
+            **order_query,
         }
 
     def activity(self) -> list[dict[str, Any]]:
@@ -3382,6 +3553,9 @@ class CTraderAdapter(BaseDesktopAdapter):
         """
 
         acquisition_started = time.perf_counter()
+        begin_acquisition = getattr(self.client, "begin_acquisition", None)
+        if callable(begin_acquisition):
+            begin_acquisition()
 
         terminal = self._build_terminal()
 

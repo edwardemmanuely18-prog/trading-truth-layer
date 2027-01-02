@@ -8,6 +8,7 @@ import pytest
 from app.services.claim_operations_v2.evidence_eligibility import (
     ClaimEvidenceEligibilityResolver,
 )
+from app.services.claim_operations_v2.models import ClaimType
 
 
 @pytest.fixture
@@ -359,3 +360,102 @@ def test_as_of_uses_registry_owned_availability_time_from_metadata(resolver):
     assert resolver._scope_exclusion_reason(
         record, _as_of_scope(), temporal_scope=_as_of_contract()
     ) == "REGISTERED_AFTER_AS_OF_DATE"
+
+
+def _canonical_ctrader_deal_with_stale_completeness():
+    return {
+        "canonical_evidence_id": "CE-CTRADER-DEAL-1",
+        "evidence_type": "DEAL",
+        "workspace_id": 2,
+        "origin": "ACQUISITION",
+        "source_engine": "DESKTOP_TRADING_ENGINE",
+        "metadata": {
+            "account_id": "48298956",
+            "provider_account_id": "48298956",
+            "provider": "ctrader",
+            "environment": "demo",
+            "evidence_completeness": {
+                "missing_required_fields": ["price", "deal_time"],
+                "missing_conditional_fields": ["position_id"],
+                "present_fields": ["deal_id", "side", "quantity", "symbol", "order_id"],
+            },
+        },
+        "canonical_payload": {
+            "identity": {
+                "canonical_evidence_id": "CE-CTRADER-DEAL-1",
+                "original_deal_id": "deal-1001",
+                "original_order_id": "order-1001",
+                "original_position_id": "position-1001",
+            },
+            "timing": {
+                "executed_at": "2026-12-26T18:50:00Z",
+            },
+            "execution": {
+                "deal_id": "deal-1001",
+                "order_id": "order-1001",
+                "position_id": "position-1001",
+                "side": "BUY",
+                "volume": 0.2,
+                "entry_price": 1.08345,
+                "executed_at": "2026-12-26T18:50:00Z",
+            },
+            "instrument": {
+                "symbol": "EURUSD",
+            },
+        },
+    }
+
+
+def test_canonical_deal_payload_corrects_legacy_missing_price_and_deal_time_diagnostics(resolver):
+    record = _canonical_ctrader_deal_with_stale_completeness()
+
+    assert resolver._first_value(record, "price") == 1.08345
+    assert resolver._first_value(record, "deal_time") == "2026-12-26T18:50:00Z"
+    assert resolver._first_value(record, "position_id") == "position-1001"
+    assert resolver._field_state(record, "price") == "PRESENT"
+    assert resolver._field_state(record, "deal_time") == "PRESENT"
+    assert resolver._field_state(record, "position_id") == "PRESENT"
+    assert resolver._declared_missing_fields(record) == ()
+
+
+def test_canonical_deal_payload_does_not_clear_a_genuinely_absent_price(resolver):
+    record = _canonical_ctrader_deal_with_stale_completeness()
+    record["canonical_payload"]["execution"].pop("entry_price")
+
+    assert resolver._field_state(record, "price") == "NOT_PROVIDED"
+    assert "price" in resolver._declared_missing_fields(record)
+
+
+def test_claim_detail_projection_uses_canonical_deal_price_and_event_time(resolver):
+    record = _canonical_ctrader_deal_with_stale_completeness()
+
+    details, summary = resolver._map_evidence_details(
+        obj=record,
+        claim_type=ClaimType.TRADING,
+        evidence_type="DEAL",
+        matches=(),
+        custom_surface=None,
+    )
+
+    by_field = {item["field"]: item for item in details}
+    assert by_field["price"]["state"] == "PRESENT"
+    assert by_field["deal_time"]["state"] == "PRESENT"
+    assert summary["declared_missing_required_field_count"] == 0
+
+@pytest.mark.parametrize("claim_type", tuple(ClaimType), ids=lambda item: item.value)
+def test_canonical_deal_fields_are_read_consistently_for_every_claim_type(resolver, claim_type):
+    record = _canonical_ctrader_deal_with_stale_completeness()
+
+    details, summary = resolver._map_evidence_details(
+        obj=record,
+        claim_type=claim_type,
+        evidence_type="DEAL",
+        matches=(),
+        custom_surface=None,
+    )
+
+    by_field = {item["field"]: item for item in details}
+    assert by_field["price"]["state"] == "PRESENT"
+    assert by_field["deal_time"]["state"] == "PRESENT"
+    assert by_field["position_id"]["state"] == "PRESENT"
+    assert summary["declared_missing_required_field_count"] == 0

@@ -8,6 +8,8 @@ on:
       - "backend/app/services/claim_operations_v2/claim_lifecycle_gate.py"
       - "backend/app/services/claim_operations_v2/models.py"
       - "backend/app/services/claim_operations_v2/requirement_policy.py"
+      - "backend/app/services/claim_operations_v2/evidence_eligibility.py"
+      - "backend/tests/test_evidence_eligibility_temporal_paths_v2.py"
       - "backend/tests/test_claim_lifecycle_gate_all_claim_types.py"
       - ".github/workflows/claim-lifecycle-all-claim-types-regression.yml"
 
@@ -48,7 +50,10 @@ jobs:
           python -m compileall -q \
             app/services/claim_operations_v2/claim_lifecycle_gate.py \
             app/services/claim_operations_v2/models.py \
-            app/services/claim_operations_v2/requirement_policy.py
+            app/services/claim_operations_v2/requirement_policy.py \
+            app/services/claim_operations_v2/evidence_eligibility.py
       - name: Run all-claim-type lifecycle blocker matrix
         run: |
-          python -m pytest -q tests/test_claim_lifecycle_gate_all_claim_types.py
+          python -m pytest -q \
+            tests/test_claim_lifecycle_gate_all_claim_types.py \
+            tests/test_evidence_eligibility_temporal_paths_v2.py
