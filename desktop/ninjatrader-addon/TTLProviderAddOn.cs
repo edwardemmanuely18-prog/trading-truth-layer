@@ -331,6 +331,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             FileInfo info = new FileInfo(path);
             if (!info.Exists || info.Length <= 0 || info.Length > 8192)
                 throw new FileNotFoundException("bridge_key_not_provisioned");
+            if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("bridge_key_file_unsafe");
 
             string json = File.ReadAllText(path, Encoding.UTF8);
             JavaScriptSerializer serializer = new JavaScriptSerializer();
@@ -388,8 +390,11 @@ namespace NinjaTrader.NinjaScript.AddOns
                 return new Dictionary<string, object>
                 {
                     { "ok", true },
+                    { "runtime_ready", true },
                     { "provider", "NinjaTrader" },
-                    { "accounts_visible", GetAccounts().Count }
+                    { "bridge_version", BridgeVersion },
+                    { "port", BridgePort },
+                    { "account_count", GetAccounts().Count }
                 };
             }
 
@@ -405,12 +410,47 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (path == "/executions")
                 return FlattenCollection(accounts, "Executions");
 
-            if (path == "/history" || path == "/activity" ||
-                path == "/trade-performance" || path == "/performance" ||
-                path == "/analysis" || path == "/graph")
+            if (path == "/history")
             {
-                status = 501;
-                return Error("historical_or_derived_endpoint_not_supported");
+                return new Dictionary<string, object>
+                {
+                    { "records", FlattenCollection(accounts, "Executions") },
+                    { "scope", "current_session" },
+                    { "historical_supported", false }
+                };
+            }
+            if (path == "/activity")
+                return new List<object>();
+            if (path == "/trade-performance")
+            {
+                return new Dictionary<string, object>
+                {
+                    { "supported", false },
+                    { "records", new List<object>() },
+                    { "scope", "current_session_native_data_only" },
+                    { "reason", "ninjatrader_native_trade_matching_not_implemented" }
+                };
+            }
+            if (path == "/trade-capture-status")
+            {
+                int executions = FlattenCollection(accounts, "Executions").Count;
+                return new Dictionary<string, object>
+                {
+                    { "ok", true },
+                    { "available", true },
+                    { "capture_enabled", false },
+                    { "scope", "current_session_execution_view" },
+                    { "current_session_execution_count", executions },
+                    { "historical_supported", false }
+                };
+            }
+            if (path == "/performance" || path == "/analysis" || path == "/graph")
+            {
+                return new Dictionary<string, object>
+                {
+                    { "supported", false },
+                    { "reason", "derived_analytics_not_provided_by_addon" }
+                };
             }
 
             status = 404;
@@ -499,9 +539,10 @@ namespace NinjaTrader.NinjaScript.AddOns
             try
             {
                 // These are read-only AccountItem values from the existing session.
-                result["cash"] = SafeNumber(account.Get(AccountItem.CashValue, Currency.UsDollar));
-                result["net_liquidation"] = SafeNumber(account.Get(AccountItem.NetLiquidation, Currency.UsDollar));
-                result["currency"] = null;
+                Currency denomination = account.Denomination;
+                result["cash"] = SafeNumber(account.Get(AccountItem.CashValue, denomination));
+                result["net_liquidation"] = SafeNumber(account.Get(AccountItem.NetLiquidation, denomination));
+                result["currency"] = denomination.ToString();
             }
             catch
             {
