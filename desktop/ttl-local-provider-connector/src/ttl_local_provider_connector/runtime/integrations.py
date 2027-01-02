@@ -10,18 +10,21 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
-import hashlib
-import re
 import threading
 import uuid
-from dataclasses import dataclass
-from datetime import datetime, timezone
 from collections.abc import Callable, Mapping, MutableMapping
 from typing import Any, Protocol
 
 from ttl_local_provider_connector.contracts.worker_protocol import (
     WorkerRequest,
     WorkerResponse,
+)
+from ttl_local_provider_connector.runtime.control_plane import (
+    AgentControlPlaneAdapter,
+    AgentControlPlanePort,
+    AgentControlPlaneSnapshot,
+    AgentIdentityProjection,
+    AgentTransportControlPlaneAdapter,
 )
 from ttl_local_provider_connector.runtime.worker_host import (
     WorkerExecutionError,
@@ -34,194 +37,6 @@ class RuntimeIntegrationError(RuntimeError):
     def __init__(self, code: str) -> None:
         self.code = code
         super().__init__(f"Local provider runtime integration failed ({code}).")
-
-
-_FINGERPRINT_RE = re.compile(r"^[a-f0-9]{64}$")
-_SAFE_AGENT_ERROR_RE = re.compile(r"^[A-Z0-9_]{1,96}$")
-_AGENT_CLOUD_STATES = frozenset({
-    "connected", "reconnecting", "disconnected", "revoked",
-    "reauth_required", "unknown", "not_paired",
-})
-_AGENT_RUNTIME_STATES = frozenset({
-    "starting", "running", "degraded", "stopping", "stopped", "unknown", "stale",
-})
-
-
-@dataclass(frozen=True, slots=True)
-class AgentIdentityProjection:
-    """Non-secret Agent identity facts safe to expose to a local shared host."""
-
-    agent_id: str | None
-    public_key_fingerprint: str | None
-    identity_state: str
-
-    def __post_init__(self) -> None:
-        if self.identity_state not in {"paired", "not_paired", "identity_error"}:
-            raise RuntimeIntegrationError("agent_identity_projection_state_invalid")
-        if self.identity_state == "paired":
-            if (
-                not isinstance(self.agent_id, str)
-                or not self.agent_id
-                or len(self.agent_id) > 128
-                or not isinstance(self.public_key_fingerprint, str)
-                or not _FINGERPRINT_RE.fullmatch(self.public_key_fingerprint)
-            ):
-                raise RuntimeIntegrationError("agent_identity_projection_invalid")
-        elif self.agent_id is not None or self.public_key_fingerprint is not None:
-            raise RuntimeIntegrationError("agent_identity_projection_invalid")
-
-    @classmethod
-    def from_device_identity(cls, identity: Any | None) -> "AgentIdentityProjection":
-        """Copy only public metadata; never retain the identity object or its secrets."""
-        if identity is None:
-            return cls(None, None, "not_paired")
-        try:
-            agent_id = getattr(identity, "agent_id")
-            public_key_hex = getattr(identity, "public_key_hex")
-            public_key = bytes.fromhex(public_key_hex)
-            if len(public_key) != 32:
-                raise ValueError("public key length")
-            fingerprint = hashlib.sha256(public_key).hexdigest()
-            return cls(str(agent_id), fingerprint, "paired")
-        except Exception as exc:
-            raise RuntimeIntegrationError("agent_identity_projection_invalid") from exc
-
-
-@dataclass(frozen=True, slots=True)
-class AgentControlPlaneSnapshot:
-    """Read-only, secret-free projection of Agent identity and control-plane health."""
-
-    agent_id: str | None
-    public_key_fingerprint: str | None
-    identity_state: str
-    cloud_connection_state: str
-    runtime_state: str
-    agent_version: str | None
-    heartbeat_age_seconds: float | None
-    cloud_connected_at: str | None
-    cloud_disconnected_at: str | None
-    last_error_code: str | None
-
-
-def _safe_agent_timestamp(value: Any) -> str | None:
-    if not isinstance(value, str) or len(value) > 64:
-        return None
-    try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        if parsed.tzinfo is None or parsed.utcoffset() is None:
-            return None
-        return parsed.astimezone(timezone.utc).isoformat()
-    except (ValueError, TypeError, OverflowError):
-        return None
-
-
-class AgentControlPlaneAdapter:
-    """Read-only status projection over Agent-owned identity metadata and state.
-
-    The adapter receives an immutable public identity projection, not the
-    DeviceIdentity object, bearer token, private key, connector keys or pairing
-    credentials. The injected state store is used through its read-only method.
-    """
-
-    def __init__(
-        self,
-        identity: AgentIdentityProjection,
-        state_store: Any,
-        *,
-        heartbeat_stale_after_seconds: float = 45.0,
-    ) -> None:
-        if not isinstance(identity, AgentIdentityProjection):
-            raise RuntimeIntegrationError("agent_identity_projection_required")
-        if not callable(getattr(state_store, "read", None)):
-            raise RuntimeIntegrationError("agent_state_read_port_unavailable")
-        if (
-            isinstance(heartbeat_stale_after_seconds, bool)
-            or not isinstance(heartbeat_stale_after_seconds, (int, float))
-            or not 5.0 <= float(heartbeat_stale_after_seconds) <= 600.0
-        ):
-            raise RuntimeIntegrationError("agent_heartbeat_stale_threshold_invalid")
-        self._identity = identity
-        self._state_store = state_store
-        self._stale_after = float(heartbeat_stale_after_seconds)
-
-    @classmethod
-    def from_device_identity(
-        cls,
-        identity: Any | None,
-        state_store: Any,
-        *,
-        heartbeat_stale_after_seconds: float = 45.0,
-    ) -> "AgentControlPlaneAdapter":
-        return cls(
-            AgentIdentityProjection.from_device_identity(identity),
-            state_store,
-            heartbeat_stale_after_seconds=heartbeat_stale_after_seconds,
-        )
-
-    def snapshot(self, *, now: datetime | None = None) -> AgentControlPlaneSnapshot:
-        current_time = now or datetime.now(timezone.utc)
-        if current_time.tzinfo is None or current_time.utcoffset() is None:
-            raise RuntimeIntegrationError("agent_snapshot_time_must_be_timezone_aware")
-        try:
-            current = self._state_store.read()
-        except Exception as exc:
-            raise RuntimeIntegrationError("agent_state_read_failed") from exc
-        if current is None:
-            current = {}
-        if not isinstance(current, Mapping):
-            raise RuntimeIntegrationError("agent_state_projection_invalid")
-
-        raw_cloud_state = current.get("cloud_connection_state", "unknown")
-        cloud_state = (
-            raw_cloud_state
-            if isinstance(raw_cloud_state, str) and raw_cloud_state in _AGENT_CLOUD_STATES
-            else "unknown"
-        )
-        if self._identity.identity_state != "paired" and cloud_state == "unknown":
-            cloud_state = "not_paired"
-
-        raw_runtime_state = current.get("status", "unknown")
-        runtime_state = (
-            raw_runtime_state
-            if isinstance(raw_runtime_state, str) and raw_runtime_state in _AGENT_RUNTIME_STATES
-            else "unknown"
-        )
-        heartbeat_at = _safe_agent_timestamp(current.get("heartbeat_at"))
-        heartbeat_age: float | None = None
-        if heartbeat_at is not None:
-            parsed_heartbeat = datetime.fromisoformat(heartbeat_at)
-            heartbeat_age = max(
-                0.0,
-                (current_time.astimezone(timezone.utc) - parsed_heartbeat).total_seconds(),
-            )
-            if heartbeat_age > self._stale_after and runtime_state not in {"stopped", "stopping"}:
-                runtime_state = "stale"
-
-        raw_version = current.get("agent_version")
-        version = (
-            raw_version.strip()[:64]
-            if isinstance(raw_version, str) and raw_version.strip()
-            else None
-        )
-        raw_error = current.get("cloud_last_error_code") or current.get("last_error_code")
-        error_code = (
-            raw_error[:96]
-            if isinstance(raw_error, str) and _SAFE_AGENT_ERROR_RE.fullmatch(raw_error)
-            else None
-        )
-
-        return AgentControlPlaneSnapshot(
-            agent_id=self._identity.agent_id,
-            public_key_fingerprint=self._identity.public_key_fingerprint,
-            identity_state=self._identity.identity_state,
-            cloud_connection_state=cloud_state,
-            runtime_state=runtime_state,
-            agent_version=version,
-            heartbeat_age_seconds=heartbeat_age,
-            cloud_connected_at=_safe_agent_timestamp(current.get("cloud_connected_at")),
-            cloud_disconnected_at=_safe_agent_timestamp(current.get("cloud_disconnected_at")),
-            last_error_code=error_code,
-        )
 
 
 CanonicalEngineResolver = Callable[[str], str | None]
@@ -877,7 +692,7 @@ class LocalProviderConnectorHost:
         agent_request_factories: Mapping[str, AgentRequestFactory] | None = None,
         ibkr_ipc_client: Any | None = None,
         package_trust_store: Any | None = None,
-        agent_control_plane: AgentControlPlaneAdapter | None = None,
+        agent_control_plane: AgentControlPlanePort | None = None,
     ) -> None:
         from ttl_local_provider_connector.runtime.worker_host import WorkerProcessHost
 
@@ -897,9 +712,7 @@ class LocalProviderConnectorHost:
         self.ibkr_gateway_adapter: IBKRLocalIPCRuntimeAdapter | None = None
         self._agent_executor_binding: AgentProviderExecutorBinding | None = None
         self._lifecycle_lock = threading.RLock()
-        if agent_control_plane is not None and not isinstance(
-            agent_control_plane, AgentControlPlaneAdapter
-        ):
+        if agent_control_plane is not None and not callable(getattr(agent_control_plane, "snapshot", None)):
             self.worker_runner.close()
             raise RuntimeIntegrationError("agent_control_plane_adapter_invalid")
         self.agent_control_plane = agent_control_plane
@@ -979,7 +792,7 @@ class LocalProviderConnectorHost:
     def agent_control_plane_snapshot(
         self,
         *,
-        now: datetime | None = None,
+        now: Any | None = None,
     ) -> AgentControlPlaneSnapshot:
         """Return a sanitized read-only snapshot; no identity or credentials are exported."""
         if self.agent_control_plane is None:
