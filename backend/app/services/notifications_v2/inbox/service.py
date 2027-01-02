@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, asc, desc, func, or_
+from sqlalchemy import and_, asc, desc, func, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -513,6 +513,14 @@ def update_recipient_preferences(
         raise
 
 
+def _workspace_email_delivery_available(db: Session) -> bool:
+    """Read the fail-closed platform switch for workspace-generated email."""
+    enabled = db.execute(
+        text("SELECT public.ttl_notifications_workspace_email_available_v2()")
+    ).scalar()
+    return bool(enabled)
+
+
 def get_workspace_notification_policy(
     db: Session, *, workspace_id: int,
 ) -> dict[str, Any]:
@@ -521,11 +529,13 @@ def get_workspace_notification_policy(
         .filter(WorkspaceNotificationPolicyV2.workspace_id == int(workspace_id))
         .one_or_none()
     )
+    email_delivery_available = _workspace_email_delivery_available(db)
     return {
         "workspace_id": int(workspace_id),
         "notifications_enabled": bool(row.notifications_enabled) if row is not None else True,
         "in_app_enabled": bool(row.in_app_enabled) if row is not None else True,
-        "email_enabled": bool(row.email_enabled) if row is not None else False,
+        "email_enabled": (bool(row.email_enabled) if row is not None else False) and email_delivery_available,
+        "email_delivery_available": email_delivery_available,
         "policy_version": int(row.policy_version) if row is not None else 0,
         "updated_at": _utc_or_none(row.updated_at) if row is not None else None,
     }
@@ -548,6 +558,9 @@ def update_workspace_notification_policy(
         raise ValueError("A substantive notification policy change reason is required.")
     workspace_id = int(workspace_id)
     actor_user_id = int(actor_user_id)
+    email_delivery_available = _workspace_email_delivery_available(db)
+    if updates.get("email_enabled") is True and not email_delivery_available:
+        raise NotificationConflict("Workspace email notifications are currently disabled platform-wide.")
 
     try:
         row = (
@@ -569,6 +582,7 @@ def update_workspace_notification_policy(
                 return {
                     "workspace_id": workspace_id,
                     **old_state,
+                    "email_delivery_available": email_delivery_available,
                     "policy_version": 0,
                     "updated_at": None,
                 }
@@ -600,7 +614,10 @@ def update_workspace_notification_policy(
             if not changed_fields_existing:
                 return {
                     "workspace_id": workspace_id,
-                    **old_state,
+                    "notifications_enabled": old_state["notifications_enabled"],
+                    "in_app_enabled": old_state["in_app_enabled"],
+                    "email_enabled": old_state["email_enabled"] and email_delivery_available,
+                    "email_delivery_available": email_delivery_available,
                     "policy_version": int(row.policy_version),
                     "updated_at": _utc_or_none(row.updated_at),
                 }
@@ -634,7 +651,8 @@ def update_workspace_notification_policy(
             "workspace_id": workspace_id,
             "notifications_enabled": bool(row.notifications_enabled),
             "in_app_enabled": bool(row.in_app_enabled),
-            "email_enabled": bool(row.email_enabled),
+            "email_enabled": bool(row.email_enabled) and email_delivery_available,
+            "email_delivery_available": email_delivery_available,
             "policy_version": int(row.policy_version),
             "updated_at": _utc_or_none(row.updated_at),
         }

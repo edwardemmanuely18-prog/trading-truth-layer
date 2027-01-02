@@ -6,6 +6,12 @@ on:
       - main
     paths:
       - "backend/app/services/notifications_v2/**"
+      - "backend/app/api/routes/notifications_v2.py"
+      - "backend/app/api/routes/workspace_settings_v2.py"
+      - "backend/app/schemas/notifications_v2.py"
+      - "backend/tests/test_workspace_settings_v2_contract.py"
+      - "backend/app/models/notifications_v2.py"
+      - "backend/app/models/notifications_delivery_v2.py"
       - "backend/app/api/routes/resend_webhooks_v2.py"
       - "backend/app/main.py"
       - "backend/app/core/config.py"
@@ -28,7 +34,10 @@ on:
       - "backend/tests/test_notifications_02b_domain_publishers.py"
       - "backend/tests/test_notifications_02b_claim_temporal_publishers.py"
       - "frontend/src/components/notifications-v2/**"
+      - "frontend/src/components/settings-v2/WorkspaceSettingsV2Page.tsx"
+      - "frontend/src/lib/workspace-settings-v2-api.ts"
       - "frontend/src/lib/notifications-v2-presentation.tsx"
+      - "frontend/tests/notificationsV2PlatformEmailPause.regression.mjs"
       - "frontend/tests/notificationsV2Presentation.regression.mjs"
       - "frontend/tests/notificationsV2Source.regression.mjs"
       - "docs/notifications/**"
@@ -71,6 +80,7 @@ jobs:
       - name: Test source contracts, catalogue, projector safety and current publishers
         run: |
           python -m pytest -q \
+            tests/notifications_v2/test_notifications_v2_platform_email_pause_contract.py \
             tests/notifications_v2/test_notifications_v2_event_catalog.py \
             tests/notifications_v2/test_notifications_v2_resend_webhook.py \
             tests/notifications_v2/test_notifications_v2_resend_webhook_contract.py \
@@ -113,6 +123,7 @@ jobs:
         run: npx tsc --noEmit --pretty false
       - name: Test event-aware presentation and inbox source contracts
         run: |
+          node tests/notificationsV2PlatformEmailPause.regression.mjs
           node tests/notificationsV2Presentation.regression.mjs
           node tests/notificationsV2Source.regression.mjs
           npm run test:notifications-v2-runtime

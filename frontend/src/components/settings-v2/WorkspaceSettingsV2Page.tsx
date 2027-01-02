@@ -1093,8 +1093,8 @@ export default function WorkspaceSettingsV2Page() {
                     </p>
                   </div>
                   <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
-                    <p className="text-xs font-semibold text-amber-950">Email delivery acceptance remains pending</p>
-                    <p className="mt-1 text-xs leading-5 text-amber-900">In-app notification generation, inbox delivery and read/archive controls have been exercised. End-to-end email delivery, recipient opt-in enforcement, retries, idempotency and provider failure handling have not yet been accepted. The email setting below is a workspace permission ceiling, not proof of successful email delivery.</p>
+                    <p className="text-xs font-semibold text-amber-950">Workspace email notifications are currently disabled</p>
+                    <p className="mt-1 text-xs leading-5 text-amber-900">Workspace-generated email notifications are paused platform-wide. In-app inbox notifications remain available according to the workspace and member settings. This pause does not affect mandatory account-security communications, which are managed separately by Authentication. Existing member email preferences are preserved and will not trigger a backlog when email delivery is re-enabled.</p>
                   </div>
 
                   {notificationPolicyError ? (
@@ -1144,14 +1144,14 @@ export default function WorkspaceSettingsV2Page() {
                             type="checkbox"
                             checked={notificationPolicyDraft.email_enabled}
                             onChange={(event) => setNotificationPolicyDraft((current) => ({ ...current, email_enabled: event.target.checked }))}
-                            disabled={!overview.permissions.manage_notifications || saving || !notificationPolicyDraft.notifications_enabled}
+                            disabled={!overview.permissions.manage_notifications || saving || !notificationPolicyDraft.notifications_enabled || !notificationPolicy.email_delivery_available}
                             className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-950 focus:ring-slate-500 disabled:opacity-50"
                           />
                           <span className="min-w-0 flex-1">
                             <span className="block text-xs font-semibold text-slate-900">Permit email notification delivery</span>
-                            <span className="mt-1 block text-[11px] leading-5 text-slate-500">A workspace ceiling only. Each recipient must separately opt in, be an active workspace member and have a verified email address.</span>
+                            <span className="mt-1 block text-[11px] leading-5 text-slate-500">{notificationPolicy.email_delivery_available ? "Each recipient must separately opt in, be an active workspace member and have a verified email address." : "Disabled platform-wide. Workspaces cannot enable email notifications while this platform pause is active; member preferences are retained."}</span>
                           </span>
-                          <StatusPill tone={notificationPolicyDraft.email_enabled && notificationPolicyDraft.notifications_enabled ? "success" : "warning"}>{notificationPolicyDraft.email_enabled && notificationPolicyDraft.notifications_enabled ? "Permitted" : "Restricted"}</StatusPill>
+                          <StatusPill tone={notificationPolicy.email_delivery_available && notificationPolicyDraft.email_enabled && notificationPolicyDraft.notifications_enabled ? "success" : "warning"}>{notificationPolicy.email_delivery_available && notificationPolicyDraft.email_enabled && notificationPolicyDraft.notifications_enabled ? "Permitted" : "Disabled"}</StatusPill>
                         </label>
                       </div>
 

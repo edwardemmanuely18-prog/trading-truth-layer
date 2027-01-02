@@ -105,6 +105,7 @@ class WorkspaceNotificationPolicyResponse(BaseModel):
     notifications_enabled: bool
     in_app_enabled: bool
     email_enabled: bool
+    email_delivery_available: bool = False
     policy_version: int = Field(ge=0)
     updated_at: datetime | None
 
