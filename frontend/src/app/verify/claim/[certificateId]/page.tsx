@@ -342,7 +342,7 @@ const PUBLIC_SITE_ORIGIN =
   process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/+$/, "") ||
   (process.env.VERCEL_ENV === "production" ||
   process.env.NODE_ENV === "production"
-    ? "https://tradingtruthlayer.com"
+    ? "https://www.tradingtruthlayer.com"
     : "http://localhost:3001");
 
 async function loadVerification(certificateId: string): Promise<VerificationResponse> {
