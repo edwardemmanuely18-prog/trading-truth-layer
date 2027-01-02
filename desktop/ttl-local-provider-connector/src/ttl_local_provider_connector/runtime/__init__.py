@@ -30,6 +30,7 @@ from ttl_local_provider_connector.runtime.package_trust import (
     PackageTrustStore,
     SignedPackageInstaller,
     TrustedSigningKey,
+    verify_installed_package_for_launch,
     verify_signed_package,
 )
 from ttl_local_provider_connector.runtime.worker_host import (
@@ -67,5 +68,6 @@ __all__ = [
     "PackageTrustStore",
     "SignedPackageInstaller",
     "TrustedSigningKey",
+    "verify_installed_package_for_launch",
     "verify_signed_package",
 ]
