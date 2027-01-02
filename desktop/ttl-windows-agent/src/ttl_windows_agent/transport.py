@@ -8,7 +8,9 @@ import hashlib
 import json
 import logging
 import random
+import re
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Callable
@@ -24,6 +26,18 @@ from .state import AgentStateStore
 
 class AgentTransportError(RuntimeError):
     pass
+
+
+_PROVIDER_KEY_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+
+
+def _normalize_provider_executor_key(value: str) -> str:
+    if not isinstance(value, str):
+        raise AgentTransportError("Provider executor key is invalid.")
+    normalized = value.strip().lower()
+    if not _PROVIDER_KEY_PATTERN.fullmatch(normalized):
+        raise AgentTransportError("Provider executor key is invalid.")
+    return normalized
 
 
 class AgentAuthorizationError(AgentTransportError):
@@ -96,8 +110,70 @@ class AgentTransportClient:
         )
         self.provider_connector_pairing_client = provider_connector_pairing_client
         self.provider_connector_command_client = provider_connector_command_client
-        self.provider_connector_executors = dict(provider_connector_executors or {})
+        self.provider_connector_executors: dict[
+            str, Callable[[dict[str, Any], AgentStateStore], dict[str, Any]]
+        ] = {}
+        self._provider_executor_condition = threading.Condition(threading.RLock())
+        self._active_provider_executor_calls: dict[str, int] = {}
+        for provider_key, executor in (provider_connector_executors or {}).items():
+            normalized_key = _normalize_provider_executor_key(provider_key)
+            if not callable(executor):
+                raise AgentTransportError("Provider executor must be callable.")
+            if normalized_key in self.provider_connector_executors:
+                raise AgentTransportError("Provider executor is already registered.")
+            if self._active_provider_executor_calls.get(normalized_key, 0):
+                raise AgentTransportError("Provider executor is still draining.")
+            self.provider_connector_executors[normalized_key] = executor
         self._next_provider_enrollment_poll_at = 0.0
+
+    def register_provider_executor(
+        self,
+        provider_key: str,
+        executor: Callable[[dict[str, Any], AgentStateStore], dict[str, Any]],
+    ) -> None:
+        """Attach one explicitly approved local executor without changing transport ownership."""
+        key = _normalize_provider_executor_key(provider_key)
+        if not callable(executor):
+            raise AgentTransportError("Provider executor must be callable.")
+        with self._provider_executor_condition:
+            if key in self.provider_connector_executors:
+                raise AgentTransportError("Provider executor is already registered.")
+            if self._active_provider_executor_calls.get(key, 0):
+                raise AgentTransportError("Provider executor is still draining.")
+            self.provider_connector_executors[key] = executor
+
+    def unregister_provider_executor(
+        self,
+        provider_key: str,
+        executor: Callable[[dict[str, Any], AgentStateStore], dict[str, Any]],
+        *,
+        drain_timeout_seconds: float = 30.0,
+    ) -> bool:
+        """Detach the exact handler and wait for its claimed work to finish.
+
+        A timeout leaves the handler detached but preserves the active-call
+        counter, allowing the caller to retry draining before closing its host.
+        """
+        if (
+            isinstance(drain_timeout_seconds, bool)
+            or not isinstance(drain_timeout_seconds, (int, float))
+            or not 0.1 <= float(drain_timeout_seconds) <= 180.0
+        ):
+            raise AgentTransportError("Provider executor drain timeout is invalid.")
+        key = _normalize_provider_executor_key(provider_key)
+        deadline = time.monotonic() + float(drain_timeout_seconds)
+        with self._provider_executor_condition:
+            current = self.provider_connector_executors.get(key)
+            if current is not None and current is not executor:
+                return False
+            if current is executor:
+                del self.provider_connector_executors[key]
+            while self._active_provider_executor_calls.get(key, 0):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise AgentTransportError("Provider executor did not drain before shutdown.")
+                self._provider_executor_condition.wait(timeout=min(remaining, 0.25))
+            return True
 
     async def run_forever(self, stop_event: threading.Event) -> None:
         attempt = 0
@@ -417,59 +493,79 @@ class AgentTransportClient:
         provider_key: str,
         limit: int = 5,
     ) -> int:
-        """Execute connector commands only when an adapter explicitly registers a handler."""
-        executor = self.provider_connector_executors.get(str(provider_key or "").strip().lower())
-        if executor is None or self.provider_connector_command_client is None:
+        """Execute explicitly registered work while tracking its full lifecycle."""
+        try:
+            provider_executor_key = _normalize_provider_executor_key(provider_key)
+        except AgentTransportError:
             return 0
 
-        batch = await self.provider_connector_command_client.claim_commands(
-            enrollment_id=enrollment_id,
-            limit=max(1, min(int(limit), 5)),
-        )
-        commands = batch.get("commands", [])
-        if not isinstance(commands, list):
-            raise AgentTransportError("Provider connector command batch is invalid.")
+        with self._provider_executor_condition:
+            executor = self.provider_connector_executors.get(provider_executor_key)
+            if executor is None or self.provider_connector_command_client is None:
+                return 0
+            # Increment before claim_commands: unregistration must wait for a
+            # claimed batch and its acknowledgements, not just the worker call.
+            self._active_provider_executor_calls[provider_executor_key] = (
+                self._active_provider_executor_calls.get(provider_executor_key, 0) + 1
+            )
 
-        completed = 0
-        for command in commands:
-            if not isinstance(command, dict):
-                continue
-            command_id = command.get("command_id")
-            command_type = str(command.get("command_type") or "")
-            if not isinstance(command_id, str) or not command_id:
-                continue
-            try:
-                result = await asyncio.to_thread(executor, command, self.state_store)
-                if not isinstance(result, dict):
-                    raise AgentTransportError("Provider adapter returned an invalid command result.")
-                failed = result.get("success") is not True
-            except Exception as exc:
-                code = str(getattr(exc, "code", None) or "provider_connector_execution_failed")[:96]
-                result = {"success": False, "verified": False, "error_code": code}
-                failed = True
+        try:
+            batch = await self.provider_connector_command_client.claim_commands(
+                enrollment_id=enrollment_id,
+                limit=max(1, min(int(limit), 5)),
+            )
+            commands = batch.get("commands", [])
+            if not isinstance(commands, list):
+                raise AgentTransportError("Provider connector command batch is invalid.")
 
-            try:
-                await self.provider_connector_command_client.complete_command(
-                    enrollment_id=enrollment_id,
-                    command_id=command_id,
-                    response=result,
-                    failed=failed,
-                )
-                completed += 1
-                self.logger.info(
-                    "Provider connector command acknowledged; provider_key=%s command_type=%s success=%s",
-                    str(provider_key)[:48],
-                    command_type[:48],
-                    not failed,
-                )
-            except Exception as exc:
-                self.logger.warning(
-                    "Provider connector command acknowledgement unavailable; provider_key=%s command_type=%s error_type=%s",
-                    str(provider_key)[:48],
-                    command_type[:48],
-                    type(exc).__name__,
-                )
-        return completed
+            completed = 0
+            for command in commands:
+                if not isinstance(command, dict):
+                    continue
+                command_id = command.get("command_id")
+                command_type = str(command.get("command_type") or "")
+                if not isinstance(command_id, str) or not command_id:
+                    continue
+                try:
+                    result = await asyncio.to_thread(executor, command, self.state_store)
+                    if not isinstance(result, dict):
+                        raise AgentTransportError("Provider adapter returned an invalid command result.")
+                    failed = result.get("success") is not True
+                except Exception as exc:
+                    code = str(getattr(exc, "code", None) or "provider_connector_execution_failed")[:96]
+                    result = {"success": False, "verified": False, "error_code": code}
+                    failed = True
+
+                try:
+                    await self.provider_connector_command_client.complete_command(
+                        enrollment_id=enrollment_id,
+                        command_id=command_id,
+                        response=result,
+                        failed=failed,
+                    )
+                    completed += 1
+                    self.logger.info(
+                        "Provider connector command acknowledged; provider_key=%s command_type=%s success=%s",
+                        provider_executor_key[:48],
+                        command_type[:48],
+                        not failed,
+                    )
+                except Exception as exc:
+                    self.logger.warning(
+                        "Provider connector command acknowledgement unavailable; provider_key=%s command_type=%s error_type=%s",
+                        provider_executor_key[:48],
+                        command_type[:48],
+                        type(exc).__name__,
+                    )
+            return completed
+        finally:
+            with self._provider_executor_condition:
+                remaining = self._active_provider_executor_calls.get(provider_executor_key, 0) - 1
+                if remaining > 0:
+                    self._active_provider_executor_calls[provider_executor_key] = remaining
+                else:
+                    self._active_provider_executor_calls.pop(provider_executor_key, None)
+                self._provider_executor_condition.notify_all()
 
     @staticmethod
     def _agent_workspace_id(enrollment: dict[str, Any]) -> int:
