@@ -484,6 +484,12 @@ class FakeAgentExecutorPort:
         self.handlers = {}
         self.calls = []
         self.fail_register_key = fail_register_key
+        self.identity = FakeDeviceIdentity()
+        self.state_store = FakeAgentStateStore({
+            "status": "running",
+            "heartbeat_at": datetime.now(timezone.utc).isoformat(),
+            "cloud_connection_state": "connected",
+        })
 
     def register_provider_executor(self, provider_key, executor):
         self.calls.append(("register", provider_key))
