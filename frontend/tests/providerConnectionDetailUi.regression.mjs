@@ -88,4 +88,50 @@ if (
   throw new Error("Synchronization feedback must follow the latest connection refresh");
 }
 
-console.log("Provider connection detail page retains core actions and clears stale action feedback on refresh.");
+const bindingStep = readFileSync(
+  resolve("src/components/provider-connections/DesktopAgentConnectionBindingStep.tsx"),
+  "utf8",
+);
+const bindingContract = [
+  "DesktopAgentProviderSelectionPanel",
+  "bindDesktopAgentToProviderConnection",
+  "getProviderConnection",
+  "inventory_sha256",
+  "replace_existing",
+  "window.confirm",
+  "provider authentication, verification and evidence acquisition remain separate",
+];
+const missingBindingContract = bindingContract.filter((token) => !bindingStep.includes(token));
+if (missingBindingContract.length > 0) {
+  throw new Error(
+    `Desktop Agent setup binding must use the canonical selection and PSC contract: ${missingBindingContract.join(", ")}`,
+  );
+}
+
+for (const [provider, panelPath] of [
+  ["MetaTrader 4", "src/components/provider-connections/MT4EnrollmentDesktopPanel.tsx"],
+  ["MetaTrader 5", "src/components/provider-connections/MT5EnrollmentDesktopPanel.tsx"],
+]) {
+  const panel = readFileSync(resolve(panelPath), "utf8");
+  if (
+    !panel.includes("DesktopAgentConnectionBindingStep") ||
+    !panel.includes(`provider="${provider}"`) ||
+    !panel.includes("connectionId={created?.id ?? null}")
+  ) {
+    throw new Error(
+      `${provider} must mount the Agent selection step in its setup lifecycle and bind only after canonical connection creation`,
+    );
+  }
+}
+
+if (!bindingStep.includes("if (!connectionId || !selection || binding) return;")) {
+  throw new Error("The Agent selection must not be bound before the canonical Provider Connection exists");
+}
+if (!bindingStep.includes("const replaceExisting = Boolean(current.desktop_agent_binding);")) {
+  throw new Error("The setup flow must inspect the existing PSC binding before attempting replacement");
+}
+if (!bindingStep.includes("setBound(true)")) {
+  throw new Error("The setup flow must report successful canonical Agent binding");
+}
+
+console.log("Provider connection detail and MT4/MT5 Stage 5 binding lifecycle regressions passed.");
