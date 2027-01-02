@@ -1090,6 +1090,9 @@ export default function InternalClaimViewPage() {
           stage: "Materialization failed",
           message: failureMessage,
         });
+        // The failed attempt does not replace the prior immutable snapshot.
+        // Rehydrate that prior Plane B now that the worker is terminal.
+        await refreshAfterAction();
         return;
       }
 
