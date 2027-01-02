@@ -27,7 +27,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.rls_context import context_values, set_rls_public_verification_context
+from app.core.rls_context import (\n    context_values,\n    set_rls_authorized_public_verification_context,\n    set_rls_public_verification_context,\n)
 from .models import CanonicalClaim, ClaimStateSnapshot, ClaimLifecycle
 from .claim_service import ClaimOperationsService
 from .claim_governance import ClaimGovernanceService
@@ -466,6 +466,18 @@ class PublicClaimVerificationService:
                 raise PublicVerificationUnavailable(
                     "The authenticated workspace read scope could not be confirmed."
                 )
+            try:
+                set_rls_authorized_public_verification_context(
+                    self.db,
+                    workspace_id=workspace_id,
+                    claim_id=claim_id,
+                    version_number=version_number,
+                    certificate_id=certificate_id,
+                )
+            except (RuntimeError, ValueError) as exc:
+                raise PublicVerificationUnavailable(
+                    "The authenticated exact-claim verification scope could not be established."
+                ) from exc
         else:
             try:
                 set_rls_public_verification_context(
