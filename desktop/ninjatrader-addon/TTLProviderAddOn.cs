@@ -499,8 +499,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             try
             {
                 // These are read-only AccountItem values from the existing session.
-                result["cash"] = SafeNumber(account.Get(AccountItem.CashValue));
-                result["net_liquidation"] = SafeNumber(account.Get(AccountItem.NetLiquidation));
+                result["cash"] = SafeNumber(account.Get(AccountItem.CashValue, Currency.UsDollar));
+                result["net_liquidation"] = SafeNumber(account.Get(AccountItem.NetLiquidation, Currency.UsDollar));
                 result["currency"] = null;
             }
             catch
