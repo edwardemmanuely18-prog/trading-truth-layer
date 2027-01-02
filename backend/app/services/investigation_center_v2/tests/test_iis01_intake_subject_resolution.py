@@ -128,7 +128,11 @@ def test_service_intake_payload_retains_a_pending_subject_without_inventing_an_i
         "idempotency_key": "test-pending-intake-001",
     })
     assert normalized["subject_resolution_status"] == "PENDING"
-    assert normalized["subject_reference"] == {"type": "INSTITUTION", "reported_label": "Example institution"}
+    assert normalized["subject_reference"] == {
+        "type": "INSTITUTION",
+        "reported_label": "Example institution",
+        "candidate_id": "profile-001",
+    }
     assert "id" not in normalized["subject_reference"]
     assert normalized["iec_source_context_selection"] == {
         "institutional_profile_id": "profile-001",
@@ -244,3 +248,55 @@ def test_related_ptl_subject_without_current_institution_relationship_is_rejecte
             iec_institutional_profile_id="profile-001",
             related_subject_ids=[str(fund_id)],
         )
+
+
+
+def test_iec_source_context_profile_must_match_primary_institution_candidate():
+    from app.services.investigation_center_v2.services.intake_triage import IntakeTriageService
+
+    payload = {
+        "intake_source": "INTERNAL_USER",
+        "case_type": "INSTITUTIONAL_REVIEW",
+        "title": "Reported institutional discrepancy",
+        "summary": "The reporting party identified an unresolved institutional discrepancy.",
+        "purpose": "Preliminary triage of the reported discrepancy.",
+        "classification": "CONFIDENTIAL",
+        "subject_reference": {
+            "type": "INSTITUTION",
+            "id": "profile-002",
+            "reported_label": "Example institution",
+        },
+        "iec_source_context": {
+            "institutional_profile_id": "profile-001",
+            "parent_system_connection_ids": ["parent-connection-001"],
+        },
+        "idempotency_key": "test-profile-mismatch-001",
+    }
+    with pytest.raises(ValueError, match="must match the Institution"):
+        IntakeTriageService._normalize_intake_payload(payload)
+
+
+def test_referral_intake_keeps_existing_subject_reference_contract():
+    from app.services.investigation_center_v2.services.intake_triage import IntakeTriageService
+
+    normalized = IntakeTriageService._normalize_intake_payload({
+        "intake_source": "DOMAIN_REFERRAL",
+        "referral_id": "referral-001",
+        "case_type": "INSTITUTIONAL_REVIEW",
+        "title": "Referred fund investigation",
+        "summary": "The originating domain referred a canonical fund investigation.",
+        "purpose": "Preserve the existing domain referral subject contract.",
+        "classification": "CONFIDENTIAL",
+        "subject_reference": {
+            "type": "FUND",
+            "id": "20000000-0000-4000-8000-000000000002",
+            "reported_label": "Aurum Macro Fund",
+        },
+        "idempotency_key": "test-domain-referral-001",
+    })
+    assert normalized["subject_reference"] == {
+        "type": "FUND",
+        "id": "20000000-0000-4000-8000-000000000002",
+        "reported_label": "Aurum Macro Fund",
+    }
+    assert normalized["subject_resolution_status"] == "PENDING"
