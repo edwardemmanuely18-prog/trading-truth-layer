@@ -115,17 +115,18 @@ def test_governance_account_is_supporting_context_not_a_standalone_lifecycle_blo
     assert "AUDIT_EVENT" not in result["reported_missing"]
     assert result["effective_missing_count"] == 0
 
-def _account_proof_group(claim_type, *, group_id=None):
+def _account_proof_group(claim_type, *, proof_claim_type=None):
+    proof_owner = proof_claim_type or claim_type
     return {
         "target_requirement": "ACCOUNT",
-        "claim_type": claim_type.value,
+        "claim_type": proof_owner.value,
         "requirement_level": "REQUIRED",
         "requirement_role": "PRIMARY",
         "conditional_required": False,
         "required": True,
         "registry_version": "TTL-PROOF-ALTERNATIVES-V1",
-        "claim_family": claim_type.value,
-        "pillar_refs": [claim_type.value],
+        "claim_family": proof_owner.value,
+        "pillar_refs": [proof_owner.value],
         "eligible": True,
         "satisfied_alternative_ids": [f"{claim_type.value.lower()}-account-proof"],
     }
@@ -187,5 +188,36 @@ def test_account_proof_cannot_be_reused_for_a_different_claim_type(claim_type):
         missing_count=len(raw_missing),
     )
 
+    assert "ACCOUNT" not in result["resolved_targets"]
+    assert result["resolved_count"] == 0
+
+
+def test_identity_account_proof_cannot_be_reused_for_compliance_account_requirement():
+    claim_type = ClaimType.COMPLIANCE
+    requirements = tuple(CLAIM_EVIDENCE_MATRIX[claim_type])
+    profile = SimpleNamespace(claim_type=claim_type, requirements=requirements)
+    decisions = evaluate_requirement_profile(profile, activations={})
+    status, raw_missing = _unavailable_status(requirements)
+    evidence = SimpleNamespace(
+        proof_alternative_decisions={
+            "identity-account-proof": _account_proof_group(
+                claim_type,
+                proof_claim_type=ClaimType.IDENTITY,
+            ),
+        },
+        requirement_status=status,
+    )
+
+    result = ClaimLifecycleGate._resolve_required_proof_alternatives(
+        evidence=evidence,
+        requirement_profile=profile,
+        requirement_decisions=decisions,
+        claim_type=claim_type,
+        missing_required=raw_missing,
+        missing_count=len(raw_missing),
+    )
+
+    assert "ACCOUNT" in result["reported_missing"]
+    assert "ACCOUNT" in result["remaining_missing"]
     assert "ACCOUNT" not in result["resolved_targets"]
     assert result["resolved_count"] == 0
