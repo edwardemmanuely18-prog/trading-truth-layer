@@ -114,3 +114,78 @@ def test_governance_account_is_supporting_context_not_a_standalone_lifecycle_blo
     # explicit activation; missing account context must not activate it by itself.
     assert "AUDIT_EVENT" not in result["reported_missing"]
     assert result["effective_missing_count"] == 0
+
+def _account_proof_group(claim_type, *, group_id=None):
+    return {
+        "target_requirement": "ACCOUNT",
+        "claim_type": claim_type.value,
+        "requirement_level": "REQUIRED",
+        "requirement_role": "PRIMARY",
+        "conditional_required": False,
+        "required": True,
+        "registry_version": "TTL-PROOF-ALTERNATIVES-V1",
+        "claim_family": claim_type.value,
+        "pillar_refs": [claim_type.value],
+        "eligible": True,
+        "satisfied_alternative_ids": [f"{claim_type.value.lower()}-account-proof"],
+    }
+
+
+@pytest.mark.parametrize("claim_type", (ClaimType.IDENTITY, ClaimType.COMPLIANCE))
+def test_approved_account_proof_satisfies_account_only_and_never_authentication(claim_type):
+    requirements = tuple(CLAIM_EVIDENCE_MATRIX[claim_type])
+    profile = SimpleNamespace(claim_type=claim_type, requirements=requirements)
+    decisions = evaluate_requirement_profile(profile, activations={})
+    status, raw_missing = _unavailable_status(requirements)
+    evidence = SimpleNamespace(
+        proof_alternative_decisions={
+            f"{claim_type.value.lower()}-account": _account_proof_group(claim_type),
+        },
+        requirement_status=status,
+    )
+
+    result = ClaimLifecycleGate._resolve_required_proof_alternatives(
+        evidence=evidence,
+        requirement_profile=profile,
+        requirement_decisions=decisions,
+        claim_type=claim_type,
+        missing_required=raw_missing,
+        missing_count=len(raw_missing),
+    )
+
+    assert "ACCOUNT" in result["reported_missing"]
+    assert "ACCOUNT" not in result["remaining_missing"]
+    assert "AUTHENTICATION" in result["remaining_missing"]
+    assert result["resolved_targets"] == ("ACCOUNT",)
+    assert result["resolved_count"] == 1
+    assert result["effective_missing_count"] == len(result["reported_missing"]) - 1
+
+
+@pytest.mark.parametrize(
+    "claim_type",
+    tuple(item for item in ClaimType if item not in {ClaimType.IDENTITY, ClaimType.COMPLIANCE}),
+    ids=lambda item: item.value,
+)
+def test_account_proof_cannot_be_reused_for_a_different_claim_type(claim_type):
+    requirements = tuple(CLAIM_EVIDENCE_MATRIX[claim_type])
+    profile = SimpleNamespace(claim_type=claim_type, requirements=requirements)
+    decisions = evaluate_requirement_profile(profile, activations={})
+    status, raw_missing = _unavailable_status(requirements)
+    evidence = SimpleNamespace(
+        proof_alternative_decisions={
+            "foreign-account-proof": _account_proof_group(claim_type),
+        },
+        requirement_status=status,
+    )
+
+    result = ClaimLifecycleGate._resolve_required_proof_alternatives(
+        evidence=evidence,
+        requirement_profile=profile,
+        requirement_decisions=decisions,
+        claim_type=claim_type,
+        missing_required=raw_missing,
+        missing_count=len(raw_missing),
+    )
+
+    assert "ACCOUNT" not in result["resolved_targets"]
+    assert result["resolved_count"] == 0
