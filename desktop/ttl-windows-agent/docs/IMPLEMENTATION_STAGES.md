@@ -16,6 +16,7 @@
 - [ ] Import and compile the AddOn in the supported NinjaTrader 8 NinjaScript Editor on Windows.
 - [ ] Verify the selected NinjaTrader release exposes every referenced AccountItem and connection property; unsupported optional account values must remain null, not fabricated.
 - [ ] Verify authenticated health/account/snapshot/position/order/execution requests with a real NinjaTrader process and one or more broker connections.
+- [ ] Define and validate the approved handoff from the workstation-local DPAPI AddOn key to the engine bridge runtime. The local key must not be copied into Agent inventory, browser state or cloud telemetry; the engine's existing Provider Connection credential reference remains a separate boundary until that handoff is implemented.
 - [ ] Validate account isolation for explicit account ID/name, missing account, reconnect, platform restart and revoked local key.
 - [ ] Verify AddOn shutdown closes the listener and port conflicts fail closed with a customer-visible diagnostic.
 - [ ] Build/package the AddOn through the supported NinjaTrader installation path and document upgrade/removal behavior.
