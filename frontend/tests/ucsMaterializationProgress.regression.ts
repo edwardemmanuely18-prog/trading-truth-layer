@@ -119,3 +119,66 @@ void assertPaintBarrierCrossesTwoFrames().then(() => {
   console.error(error);
   throw error;
 });
+
+
+import {
+  clearMaterializationRecovery,
+  completedMaterializationProgress,
+  materializationRecoveryStorageKey,
+  readMaterializationRecovery,
+  writeMaterializationRecovery,
+} from "../src/lib/ucsMaterializationProgress";
+
+const entries = new Map<string, string>();
+const fakeStorage = {
+  getItem: (key: string) => entries.get(key) ?? null,
+  setItem: (key: string, value: string) => { entries.set(key, value); },
+  removeItem: (key: string) => { entries.delete(key); },
+};
+
+const recoveryKey = materializationRecoveryStorageKey(1, 50, 1);
+const recoveryRecord = {
+  workspaceId: 1,
+  claimId: 50,
+  versionNumber: 1,
+  claimType: "DUE_DILIGENCE",
+  idempotencyKey: "stable-idempotency-key",
+  operationId: "durable-operation-50",
+};
+
+assertEqual(recoveryKey, "ttl:ucs:materialization:1:50:1", "recovery storage is scoped to the canonical claim version");
+writeMaterializationRecovery(fakeStorage, recoveryKey, recoveryRecord);
+const restoredRecovery = readMaterializationRecovery(fakeStorage, recoveryKey);
+assertEqual(restoredRecovery?.workspaceId, 1, "recovery workspace identity");
+assertEqual(restoredRecovery?.claimId, 50, "recovery claim identity");
+assertEqual(restoredRecovery?.versionNumber, 1, "recovery version identity");
+assertEqual(restoredRecovery?.idempotencyKey, recoveryRecord.idempotencyKey, "same idempotency key survives refresh");
+assertEqual(restoredRecovery?.operationId, recoveryRecord.operationId, "durable operation ID survives refresh");
+console.log("PASS  refresh recovery stores only the canonical operation locator and idempotency key");
+
+writeMaterializationRecovery(fakeStorage, recoveryKey, { ...recoveryRecord, operationId: null });
+assertEqual(readMaterializationRecovery(fakeStorage, recoveryKey)?.operationId, null, "lost POST response can be replayed with the same idempotency key");
+entries.set(recoveryKey, "{invalid-json");
+assertEqual(readMaterializationRecovery(fakeStorage, recoveryKey), null, "malformed recovery metadata is ignored safely");
+entries.set(recoveryKey, JSON.stringify({ ...recoveryRecord, workspaceId: "wrong" }));
+assertEqual(readMaterializationRecovery(fakeStorage, recoveryKey), null, "mismatched recovery identity is rejected");
+clearMaterializationRecovery(fakeStorage, recoveryKey);
+assertEqual(readMaterializationRecovery(fakeStorage, recoveryKey), null, "terminal failure can clear stale recovery metadata");
+console.log("PASS  malformed, mismatched, and cleared recovery metadata cannot trigger a request");
+
+const terminalProgress = completedMaterializationProgress({
+  status: "RUNNING",
+  progress_percent: 73,
+  phase: "persistence",
+  stage: "Persisting snapshot",
+  stage_index: 12,
+  stage_count: 13,
+  snapshot_id: "immutable-snapshot-id",
+});
+assertEqual(terminalProgress.status, "COMPLETED", "durable completion is authoritative");
+assertEqual(terminalProgress.progress_percent, 100, "durable completion renders 100 percent");
+assertEqual(terminalProgress.stage, "Materialization complete", "terminal stage label");
+assertEqual(terminalProgress.stage_index, 13, "terminal stage index");
+assertEqual(terminalProgress.stage_count, 13, "terminal stage count");
+assertEqual(terminalProgress.snapshot_id, "immutable-snapshot-id", "terminal normalization preserves snapshot identity");
+console.log("PASS  completed durable status is rendered as 100 percent at stage 13 of 13");

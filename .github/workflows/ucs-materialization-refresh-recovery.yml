@@ -1,0 +1,58 @@
+name: UCS materialization refresh recovery regression
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "frontend/src/app/workspace/**/ucs/**"
+      - "frontend/src/lib/ucsMaterializationProgress.ts"
+      - "frontend/tests/ucsMaterializationProgress.regression.ts"
+      - "frontend/tests/ucsMaterializationProgressSource.regression.mjs"
+      - "frontend/package.json"
+      - "frontend/package-lock.json"
+      - ".github/workflows/ucs-materialization-refresh-recovery.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ucs-materialization-refresh-recovery-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  frontend-refresh-recovery:
+    name: UCS refresh recovery, type check and production build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run UCS materialization refresh recovery regressions
+        run: npm run test:cil-materialization-progress
+
+      - name: Type-check frontend
+        run: npx tsc --noEmit --pretty false
+
+      # The legacy UCS page already has seven unrelated ESLint errors on
+      # the base revision. TypeScript checks the full page above; lint the
+      # new standalone recovery helper without masking those existing rules.
+      - name: Lint UCS materialization recovery helper
+        run: npx eslint src/lib/ucsMaterializationProgress.ts
+
+      - name: Build production frontend
+        run: npm run build
