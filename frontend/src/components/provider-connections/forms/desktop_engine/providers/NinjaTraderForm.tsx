@@ -9,9 +9,9 @@ export const ninjaTraderFormDefinition: ProviderFormDefinition = {
     title: "NinjaTrader Desktop Connection",
 
     description:
-        "Connect TTL to NinjaTrader Desktop through the native TTL desktop bridge. "
-        + "The bridge endpoint is managed automatically by TTL. "
-        + "NinjaTrader accounts are discovered directly from the native platform.",
+        "Connect TTL to NinjaTrader Desktop through the installed local TTL AddOn. "
+        + "The workstation Agent provisions a per-user protected key for local discovery. "
+        + "Account selection remains explicit and is never silently substituted.",
 
     fields: [
         {
@@ -34,7 +34,8 @@ export const ninjaTraderFormDefinition: ProviderFormDefinition = {
 
             description:
                 "Run NinjaTrader Desktop with the TTL NinjaTrader AddOn installed. "
-                + "TTL automatically connects to the local evidence bridge.",
+                + "The AddOn exposes read-only data on the local loopback interface; "
+                + "the workstation Agent provisions a separate DPAPI-protected local key.",
         },
 
         {
@@ -71,7 +72,7 @@ export const ninjaTraderFormDefinition: ProviderFormDefinition = {
     agentWorkflow: {
         discovery: "The Agent detects NinjaTrader and checks the existing local TTL AddOn health endpoint.",
         readiness: "The AddOn health response is distinct from account authentication and account selection.",
-        authentication: "The existing NinjaTrader AddOn/bridge authentication and adapter remain authoritative; no API key is collected by the Agent.",
+        authentication: "The workstation Agent provisions a separate DPAPI CurrentUser key for local AddOn discovery. The engine bridge still requires the canonical Provider Connection credential path; no local key is synchronized to cloud inventory or collected in this form.",
     },
 };
 
