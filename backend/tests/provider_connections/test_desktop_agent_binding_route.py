@@ -323,3 +323,42 @@ def test_binding_route_conflict_rolls_back_until_explicit_replacement_is_request
     assert db.commit_count == 1
     assert db.rollback_count == 1
     assert events[-2:] == ["agent_inventory.select", "db.commit"]
+
+
+def test_binding_route_rejects_non_desktop_connection_before_agent_inventory_read(monkeypatch):
+    db, service, psc, events = _install_route_doubles(monkeypatch)
+    _create_connection(db, service)
+    service.connection["engine"] = "gateway_trading_engine"
+
+    with pytest.raises(HTTPException) as mismatch:
+        _bind_selection(db, service)
+
+    assert mismatch.value.status_code == 409
+    assert mismatch.value.detail["code"] == "desktop_agent_binding_engine_mismatch"
+    assert db.executed_params == []
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
+    assert psc.bind_calls == []
+    assert events == ["connection.create", "db.rollback"]
+
+
+def test_binding_route_rejects_missing_inventory_and_preserves_existing_psc_binding(monkeypatch):
+    existing = {
+        "agent": {"agent_id": "existing-agent"},
+        "installation": {"installation_id": "9" * 64},
+        "account": {"account_ref": "8" * 64},
+    }
+    db, service, psc, events = _install_route_doubles(monkeypatch, existing_binding=existing)
+    _create_connection(db, service)
+    db.row = None
+
+    with pytest.raises(HTTPException) as unavailable:
+        _bind_selection(db, service)
+
+    assert unavailable.value.status_code == 409
+    assert unavailable.value.detail["code"] == "desktop_agent_inventory_unavailable"
+    assert psc.existing_binding == existing
+    assert psc.bind_calls == []
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
+    assert events == ["connection.create", "agent_inventory.select", "db.rollback"]
