@@ -1054,10 +1054,12 @@ export default function InternalClaimViewPage() {
       ) {
         // The durable request ledger is authoritative. Keep the terminal
         // receipt visible at 100% while rehydrating the canonical claim view.
-        const completed = completedMaterializationProgress(status) as UCSClaimMaterializationResponse;
-        if (normalizedStatus === "COMPLETED_WITH_WARNINGS") {
-          completed.status = "COMPLETED_WITH_WARNINGS";
-        }
+        const completed = completedMaterializationProgress(
+          status,
+          normalizedStatus === "COMPLETED_WITH_WARNINGS"
+            ? "COMPLETED_WITH_WARNINGS"
+            : "COMPLETED",
+        ) as UCSClaimMaterializationResponse;
         setMaterializationProgress(completed);
         setMaterializationError("");
         persistRecovery(operationId);
@@ -1388,20 +1390,17 @@ export default function InternalClaimViewPage() {
               : current,
           );
         } else {
-          try {
-            clearMaterializationRecovery(window.sessionStorage, storageKey);
-          } catch {
-            // A stale locator cannot mutate or delete server-side claim data.
-          }
+          // A status/authorization error does not prove the durable operation
+          // failed. Retain its locator so a later refresh can retry the read.
           setMaterializationProgress((current) =>
             current
               ? {
                   ...current,
-                  status: "FAILED",
-                  stage: "Materialization recovery failed",
+                  status: "RUNNING",
+                  stage: "Recovery requires attention",
                   message,
                 }
-              : null,
+              : current,
           );
         }
       } finally {
