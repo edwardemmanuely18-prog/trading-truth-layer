@@ -88,7 +88,7 @@ jobs:
           python -m unittest discover -s tests -v
       - name: Build Windows console smoke-test executable
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --console --name TTLIBKRBridgeSmokeTest --paths desktop/ibkr-bridge --collect-all keyring --collect-all win32ctypes --hidden-import keyring.backends.Windows --hidden-import app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adapter --exclude-module ibapi desktop/ibkr-bridge/ttl_ibkr_bridge_desktop.py
+          python -m PyInstaller --noconfirm --clean --onefile --console --name TTLIBKRBridgeSmokeTest --paths desktop/ibkr-bridge --paths desktop/ttl-local-provider-connector/src --collect-all keyring --collect-all cryptography --collect-all win32ctypes --hidden-import keyring.backends.Windows --hidden-import app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adapter --exclude-module ibapi desktop/ibkr-bridge/ttl_ibkr_bridge_desktop.py
       - name: Verify packaged Windows runtime and credential backend
         shell: pwsh
         run: |
@@ -97,7 +97,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Packaged Windows credential-backend self-test failed." }
       - name: Build customer-facing windowed Windows executable
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name TTLIBKRBridge --paths desktop/ibkr-bridge --collect-all keyring --collect-all win32ctypes --hidden-import keyring.backends.Windows --hidden-import app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adapter --exclude-module ibapi desktop/ibkr-bridge/ttl_ibkr_bridge_desktop.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name TTLIBKRBridge --paths desktop/ibkr-bridge --paths desktop/ttl-local-provider-connector/src --collect-all keyring --collect-all cryptography --collect-all win32ctypes --hidden-import keyring.backends.Windows --hidden-import app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adapter --exclude-module ibapi desktop/ibkr-bridge/ttl_ibkr_bridge_desktop.py
       - name: Upload unsigned Windows CI artifact
         uses: actions/upload-artifact@v4
         with:
@@ -140,7 +140,7 @@ jobs:
           python -m unittest discover -s tests -v
       - name: Build macOS app bundle
         run: |
-          python -m PyInstaller --noconfirm --clean --onedir --windowed --name TTLIBKRBridge --paths desktop/ibkr-bridge --collect-all keyring --hidden-import keyring.backends.macOS --hidden-import app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adapter --exclude-module ibapi desktop/ibkr-bridge/ttl_ibkr_bridge_desktop.py
+          python -m PyInstaller --noconfirm --clean --onedir --windowed --name TTLIBKRBridge --paths desktop/ibkr-bridge --paths desktop/ttl-local-provider-connector/src --collect-all keyring --collect-all cryptography --hidden-import keyring.backends.macOS --hidden-import app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adapter --exclude-module ibapi desktop/ibkr-bridge/ttl_ibkr_bridge_desktop.py
       - name: Verify packaged macOS application
         run: |
           test -d "dist/TTLIBKRBridge.app"
