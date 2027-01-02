@@ -3542,6 +3542,19 @@ class DesktopTranslator(BaseTranslator):
                     or envelope.get("from_time") is not None
                 ) else None)
             ),
+            summary={
+                **(
+                    dict(envelope.get("summary") or {})
+                    if isinstance(envelope.get("summary"), dict)
+                    else {}
+                ),
+                # Provider order/deal query completeness is retained as
+                # diagnostic metadata only. It is not promoted to historical
+                # reporting-period coverage or position/trade evidence.
+                "source_collection_completeness": dict(
+                    envelope.get("source_collection_completeness") or {}
+                ),
+            },
         )
 
 
