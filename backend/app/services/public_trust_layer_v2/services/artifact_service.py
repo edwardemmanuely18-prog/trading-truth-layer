@@ -4220,7 +4220,12 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
             verification_ref = _mapping(lineage.get("internal_source_refs")).get("verification_certificate_id")
             if verification_ref is not None:
                 verification_ref = str(verification_ref).strip()
-                verification_uri = _canonical_claim_verification_url(\n                    verification_ref,\n                    workspace_id=workspace_id,\n                    artifact_id=artifact_id,\n                    artifact_version=artifact_version,\n                )
+                verification_uri = _canonical_claim_verification_url(
+                    verification_ref,
+                    workspace_id=workspace_id,
+                    artifact_id=artifact_id,
+                    artifact_version=artifact_version,
+                )
             metadata = {
                 "source_kind": "CANONICAL_UCS_TVS",
                 "publication_authorized": False,
