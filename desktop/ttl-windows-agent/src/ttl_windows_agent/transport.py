@@ -8,6 +8,7 @@ import hashlib
 import json
 import logging
 import random
+import re
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -24,6 +25,18 @@ from .state import AgentStateStore
 
 class AgentTransportError(RuntimeError):
     pass
+
+
+_PROVIDER_KEY_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+
+
+def _normalize_provider_executor_key(value: str) -> str:
+    if not isinstance(value, str):
+        raise AgentTransportError("Provider executor key is invalid.")
+    normalized = value.strip().lower()
+    if not _PROVIDER_KEY_PATTERN.fullmatch(normalized):
+        raise AgentTransportError("Provider executor key is invalid.")
+    return normalized
 
 
 class AgentAuthorizationError(AgentTransportError):
@@ -96,8 +109,45 @@ class AgentTransportClient:
         )
         self.provider_connector_pairing_client = provider_connector_pairing_client
         self.provider_connector_command_client = provider_connector_command_client
-        self.provider_connector_executors = dict(provider_connector_executors or {})
+        self.provider_connector_executors: dict[
+            str, Callable[[dict[str, Any], AgentStateStore], dict[str, Any]]
+        ] = {}
+        self._provider_executor_lock = threading.RLock()
+        for provider_key, executor in (provider_connector_executors or {}).items():
+            normalized_key = _normalize_provider_executor_key(provider_key)
+            if not callable(executor):
+                raise AgentTransportError("Provider executor must be callable.")
+            if normalized_key in self.provider_connector_executors:
+                raise AgentTransportError("Provider executor is already registered.")
+            self.provider_connector_executors[normalized_key] = executor
         self._next_provider_enrollment_poll_at = 0.0
+
+    def register_provider_executor(
+        self,
+        provider_key: str,
+        executor: Callable[[dict[str, Any], AgentStateStore], dict[str, Any]],
+    ) -> None:
+        """Attach one explicitly approved local executor without changing transport ownership."""
+        key = _normalize_provider_executor_key(provider_key)
+        if not callable(executor):
+            raise AgentTransportError("Provider executor must be callable.")
+        with self._provider_executor_lock:
+            if key in self.provider_connector_executors:
+                raise AgentTransportError("Provider executor is already registered.")
+            self.provider_connector_executors[key] = executor
+
+    def unregister_provider_executor(
+        self,
+        provider_key: str,
+        executor: Callable[[dict[str, Any], AgentStateStore], dict[str, Any]],
+    ) -> bool:
+        """Remove only the exact handler installed by a caller; never remove another owner."""
+        key = _normalize_provider_executor_key(provider_key)
+        with self._provider_executor_lock:
+            if self.provider_connector_executors.get(key) is not executor:
+                return False
+            del self.provider_connector_executors[key]
+            return True
 
     async def run_forever(self, stop_event: threading.Event) -> None:
         attempt = 0
@@ -418,7 +468,12 @@ class AgentTransportClient:
         limit: int = 5,
     ) -> int:
         """Execute connector commands only when an adapter explicitly registers a handler."""
-        executor = self.provider_connector_executors.get(str(provider_key or "").strip().lower())
+        try:
+            provider_executor_key = _normalize_provider_executor_key(provider_key)
+        except AgentTransportError:
+            return 0
+        with self._provider_executor_lock:
+            executor = self.provider_connector_executors.get(provider_executor_key)
         if executor is None or self.provider_connector_command_client is None:
             return 0
 
