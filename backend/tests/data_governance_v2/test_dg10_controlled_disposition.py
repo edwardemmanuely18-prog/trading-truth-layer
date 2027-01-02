@@ -173,8 +173,8 @@ def test_dg10_routes_have_distinct_capabilities_and_inventory_is_reconciled():
     assert inventory["router_registration_count"] == 66
     assert inventory["route_registration_count"] == len(inventory["routes"])
     assert inventory["unique_method_path_count"] == len(observed)
-    assert inventory["route_registration_count"] == 812
-    assert inventory["unique_method_path_count"] == 808
+    assert inventory["route_registration_count"] == 813
+    assert inventory["unique_method_path_count"] == 809
 
 
 def test_dg10_public_service_contract_is_exported():

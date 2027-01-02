@@ -14,6 +14,17 @@ from app.services.institutional_evidence_connectivity.general_acquisition_policy
     GENERAL_SOURCE_MAPPING_BINDINGS,
     approved_general_mapping_binding_for,
 )
+from app.services.institutional_evidence_connectivity.contracts.common import MetricPolicy, Pillar
+from app.services.institutional_evidence_connectivity.general_acquisition_policy import (
+    ApprovedGeneralMappingBinding,
+    GeneralAcquisitionPolicyError,
+    source_profile_qualified_claim_mapping_registry,
+)
+from app.services.institutional_evidence_connectivity.services.ucs_requirement_mapping import (
+    DEFAULT_MAPPING_REGISTRY_VERSION,
+    UCSRequirementMapping,
+    UCSRequirementMappingRegistry,
+)
 
 EXPECTED_STAGING_HOST = "ep-twilight-feather-alihwte3.c-3.eu-central-1.aws.neon.tech"
 EXPECTED_STAGING_DATABASE = "neondb"
@@ -296,3 +307,145 @@ def test_local_operator_request_requires_development_environment_and_loopback_pe
     assert not _is_local_loopback_operator_request(
         build_request(request_host="api.example.com"), environ={"ENVIRONMENT": "development"},
     )
+
+
+def _approved_identity_mapping():
+    from app.services.institutional_evidence_connectivity.services.ucs_requirement_mapping import (
+        INSTITUTIONAL_SOURCE_ADAPTER,
+    )
+
+    return UCSRequirementMapping(
+        mapping_id="identity-authentication-provider-v1",
+        registry_version=DEFAULT_MAPPING_REGISTRY_VERSION,
+        ucs_methodology_version="UCS-V2-IDENTITY-1",
+        approval_status="APPROVED",
+        approval_reference="ADR-IEC-IDENTITY-AUTH-001",
+        claim_type="IDENTITY",
+        semantic_evidence_type="authentication",
+        requirement_level="REQUIRED",
+        requirement_role="PRIMARY",
+        source_engines=(),
+        source_adapter_families=(INSTITUTIONAL_SOURCE_ADAPTER,),
+        source_profile_id="evidence-profile-identity-v1",
+        source_evidence_profile_version=3,
+        source_schema_version="identity-v1",
+        source_adapter_ref="institutional-https-json-v1",
+        source_metric_keys=(),
+        conditional_required=False,
+        pillar_refs=(Pillar.IDENTITY,),
+        claim_family="IDENTITY",
+        evidence_family="IDENTITY_AUTHENTICATION",
+        record_types=("AUTHENTICATION_SESSION",),
+        required_fields=("session_id", "authenticated_at"),
+        optional_fields=("authentication_method",),
+        granularity="SESSION",
+        minimum_coverage_ratio=1.0,
+        minimum_independent_sources=1,
+        source_metric_policy=MetricPolicy.RAW_EVIDENCE_REQUIRED,
+        accepted_source_metric_keys=(),
+        metadata={
+            "claim_family": "IDENTITY",
+            "pillar_refs": ("IDENTITY",),
+            "requirement_level": "REQUIRED",
+            "requirement_role": "PRIMARY",
+        },
+    )
+
+
+def test_approved_claim_mapping_is_bound_to_exact_active_source_evidence_profile(monkeypatch):
+    import app.services.institutional_evidence_connectivity.general_acquisition_policy as policy
+
+    mapping = _approved_identity_mapping()
+    registry = UCSRequirementMappingRegistry(mappings=(mapping,))
+    binding = ApprovedGeneralMappingBinding(
+        system_key="institution-identity-api",
+        schema_version="identity-v1",
+        source_role="IDENTITY",
+        mapping_registry=registry,
+        selected_mapping_ids=(mapping.mapping_id,),
+        approval_reference="ADR-IEC-IDENTITY-MAPPING-BINDING-001",
+    )
+    monkeypatch.setattr(policy, "GENERAL_SOURCE_MAPPING_BINDINGS", (binding,))
+    connection = SimpleNamespace(
+        workspace_id=12,
+        psc_id="psc-identity-12",
+        system_key="institution-identity-api",
+        expected_schema_version="identity-v1",
+        source_role="IDENTITY",
+    )
+    source_profile = SimpleNamespace(
+        profile_id="evidence-profile-identity-v1",
+        workspace_id=12,
+        psc_id="psc-identity-12",
+        version=3,
+        schema_identity="identity-v1",
+        active=True,
+    )
+
+    qualified, selected = source_profile_qualified_claim_mapping_registry(
+        connection, source_profile,
+    )
+    entry = qualified._mappings_by_id[mapping.mapping_id]
+
+    assert selected == (mapping.mapping_id,)
+    assert entry.source_profile_id == source_profile.profile_id
+    assert entry.source_evidence_profile_version == 3
+    assert entry.source_schema_version == "identity-v1"
+    assert entry.source_adapter_ref == "institutional-https-json-v1"
+
+
+def test_claim_mapping_binding_fails_closed_for_mismatched_or_inactive_source_profile(monkeypatch):
+    import app.services.institutional_evidence_connectivity.general_acquisition_policy as policy
+
+    mapping = _approved_identity_mapping()
+    registry = UCSRequirementMappingRegistry(mappings=(mapping,))
+    binding = ApprovedGeneralMappingBinding(
+        system_key="institution-identity-api",
+        schema_version="identity-v1",
+        source_role="IDENTITY",
+        mapping_registry=registry,
+        selected_mapping_ids=(mapping.mapping_id,),
+        approval_reference="ADR-IEC-IDENTITY-MAPPING-BINDING-002",
+    )
+    monkeypatch.setattr(policy, "GENERAL_SOURCE_MAPPING_BINDINGS", (binding,))
+    connection = SimpleNamespace(
+        workspace_id=12,
+        psc_id="psc-identity-12",
+        system_key="institution-identity-api",
+        expected_schema_version="identity-v1",
+        source_role="IDENTITY",
+    )
+    invalid_profiles = (
+        SimpleNamespace(
+            profile_id="evidence-profile-identity-v1",
+            workspace_id=13,
+            psc_id="psc-identity-12",
+            version=3,
+            schema_identity="identity-v1",
+            active=True,
+        ),
+        SimpleNamespace(
+            profile_id="evidence-profile-identity-v1",
+            workspace_id=12,
+            psc_id="psc-identity-12",
+            version=3,
+            schema_identity="identity-v2",
+            active=True,
+        ),
+        SimpleNamespace(
+            profile_id="evidence-profile-identity-v1",
+            workspace_id=12,
+            psc_id="psc-identity-12",
+            version=3,
+            schema_identity="identity-v1",
+            active=False,
+        ),
+    )
+    for source_profile in invalid_profiles:
+        try:
+            source_profile_qualified_claim_mapping_registry(connection, source_profile)
+        except GeneralAcquisitionPolicyError:
+            continue
+        raise AssertionError("mismatched or inactive source profile was accepted")
+
+

@@ -6,6 +6,8 @@ on:
       - main
     paths:
       - "backend/app/api/routes/iec_claim_acquisition.py"
+      - "backend/app/api/routes/iec_claim_scoped_acquisition.py"
+      - "backend/app/api/routes/institutional_evidence_connectivity.py"
       - "backend/app/services/claim_operations_v2/claim_lifecycle_gate.py"
       - "backend/app/services/claim_operations_v2/claim_materialization.py"
       - "backend/app/services/claim_operations_v2/evidence_eligibility.py"
@@ -63,7 +65,9 @@ jobs:
             app/services/claim_operations_v2/proof_alternative_registry.py \
             app/services/institutional_evidence_connectivity \
             app/services/source_native_contract_v2/contract.py \
-            app/api/routes/iec_claim_acquisition.py
+            app/api/routes/iec_claim_acquisition.py \
+            app/api/routes/iec_claim_scoped_acquisition.py \
+            app/api/routes/institutional_evidence_connectivity.py
 
       - name: Run proof registry and Verify lifecycle regressions
         run: |
@@ -75,4 +79,7 @@ jobs:
             app/services/institutional_evidence_connectivity/tests/test_capability_routing.py \
             app/services/institutional_evidence_connectivity/tests/test_institutional_uea_adapter.py \
             app/services/institutional_evidence_connectivity/tests/test_uea_metric_registry.py \
-            app/services/institutional_evidence_connectivity/tests/test_iec_claim_acquisition_route.py
+            app/services/institutional_evidence_connectivity/tests/test_iec_claim_acquisition_route.py \
+            app/services/institutional_evidence_connectivity/tests/test_general_acquisition_api.py \
+            app/services/institutional_evidence_connectivity/tests/test_persisted_runtime.py \
+            app/services/institutional_evidence_connectivity/tests/test_service_factory_scope_proof.py

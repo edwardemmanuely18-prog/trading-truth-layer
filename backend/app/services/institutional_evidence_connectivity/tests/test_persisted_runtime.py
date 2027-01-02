@@ -104,24 +104,23 @@ def test_persisted_institutional_builder_injects_exact_connection_resolver(monke
             return None
 
     repository = ConnectionRepository()
-    sentinel = object()
+    service = object()
     captured = {}
 
     def fake_build(**kwargs):
         captured.update(kwargs)
-        return sentinel
+        return service
 
     monkeypatch.setattr(
         persisted_runtime,
-        "build_persisted_scoped_mt5_iec_runtime",
+        "build_institutional_source_iec_service",
         fake_build,
     )
-    result = persisted_runtime.build_persisted_institutional_source_iec_runtime(
-        provider_connections_service=object(),
+    facade = persisted_runtime.build_persisted_institutional_source_iec_runtime(
         institutional_connection_repository=repository,
     )
 
-    assert result is sentinel
+    assert facade.service is service
     assert callable(captured["institutional_system_resolver"])
     resolver = captured["institutional_system_resolver"]
     assert resolver(
@@ -154,18 +153,27 @@ def test_persisted_institutional_builder_rejects_cross_scope_repository_result(m
         def get_model(self, *_args):
             return wrong_connection
 
+    captured = {}
+
+    def fake_build(**kwargs):
+        captured.update(kwargs)
+        return object()
+
     monkeypatch.setattr(
         persisted_runtime,
-        "build_persisted_scoped_mt5_iec_runtime",
-        lambda **kwargs: kwargs["institutional_system_resolver"],
+        "build_institutional_source_iec_service",
+        fake_build,
     )
-    resolver = persisted_runtime.build_persisted_institutional_source_iec_runtime(
-        provider_connections_service=object(),
+    persisted_runtime.build_persisted_institutional_source_iec_runtime(
         institutional_connection_repository=BadRepository(),
     )
 
     with pytest.raises(RuntimeError, match="cross-scope record"):
-        resolver(profile.workspace_id, profile.institutional_profile_id, "connection-exact")
+        captured["institutional_system_resolver"](
+            profile.workspace_id,
+            profile.institutional_profile_id,
+            "connection-exact",
+        )
 
 
 def test_persisted_institutional_builder_rejects_overridden_resolver():
@@ -175,6 +183,5 @@ def test_persisted_institutional_builder_rejects_overridden_resolver():
 
     with pytest.raises(TypeError, match="owned by this persisted composition helper"):
         build_persisted_institutional_source_iec_runtime(
-            provider_connections_service=object(),
             institutional_system_resolver=lambda *_args: None,
         )
