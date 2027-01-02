@@ -10,8 +10,8 @@ const monitorStart = page.indexOf("const monitorMaterialization = useCallback(as
 assert.notEqual(monitorStart, -1, "durable operation monitor must exist");
 const recoveryEffectStart = page.indexOf("// Reconnect after a browser refresh");
 assert.notEqual(recoveryEffectStart, -1, "refresh recovery effect must exist");
-const handler = page.slice(handlerStart, monitorStart);
-const monitor = page.slice(monitorStart, recoveryEffectStart);
+const monitor = page.slice(monitorStart, handlerStart);
+const handler = page.slice(handlerStart, recoveryEffectStart);
 const recoveryEffect = page.slice(recoveryEffectStart, page.indexOf("  useEffect(() => {\n    void loadClaim();", recoveryEffectStart));
 
 const duplicateGuard = handler.indexOf("if (materializationInFlightRef.current) return;");
