@@ -1,0 +1,54 @@
+name: Claim lifecycle all-claim-types regression
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "backend/app/services/claim_operations_v2/claim_lifecycle_gate.py"
+      - "backend/app/services/claim_operations_v2/models.py"
+      - "backend/app/services/claim_operations_v2/requirement_policy.py"
+      - "backend/tests/test_claim_lifecycle_gate_all_claim_types.py"
+      - ".github/workflows/claim-lifecycle-all-claim-types-regression.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  all-claim-types-lifecycle-gate:
+    name: Canonical lifecycle blocker matrix for all twelve claim types
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: sqlite:///./claim-lifecycle-all-claims-ci.db
+      TTL_DATABASE_SERVICE: api
+      APP_ENV: test
+      SECRET_KEY: claim-lifecycle-all-claims-ci-only
+      TTL_ENTITLEMENTS_V2_ENABLED: "true"
+      PYTHONPATH: app/services
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install backend requirements and pytest
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pytest
+      - name: Compile canonical lifecycle modules
+        run: |
+          python -m compileall -q \
+            app/services/claim_operations_v2/claim_lifecycle_gate.py \
+            app/services/claim_operations_v2/models.py \
+            app/services/claim_operations_v2/requirement_policy.py
+      - name: Run all-claim-type lifecycle blocker matrix
+        run: |
+          python -m pytest -q tests/test_claim_lifecycle_gate_all_claim_types.py
