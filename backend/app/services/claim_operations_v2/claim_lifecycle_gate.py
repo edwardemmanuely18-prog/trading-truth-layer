@@ -742,11 +742,36 @@ class ClaimLifecycleGate:
         decisions = tuple(requirement_decisions or ())
         policy_rows = tuple(zip(requirements, decisions))
 
+        # Lifecycle blockers come only from canonical, active REQUIRED
+        # claim requirements. Evidence Eligibility also reports supporting and
+        # optional semantic classes (often UNAVAILABLE); those states are useful
+        # diagnostics, but must never be promoted into lifecycle missing labels.
+        active_required_target_counts: dict[str, int] = {}
+        for requirement, decision in policy_rows:
+            if not (
+                cls._normalized_token(getattr(requirement, "level", "")) == "REQUIRED"
+                and getattr(decision, "required", None) is True
+                and (
+                    (
+                        bool(getattr(requirement, "conditional_required", False))
+                        and getattr(decision, "state", "") == "CONDITION_ACTIVATED"
+                    )
+                    or (
+                        not bool(getattr(requirement, "conditional_required", False))
+                        and getattr(decision, "state", "") == "REQUIRED"
+                    )
+                )
+            ):
+                continue
+            target = canonical_evidence_type(getattr(requirement, "evidence_type", ""))
+            if target:
+                active_required_target_counts[target] = active_required_target_counts.get(target, 0) + 1
+        active_required_targets = set(active_required_target_counts)
         missing_keys = {
             canonical_evidence_type(value)
             for value in missing_required
             if str(value or "").strip()
-        }
+        } & active_required_targets
         missing_states = {
             "MISSING", "UNAVAILABLE", "NOT_OBSERVED", "EXPECTED_BUT_NOT_ACQUIRED",
             "EXPECTED_NOT_REPRESENTED", "UNSATISFIED", "NOT_SATISFIED",
@@ -755,14 +780,17 @@ class ClaimLifecycleGate:
         status_missing = {
             target
             for target, status in status_by_type.items()
-            if status.get("required_missing") is True
-            or any(
-                cls._normalized_token(status.get(name)) in missing_states
-                for name in (
-                    "availability_state", "requirement_state",
-                    "requirement_result", "state", "status",
+            if target in active_required_targets
+            and (
+                status.get("required_missing") is True
+                or any(
+                    cls._normalized_token(status.get(name)) in missing_states
+                    for name in (
+                        "availability_state", "requirement_state",
+                        "requirement_result", "state", "status",
+                    )
+                    if status.get(name) is not None
                 )
-                if status.get(name) is not None
             )
         }
         reported_missing = (missing_keys | status_missing) - {
@@ -770,6 +798,9 @@ class ClaimLifecycleGate:
         }
 
         grouped: dict[str, list[tuple[str, Mapping[str, Any]]]] = {}
+        # A malformed proof descriptor for an active target poisons that target,
+        # but is not itself counted as a second canonical mandatory obligation.
+        blocked_targets: set[str] = set()
         rejected: list[str] = []
         seen_group_ids: set[str] = set()
         claim_token = cls._normalized_token(claim_type)
@@ -829,7 +860,7 @@ class ClaimLifecycleGate:
             ):
                 rejected.append(f"{group_id}: proof group contract is incomplete or does not match this claim")
                 if target and active_target_rows and level == "REQUIRED":
-                    grouped.setdefault(target, []).append((group_id, {"eligible": False}))
+                    blocked_targets.add(target)
                 continue
 
             # The materializer marks unconditional groups required. Conditional
@@ -838,7 +869,7 @@ class ClaimLifecycleGate:
             if (not conditional and required_flag is not True) or (conditional and required_flag is not False):
                 rejected.append(f"{group_id}: proof group required/conditional flags are inconsistent")
                 if active_target_rows:
-                    grouped.setdefault(target, []).append((group_id, {"eligible": False}))
+                    blocked_targets.add(target)
                 continue
 
             matching_policy_rows = []
@@ -872,13 +903,13 @@ class ClaimLifecycleGate:
                     rejected.append(
                         f"{group_id}: proof group does not uniquely match the active canonical requirement role"
                     )
-                    grouped.setdefault(target, []).append((group_id, {"eligible": False}))
+                    blocked_targets.add(target)
                 continue
             if len(matching_policy_rows) != 1:
                 rejected.append(
                     f"{group_id}: proof group matches multiple active canonical obligations and is ambiguous"
                 )
-                grouped.setdefault(target, []).append((group_id, {"eligible": False}))
+                blocked_targets.add(target)
                 continue
 
             if target not in reported_missing:
@@ -954,9 +985,13 @@ class ClaimLifecycleGate:
         resolved_targets: set[str] = set()
         resolved_count = 0
         for target, group_rows in sorted(grouped.items()):
-            # Every active group for one semantic target must pass. This preserves
-            # AND between distinct mandatory groups even where their display label
-            # is the same.
+            # Malformed competing descriptors poison the semantic target. They do
+            # not create a second canonical obligation, but they cannot disappear
+            # beside a valid sibling and weaken AND semantics.
+            if target in blocked_targets:
+                continue
+            # Every valid active group for one semantic target must pass. This
+            # preserves AND between distinct mandatory groups with the same label.
             if not group_rows or not all(row.get("eligible") is True for _, row in group_rows):
                 continue
             resolved_targets.add(target)
@@ -964,7 +999,36 @@ class ClaimLifecycleGate:
                 resolved_group_targets[group_id] = target
             resolved_count += len(group_rows)
 
-        base_missing_count = max(int(missing_count or 0), len(reported_missing))
+        # Evidence Eligibility's raw missing_count can include supporting or
+        # optional semantic classes. Preserve its count only for active canonical
+        # REQUIRED obligations that have no per-type status row; otherwise the
+        # requirement-status projection is authoritative. This avoids both
+        # false blockers and an inflated minimum-coverage denominator.
+        excluded = {
+            canonical_evidence_type(value) for value in (excluded_targets or set())
+        }
+        unreported_required_count = sum(
+            count
+            for target, count in active_required_target_counts.items()
+            if target not in status_by_type
+            and target not in missing_keys
+            and target not in excluded
+        )
+        # Distinct active proof groups for one semantic target remain separate
+        # mandatory obligations (AND). One satisfied sibling cannot erase an
+        # unsatisfied group, and every satisfied group receives distinct credit.
+        additional_active_groups = sum(
+            max(0, len(group_rows) - 1)
+            for target, group_rows in grouped.items()
+            if target in reported_missing and target not in excluded
+        )
+        raw_missing_count = max(0, int(missing_count or 0))
+        unidentified_from_raw = min(
+            max(0, raw_missing_count - len(reported_missing)),
+            unreported_required_count,
+        )
+        unidentified = max(additional_active_groups, unidentified_from_raw)
+        base_missing_count = len(reported_missing) + unidentified
         resolved_count = min(resolved_count, base_missing_count)
         remaining = tuple(sorted(reported_missing - resolved_targets))
         effective_missing = max(0, base_missing_count - resolved_count)
