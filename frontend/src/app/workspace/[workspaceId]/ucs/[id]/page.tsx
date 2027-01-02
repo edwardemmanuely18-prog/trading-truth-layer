@@ -18,6 +18,8 @@ import {
   createImmediateUcsMaterializationProgress,
   expiredMaterializationLease,
   isRetryableMaterializationStatusError,
+  isUcsMaterializedSnapshotReady,
+  materializationRefreshRetryDelay,
   isMissingMaterializationOperationError,
   materializationRecoveryStorageKey,
   waitForBrowserPaint,
@@ -937,9 +939,9 @@ export default function InternalClaimViewPage() {
     }
   }, [workspaceId, claimId, requestedType, requestedVersion]);
 
-  // Refresh after a server-side action without doing a full browser reload.
-  // Plane A updates immediately; the potentially slow Plane B hydration stays
-  // visible as a localized loading state instead of replacing the whole page.
+  // Refresh the exact claim/version after a server-side action without a
+  // browser reload. Read the complete response atomically so a Plane A-only
+  // intermediate read cannot replace an already-committed Plane B projection.
   const refreshAfterAction = useCallback(async (
     requireMaterializedSnapshot = false,
   ) => {
