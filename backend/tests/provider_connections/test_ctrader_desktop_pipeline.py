@@ -26,6 +26,9 @@ from app.services.universal_evidence_adapter.synchronization.synchronizer import
     SynchronizationStatus,
     UniversalEvidenceSynchronizer,
 )
+from app.services.universal_evidence_adapter.synchronization.provenance_builder import (
+    ProvenanceBuilder,
+)
 from app.services.provider_connections.models import (
     ConnectionEnvironment,
     ConnectionHealth,
@@ -310,6 +313,16 @@ def test_ctrader_adapter_completes_desktop_to_uea_pipeline_without_persisting():
         provider_source_context_id="psc-ctrader-certification",
     )
     assert raw_evidence
+
+    # cTrader DEAL is the provider-native fill surface. It contributes the
+    # approved EXECUTION semantic without creating a duplicate EXECUTION row.
+    # Its raw entry_price/executed_at and native position relationship must
+    # satisfy the shared desktop completeness contract.
+    deal_raw = next(item for item in raw_evidence if item.evidence_type.value == "DEAL")
+    assert deal_raw.provider_ids.position_id == "position-1"
+    deal_completeness = ProvenanceBuilder.assess_completeness(deal_raw)
+    assert deal_completeness.missing_required_fields == ()
+    assert deal_completeness.required_missing == 0
     assert all(item.metadata.workspace.workspace_id == 41 for item in raw_evidence)
     assert all(
         item.custom_fields.get("source_engine") == "DESKTOP_TRADING_ENGINE"
@@ -745,3 +758,128 @@ def test_desktop_synchronization_records_provider_exception_as_failed_attempt(mo
     session = service._get_synchronization_session(runtime.connection.id, workspace_id=41)
     assert session is not None
     assert session["status"] == "failed"
+
+def test_ctrader_native_order_surface_merges_historical_and_reconcile_rows_once_per_sync():
+    class ReconcileRequest:
+        ctidTraderAccountId = None
+
+    class OrderListRequest:
+        ctidTraderAccountId = None
+        fromTimestamp = None
+        toTimestamp = None
+
+    def provider_order(order_id, *, status, executed_native):
+        return SimpleNamespace(
+            orderId=order_id,
+            clientOrderId=f"client-{order_id}",
+            orderType="MARKET",
+            orderStatus=status,
+            timeInForce="GOOD_TILL_CANCEL",
+            executedVolume=executed_native,
+            limitPrice=None,
+            stopPrice=None,
+            utcLastUpdateTimestamp=1_798_000_000_000,
+            tradeData=SimpleNamespace(
+                symbolId=1,
+                symbol=None,
+                tradeSide=1,
+                volume=10_000_000,
+                openTimestamp=1_798_000_000_000,
+                stopLoss=None,
+                takeProfit=None,
+                comment=None,
+            ),
+        )
+
+    historical_order_1 = provider_order(
+        101, status="FILLED", executed_native=10_000_000
+    )
+    historical_order_2 = provider_order(
+        202, status="CANCELLED", executed_native=0
+    )
+    current_order_1 = provider_order(
+        101, status="PARTIALLY_FILLED", executed_native=4_000_000
+    )
+
+    native = _CTraderOpenApiClient.__new__(_CTraderOpenApiClient)
+    native.ProtoOAReconcileReq = ReconcileRequest
+    native.ProtoOAOrderListReq = OrderListRequest
+    native._selected_account = {"account_id": "48298956"}
+    native._history_orders_cache = None
+    native._history_query_bounds_cache = None
+    native._symbol_name = lambda symbol_id: "EURUSD" if symbol_id == 1 else None
+
+    history_calls = []
+    reconcile_calls = []
+
+    def send(request):
+        if isinstance(request, ReconcileRequest):
+            reconcile_calls.append(request)
+            return SimpleNamespace(position=[], order=[current_order_1])
+        if isinstance(request, OrderListRequest):
+            history_calls.append(request)
+            return SimpleNamespace(order=[historical_order_1, historical_order_2])
+        raise AssertionError(f"Unexpected cTrader request: {type(request).__name__}")
+
+    native._send = send
+
+    orders = native.orders()
+    by_id = {item["order_id"]: item for item in orders}
+
+    assert set(by_id) == {"101", "202"}
+    assert by_id["101"]["status"] == "PARTIALLY_FILLED"
+    assert by_id["101"]["order_observation_source"] == "CURRENT_RECONCILE"
+    assert by_id["101"]["volume_initial"] == 100_000.0
+    assert by_id["101"]["volume_executed"] == 40_000.0
+    assert by_id["101"]["volume_current"] == 60_000.0
+    assert by_id["202"]["status"] == "CANCELLED"
+    assert by_id["202"]["order_observation_source"] == "HISTORICAL_ORDER_LIST"
+    assert len(history_calls) == 1
+
+    history = native.history()
+    assert history["records"] == [historical_order_1, historical_order_2]
+    assert history["query_interval_basis"] == "PROVIDER_QUERY_INTERVAL"
+    assert len(history_calls) == 1
+    assert len(reconcile_calls) == 1
+
+    # A new synchronization cycle must retrieve a fresh provider archive.
+    native.begin_acquisition()
+    native.orders()
+    assert len(history_calls) == 2
+    assert len(reconcile_calls) == 2
+
+
+def test_ctrader_native_order_history_cache_does_not_duplicate_current_order_ids():
+    class ReconcileRequest:
+        ctidTraderAccountId = None
+
+    class OrderListRequest:
+        ctidTraderAccountId = None
+        fromTimestamp = None
+        toTimestamp = None
+
+    historical = SimpleNamespace(orderId=1)
+    current = SimpleNamespace(orderId=1)
+    native = _CTraderOpenApiClient.__new__(_CTraderOpenApiClient)
+    native.ProtoOAReconcileReq = ReconcileRequest
+    native.ProtoOAOrderListReq = OrderListRequest
+    native._selected_account = {"account_id": "48298956"}
+    native._history_orders_cache = None
+    native._history_query_bounds_cache = None
+    native._symbol_name = lambda _symbol_id: None
+
+    def send(request):
+        if isinstance(request, ReconcileRequest):
+            return SimpleNamespace(position=[], order=[current])
+        if isinstance(request, OrderListRequest):
+            return SimpleNamespace(order=[historical])
+        raise AssertionError(f"Unexpected cTrader request: {type(request).__name__}")
+
+    native._send = send
+    native._order_record = lambda order, *, observation_source: {
+        "order_id": str(order.orderId),
+        "observation_source": observation_source,
+    }
+
+    orders = native.orders()
+    assert orders == [{"order_id": "1", "observation_source": "CURRENT_RECONCILE"}]
