@@ -54,7 +54,7 @@ def make_host(tmp_path: Path, *, timeout: float = 5.0) -> WorkerProcessHost:
         interpreter_flags=("-I", "-u"),
         timeout_seconds=timeout,
     )
-    return WorkerProcessHost({"ibkr": spec}, max_concurrency=2)
+    return WorkerProcessHost({"ibkr": spec}, max_concurrency=2, allow_unsafe_test_workers=True)
 
 
 @pytest.mark.asyncio
@@ -201,7 +201,7 @@ async def test_worker_host_rejects_runtime_hash_mismatch(tmp_path):
         interpreter_flags=definition.interpreter_flags,
         timeout_seconds=definition.timeout_seconds,
     )
-    bad_host = WorkerProcessHost({"ibkr": bad_spec})
+    bad_host = WorkerProcessHost({"ibkr": bad_spec}, allow_unsafe_test_workers=True)
     with pytest.raises(WorkerExecutionError, match="worker_runtime_integrity_mismatch"):
         await bad_host.execute(make_request())
     assert bad_host.health().active_processes == 0
@@ -255,7 +255,7 @@ def test_worker_launch_spec_rejects_unsafe_entrypoint_and_flags(tmp_path):
 async def test_worker_host_bounds_queue_when_concurrency_is_saturated(tmp_path):
     host = make_host(tmp_path)
     definition = host._definitions["ibkr"]
-    host = WorkerProcessHost({"ibkr": definition}, max_concurrency=1, max_queued_requests=0)
+    host = WorkerProcessHost({"ibkr": definition}, max_concurrency=1, max_queued_requests=0, allow_unsafe_test_workers=True)
 
     first = asyncio.create_task(
         host.execute(make_request(parameters={"mode": "sleep", "seconds": 0.4}))
@@ -341,6 +341,7 @@ async def test_worker_host_close_wakes_and_rejects_queued_requests(tmp_path):
         {"ibkr": definition},
         max_concurrency=1,
         max_queued_requests=1,
+        allow_unsafe_test_workers=True,
     )
     active = asyncio.create_task(
         host.execute(make_request(parameters={"mode": "sleep", "seconds": 5}))
@@ -365,3 +366,18 @@ async def test_worker_host_close_wakes_and_rejects_queued_requests(tmp_path):
         await active
     assert host.health().queued_requests == 0
     assert host.health().active_processes == 0
+
+
+@pytest.mark.asyncio
+async def test_production_worker_host_fails_closed_without_platform_sandbox(tmp_path, monkeypatch):
+    import ttl_local_provider_connector.runtime.worker_host as worker_module
+
+    host = make_host(tmp_path)
+    definition = host._definitions["ibkr"]
+    monkeypatch.setattr(worker_module.os, "name", "posix")
+    production_host = WorkerProcessHost({"ibkr": definition})
+
+    with pytest.raises(WorkerExecutionError, match="worker_os_sandbox_unavailable"):
+        await production_host.execute(make_request())
+
+    assert production_host.health().active_processes == 0
