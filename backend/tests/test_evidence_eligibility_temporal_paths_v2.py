@@ -440,3 +440,21 @@ def test_claim_detail_projection_uses_canonical_deal_price_and_event_time(resolv
     assert by_field["price"]["state"] == "PRESENT"
     assert by_field["deal_time"]["state"] == "PRESENT"
     assert summary["declared_missing_required_field_count"] == 0
+
+@pytest.mark.parametrize("claim_type", tuple(ClaimType), ids=lambda item: item.value)
+def test_canonical_deal_fields_are_read_consistently_for_every_claim_type(resolver, claim_type):
+    record = _canonical_ctrader_deal_with_stale_completeness()
+
+    details, summary = resolver._map_evidence_details(
+        obj=record,
+        claim_type=claim_type,
+        evidence_type="DEAL",
+        matches=(),
+        custom_surface=None,
+    )
+
+    by_field = {item["field"]: item for item in details}
+    assert by_field["price"]["state"] == "PRESENT"
+    assert by_field["deal_time"]["state"] == "PRESENT"
+    assert by_field["position_id"]["state"] == "PRESENT"
+    assert summary["declared_missing_required_field_count"] == 0
