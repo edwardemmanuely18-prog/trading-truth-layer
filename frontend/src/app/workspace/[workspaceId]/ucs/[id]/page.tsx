@@ -21,7 +21,6 @@ import {
   isRetryableMaterializationStatusError,
   materializationRecoveryStorageKey,
   readMaterializationRecovery,
-  TerminalMaterializationFailure,
   type MaterializationRecoveryRecord,
   writeMaterializationRecovery,
 } from "@/lib/ucsMaterializationProgress";
