@@ -963,35 +963,54 @@ def get_ptl_artifact(
                 "verification_status": "NOT_REGISTERED",
                 "signature_valid": False,
                 "signing_key_trusted_at_issuance": False,
-                "scope_notice": "No AIV2 registration link is recorded for this PTL artifact version.",
+                "scope_notice": "No AIV2 registration link is recorded for this exact PTL artifact version.",
             }
-            return artifact
-        try:
-            artifact["integrity_verification"] = verify_registered_artifact(
-                integrity_db,
-                workspace_id=workspace_id,
-                artifact_id=str(link.get("artifact_id") or ""),
-                artifact_version=int(link.get("artifact_version") or 0),
-                expected_manifest_sha256=str(link.get("manifest_sha256") or ""),
-                expected_fields={
-                    "artifact_version": int(artifact.get("artifact_version") or 0),
-                    "producer_domain": "PUBLIC_TRUST_LAYER",
-                    "producer_kind": str(artifact.get("artifact_type") or "").upper(),
-                    "producer_artifact_ref": str(artifact.get("artifact_id") or ""),
-                    "producer_version": "PTL_ARTIFACT_SERVICE/1.0.0",
-                    "artifact_role": "PTL_INTERNAL_ARTIFACT",
-                    "classification": str(artifact.get("classification") or "").upper(),
-                    "file_name": str(artifact.get("file_name") or ""),
-                    "media_type": str(artifact.get("media_type") or "").lower(),
-                    "byte_length": int(artifact.get("byte_length") or 0),
-                    "content_sha256": str(artifact.get("content_sha256") or "").lower(),
-                },
-            )
-        except ArtifactIntegrityVerificationError as exc:
-            raise HTTPException(
-                status_code=409,
-                detail={"code": "ptl_artifact_integrity_verification_failed", "message": "The PTL artifact could not be reconciled to a trusted AIV2 signature."},
-            ) from exc
+            artifact["artifact_integrity"] = None
+        else:
+            try:
+                integrity_result = verify_registered_artifact(
+                    integrity_db,
+                    workspace_id=workspace_id,
+                    artifact_id=str(link.get("artifact_id") or ""),
+                    artifact_version=int(link.get("artifact_version") or 0),
+                    expected_manifest_sha256=str(link.get("manifest_sha256") or ""),
+                    expected_fields={
+                        "artifact_version": int(artifact.get("artifact_version") or 0),
+                        "producer_domain": "PUBLIC_TRUST_LAYER",
+                        "producer_kind": str(artifact.get("artifact_type") or "").upper(),
+                        "producer_artifact_ref": str(artifact.get("artifact_id") or ""),
+                        "producer_version": "PTL_ARTIFACT_SERVICE/1.0.0",
+                        "artifact_role": "PTL_INTERNAL_ARTIFACT",
+                        "classification": str(artifact.get("classification") or "").upper(),
+                        "file_name": str(artifact.get("file_name") or ""),
+                        "media_type": str(artifact.get("media_type") or "").lower(),
+                        "byte_length": int(artifact.get("byte_length") or 0),
+                        "content_sha256": str(artifact.get("content_sha256") or "").lower(),
+                    },
+                )
+                artifact["integrity_verification"] = integrity_result
+                role_by_type = {
+                    "VERIFICATION_CERTIFICATE": "PTL_VERIFICATION_CERTIFICATE",
+                    "INSTITUTIONAL_CLAIM_REPORT": "PTL_INSTITUTIONAL_CLAIM_REPORT",
+                    "ALLOCATOR_DUE_DILIGENCE_REPORT": "PTL_ALLOCATOR_DUE_DILIGENCE_REPORT",
+                }
+                artifact["artifact_integrity"] = {
+                    **integrity_result,
+                    "artifact_type": str(artifact.get("artifact_type") or "").upper(),
+                    "artifact_role": role_by_type.get(
+                        str(artifact.get("artifact_type") or "").upper(),
+                        "PTL_INTERNAL_ARTIFACT",
+                    ),
+                    "scope_notice": (
+                        "Authenticated workspace verification of this exact immutable internal-preview PDF. "
+                        "The verification result does not publish the report or grant document access."
+                    ),
+                }
+            except ArtifactIntegrityVerificationError as exc:
+                raise HTTPException(
+                    status_code=409,
+                    detail={"code": "ptl_artifact_integrity_verification_failed", "message": "The PTL artifact could not be reconciled to a trusted AIV2 signature."},
+                ) from exc
 
         if certificate_id is not None:
             certificate_ref = certificate_id.strip()
