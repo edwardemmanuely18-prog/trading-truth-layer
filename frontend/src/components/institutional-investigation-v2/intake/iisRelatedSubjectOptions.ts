@@ -25,7 +25,7 @@ export type IISRelatedPTLRelationshipGraph = {
 };
 
 export type IISRelatedPTLSubjectOption = Pick<
-  PTLSubject,
+  IISRelatedPTLSubject,
   "subject_id" | "subject_type" | "display_name" | "profile_status"
 > & {
   relationship_label: string;
@@ -35,8 +35,7 @@ function isCurrentRelationship(
   relationship: IISRelatedPTLRelationship,
   asOfDate: string,
 ): boolean {
-  return relationship.status === "ACTIVE"
-    && relationship.effective_from.slice(0, 10) <= asOfDate
+  return relationship.effective_from.slice(0, 10) <= asOfDate
     && (!relationship.effective_to || relationship.effective_to.slice(0, 10) >= asOfDate);
 }
 
