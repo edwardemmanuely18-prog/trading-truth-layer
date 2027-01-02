@@ -1228,6 +1228,22 @@ def finalize_ctrader_enrollment(
 
 
 
+def _project_desktop_agent_binding(
+    detail: dict[str, Any],
+    psc_binding: Any,
+) -> dict[str, Any]:
+    """Expose only the privacy-minimized Agent binding from active PSC authorization."""
+    projected = dict(detail)
+    projected["desktop_agent_binding"] = None
+    if isinstance(psc_binding, dict):
+        authorization = psc_binding.get("authorization")
+        if isinstance(authorization, dict):
+            binding = authorization.get("desktop_agent_binding")
+            if isinstance(binding, dict):
+                projected["desktop_agent_binding"] = dict(binding)
+    return projected
+
+
 # ============================================================================
 # Connection Detail
 # ============================================================================
@@ -1268,7 +1284,7 @@ def get_connection(
             provider_connection_id=str(connection_id),
             db_session=db,
         )
-        return detail
+        return _project_desktop_agent_binding(detail, psc_binding)
 
     except KeyError as exc:
         raise HTTPException(
