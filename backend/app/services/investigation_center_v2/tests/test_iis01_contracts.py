@@ -86,7 +86,7 @@ def test_referral_rejects_naive_timestamp_and_unpaired_claim_version():
         "event_type": "REFERRAL",
         "reason": "An institutional signal requires investigation.",
         "idempotency_key": "referral:request:0002",
-        "subject_reference": {"type": "FUND", "id": "fund:1"},
+        "subject_reference": {"type": "INSTITUTION", "id": "iec-profile:1"},
     }
     with pytest.raises(ContractValidationError):
         normalize_referral_payload({**base, "source_occurred_at": datetime(2026, 11, 9, 8, 0)})
