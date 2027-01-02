@@ -256,6 +256,15 @@ def _verify_related_ptl_subjects(
                       )
                   )
               )
+            ORDER BY
+                r.target_subject_id,
+                CASE r.relationship_type
+                    WHEN 'INSTITUTION_MANAGES_STRATEGY' THEN 0
+                    WHEN 'INSTITUTION_MANAGES_FUND' THEN 0
+                    ELSE 1
+                END,
+                r.effective_from DESC,
+                r.source_subject_id
         """).bindparams(bindparam("related_ids", expanding=True)),
         {
             "workspace_id": int(workspace_id),
