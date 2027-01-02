@@ -131,7 +131,9 @@ The source file is an implementation candidate until it has been imported, compi
 
 ### Remaining Stage 5 coverage
 
-- [ ] Extend and validate the same lifecycle selection/binding contract for the other Agent-integrated providers where their existing OAuth, SDK or native bridge boundary permits it; do not introduce parallel credential stores or OAuth flows.
+- [x] Keep cTrader on its existing Spotware OAuth and explicit permitted-account selection lifecycle; it does not require a local Windows Agent account binding.
+- [ ] For MotiveWave, MultiCharts, NinjaTrader, Quantower and Sierra Chart, add the provider-specific canonical create/provision/handshake steps before mounting the shared Agent selection/binding step. Keep each existing TTL bridge, AddOn, API-key or DTC authentication boundary authoritative.
+- [ ] For TradeStation and Trading Technologies, preserve the existing server-side OAuth credential-reference and SDK credential boundaries. Add workstation binding only where it contributes actual terminal/install provenance; never collect or copy OAuth or SDK secrets into Agent inventory or PSC authorization.
 - [x] Add route-handler regression coverage for the connection-create → Agent-binding → safe detail-projection flow and replacement conflict path; the Provider Connections regression command executes this file explicitly.
 - [ ] Complete live Windows acceptance, reconnect/revocation, multi-installation/account isolation and provider-specific evidence-scope validation before enabling any provider for customers.
 
