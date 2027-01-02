@@ -101,8 +101,8 @@ The source file is an implementation candidate until it has been imported, compi
 
 ### Remaining provider acceptance and integration work
 
-- [ ] MT4: provision its existing per-connection bridge after canonical Provider Connection creation, then verify pairing with a live terminal.
-- [ ] MT5: run live Windows acceptance with multiple existing terminals, confirm process-to-terminal association and account metadata, then bind a selected account through Stage 5.
+- [ ] MT4: complete live Windows acceptance of existing per-connection bridge provisioning and pairing with the intended authenticated terminal. The canonical Provider Connection setup now offers the Stage 5 Agent/install/account binding step.
+- [ ] MT5: run live Windows acceptance with multiple existing terminals; confirm process-to-terminal association, account metadata, and that the Stage 5 Agent/install/account binding selects only the intended terminal/account. The Stage 5 setup and route-binding implementation is complete; this live isolation validation is not.
 - [ ] cTrader: validate an actual TTL-managed Spotware OAuth identity and explicit permitted account selection.
 - [ ] MotiveWave: validate the paired local bridge against a real terminal and configured connection-scoped pairing token.
 - [ ] MultiCharts: validate the local bridge handshake/account response with a real terminal and native account(s).
