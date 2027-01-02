@@ -114,7 +114,7 @@ assert.ok(refresh.includes("materializationRefreshRetryDelay(attempt)"),
   "post-completion read retries must back off");
 assert.match(
   terminalSuccess,
-  /completedMaterializationProgress\(\s*status,\s*normalizedStatus === "COMPLETED_WITH_WARNINGS"\s*\?\s*"COMPLETED_WITH_WARNINGS"\s*:\s*"COMPLETED"\s*\)/s,
+  /completedMaterializationProgress\(\s*status,\s*normalizedStatus === "COMPLETED_WITH_WARNINGS"\s*\?\s*"COMPLETED_WITH_WARNINGS"\s*:\s*"COMPLETED",?\s*\)/s,
   "durable terminal success must render 100 percent using an explicitly narrowed terminal status",
 );
 assert.ok(terminalSuccess.includes("setMaterializing(false)"),
