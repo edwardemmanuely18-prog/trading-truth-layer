@@ -201,3 +201,12 @@ export function completedMaterializationProgress<
   };
 }
 
+
+
+/** A 404 from the durable status route means this operation locator is stale. */
+export function isMissingMaterializationOperationError(error: unknown): boolean {
+  if (!error || typeof error !== "object" || !("status" in error)) {
+    return false;
+  }
+  return Number((error as { status?: unknown }).status) === 404;
+}
