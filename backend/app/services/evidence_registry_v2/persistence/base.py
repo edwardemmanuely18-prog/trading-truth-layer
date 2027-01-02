@@ -90,6 +90,7 @@ class BaseEvidenceRegistryPersistence(ABC):
         preserve_order: bool = True,
         registered_at_start: datetime | None = None,
         registered_at_end: datetime | None = None,
+        account_scope_filter: dict[str, Any] | None = None,
     ) -> list[EvidenceRegistryRecord]:
         """Return durable records belonging to a workspace."""
         raise NotImplementedError
