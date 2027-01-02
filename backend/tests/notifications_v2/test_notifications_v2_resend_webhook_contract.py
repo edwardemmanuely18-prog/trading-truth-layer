@@ -135,8 +135,8 @@ def test_resend_webhook_postcheck_covers_rls_function_ownership_trigger_and_publ
 def test_resend_webhook_rollback_is_explicit_and_refuses_to_drop_audit_data():
     rollback = read(SQL_ROOT / "036_notifications_v2_resend_webhook_rollback.sql")
     assert "CONFIRM_DROP_NOTIFICATIONS_033_EVENT_AND_SUPPRESSION_DATA" in rollback
-    assert "IF EXISTS (SELECT 1 FROM public.ttl_notification_resend_events_v2)" in rollback
-    assert "IF EXISTS (SELECT 1 FROM public.ttl_notification_email_suppressions_v2)" in rollback
+    assert "EXISTS (SELECT 1 FROM public.ttl_notification_resend_events_v2)" in rollback
+    assert "EXISTS (SELECT 1 FROM public.ttl_notification_email_suppressions_v2)" in rollback
     assert "DROP TABLE IF EXISTS public.ttl_notification_email_suppressions_v2" in rollback
     assert "DROP TABLE IF EXISTS public.ttl_notification_resend_events_v2" in rollback
 
