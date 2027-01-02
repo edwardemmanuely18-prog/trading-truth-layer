@@ -16,7 +16,7 @@ from ..contracts.request import EvidenceAcquisitionRequest, RoutePolicy
 from ..persistence import IECAuthorizationGrantRepository, SQLAlchemyTopologyRepository
 from ..services.topology_service import InstitutionalTopologyService
 from ..services.ucs_claim_request_bridge import SourceIdResolver, build_iec_request_from_ucs_claim
-from .factory import build_scoped_mt5_iec_service
+from .factory import build_scoped_mt5_iec_service, build_institutional_source_iec_service
 
 
 class PersistedClaimAcquisitionError(RuntimeError):
@@ -317,7 +317,6 @@ def _connection_value(connection: Any, name: str) -> Any:
 
 def build_persisted_institutional_source_iec_runtime(
     *,
-    provider_connections_service: Any,
     institutional_connection_repository: Any | None = None,
     topology_repository: SQLAlchemyTopologyRepository | None = None,
     grant_repository: IECAuthorizationGrantRepository | None = None,
@@ -327,19 +326,13 @@ def build_persisted_institutional_source_iec_runtime(
     source_id_resolver: SourceIdResolver | None = None,
     **factory_kwargs,
 ) -> PersistentScopedMT5IECFacade:
-    """Build the existing persisted IEC runtime with an exact SQL connection resolver.
+    """Build the provider-independent persisted IEC runtime.
 
-    This is an explicit opt-in composition helper. It reuses the existing IEC
-    topology/grant repositories, the existing institutional connection repository,
-    the existing UEA RawEvidence registration port, the canonical Evidence Registry,
-    and the existing source-metric registry. It does not create another registry,
-    expose an HTTP endpoint, approve mappings, or enable an acquisition API route.
-
-    A caller-supplied ``institutional_system_resolver`` is prohibited so the
-    workspace/profile/connection lookup cannot be accidentally replaced or merged
-    with a broader resolver. A custom registration port remains the caller's
-    responsibility for both raw and source-metric registration, as enforced by the
-    existing factory contract.
+    It reuses canonical topology/grant repositories, the persisted institutional
+    connection repository, the UEA RawEvidence registration port, the Evidence
+    Registry, and the source-metric registry. The caller cannot override the exact
+    workspace/profile/connection resolver. It never composes a trading-provider
+    adapter or requires the trading-provider connection service.
     """
     if "institutional_system_resolver" in factory_kwargs:
         raise TypeError(
@@ -376,16 +369,21 @@ def build_persisted_institutional_source_iec_runtime(
                 )
         return connection
 
-    return build_persisted_scoped_mt5_iec_runtime(
-        provider_connections_service=provider_connections_service,
-        topology_repository=topology_repository,
+    topology_repository = topology_repository or SQLAlchemyTopologyRepository()
+    grant_repository = grant_repository or IECAuthorizationGrantRepository()
+    topology = InstitutionalTopologyService(topology_repository)
+    service = build_institutional_source_iec_service(
+        topology=topology,
+        institutional_system_resolver=resolve_connection,
+        **factory_kwargs,
+    )
+    return PersistentScopedMT5IECFacade(
+        service=service,
         grant_repository=grant_repository,
         claim_operations_service=claim_operations_service,
         requirement_mapping_registry=requirement_mapping_registry,
         selected_requirement_mapping_ids=selected_requirement_mapping_ids,
         source_id_resolver=source_id_resolver,
-        institutional_system_resolver=resolve_connection,
-        **factory_kwargs,
     )
 
 

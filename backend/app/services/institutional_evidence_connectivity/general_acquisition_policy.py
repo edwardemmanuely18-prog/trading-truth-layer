@@ -98,6 +98,82 @@ def approved_general_mapping_binding_for(connection: Any) -> ApprovedGeneralMapp
     return matches[0] if matches else None
 
 
+def source_profile_qualified_claim_mapping_registry(
+    connection: Any,
+    source_evidence_profile: Any,
+) -> tuple[UCSRequirementMappingRegistry, tuple[str, ...]]:
+    """Bind approved semantic mappings to one exact active persisted source profile.
+
+    The approved mapping determines semantics, native record names, fields, and
+    metric policy. The persisted ProviderEvidenceProfile contributes only its
+    platform identity/version/schema selector. A discovered provider field or
+    metric is never promoted into a canonical claim requirement by this helper.
+    """
+    binding = approved_general_mapping_binding_for(connection)
+    if binding is None:
+        raise GeneralAcquisitionPolicyError(
+            "no server-approved semantic claim mapping exists for this source identity, schema version, and role"
+        )
+
+    system_key = str(_value(connection, "system_key") or "").strip().casefold()
+    schema_version = str(_value(connection, "expected_schema_version") or "").strip()
+    source_role = str(_value(connection, "source_role") or "").strip().upper()
+    profile_id = str(_value(source_evidence_profile, "profile_id") or "").strip()
+    profile_schema = str(_value(source_evidence_profile, "schema_identity") or "").strip()
+    profile_version = _value(source_evidence_profile, "version")
+    profile_workspace = _value(source_evidence_profile, "workspace_id")
+    profile_psc = str(_value(source_evidence_profile, "psc_id") or "").strip()
+    if (
+        not profile_id
+        or not profile_schema
+        or profile_schema != schema_version
+        or isinstance(profile_version, bool)
+        or not isinstance(profile_version, int)
+        or profile_version < 1
+        or profile_workspace != _value(connection, "workspace_id")
+        or profile_psc != str(_value(connection, "psc_id") or "")
+        or _value(source_evidence_profile, "active") is not True
+    ):
+        raise GeneralAcquisitionPolicyError(
+            "active ProviderEvidenceProfile identity, version, workspace, PSC, and schema must match the exact source connection"
+        )
+
+    from .services.ucs_requirement_mapping import INSTITUTIONAL_SOURCE_ADAPTER
+
+    selected_entries = []
+    for mapping_id in binding.selected_mapping_ids:
+        entry = binding.mapping_registry._mappings_by_id.get(mapping_id)
+        if entry is None:
+            raise GeneralAcquisitionPolicyError(
+                "approved source mapping binding references a missing mapping registry entry"
+            )
+        if entry.claim_type not in {item.value for item in Pillar if item != Pillar.TRUST_INTELLIGENCE}:
+            raise GeneralAcquisitionPolicyError("approved mapping claim type is not a supported direct IEC pillar")
+        if entry.source_adapter_families != (INSTITUTIONAL_SOURCE_ADAPTER,):
+            raise GeneralAcquisitionPolicyError(
+                "approved mapping is not bound exclusively to the institutional source adapter family"
+            )
+        # Every selector is part of the reviewed mapping approval and fingerprint.
+        # Never fill an omitted selector from discovery at runtime: doing so would
+        # promote a broad mapping to a new source profile without review.
+        if (
+            entry.source_profile_id != profile_id
+            or entry.source_evidence_profile_version != profile_version
+            or entry.source_schema_version != profile_schema
+            or entry.source_adapter_ref != "institutional-https-json-v1"
+        ):
+            raise GeneralAcquisitionPolicyError(
+                "approved mapping is not pinned to the exact active ProviderEvidenceProfile ID, version, schema and adapter"
+            )
+        selected_entries.append(entry)
+
+    registry = UCSRequirementMappingRegistry(
+        registry_version=binding.mapping_registry.registry_version,
+        mappings=tuple(selected_entries),
+    )
+    return registry, binding.selected_mapping_ids
+
+
 def _value(obj: Any, name: str) -> Any:
     return obj.get(name) if isinstance(obj, dict) else getattr(obj, name, None)
 
@@ -111,6 +187,7 @@ __all__ = [
     "GeneralSourceAcquisitionBinding",
     "general_source_acquisition_binding_for",
     "approved_general_mapping_binding_for",
+    "source_profile_qualified_claim_mapping_registry",
     "is_exact_local_lab_source_connection",
     "source_native_capability_selection",
     "source_native_capability_snapshot_sha256",

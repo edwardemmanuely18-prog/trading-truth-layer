@@ -142,3 +142,97 @@ def build_scoped_mt5_iec_service(
         acquisition_orchestrator=orchestrator,
         coverage_service=CoverageService(),
     )
+
+
+def build_institutional_source_iec_service(
+    *,
+    topology,
+    registration_port: EvidenceRegistrationPort | None = None,
+    synchronizer_factory: Callable[[], Any] | None = None,
+    registry_persistence: Any | None = None,
+    institutional_system_resolver: Callable[[int, str, str], Any],
+    institutional_raw_evidence_adapter: Any | None = None,
+    source_metric_registry: Any | None = None,
+    clock=None,
+    institutional_connection_test_max_age_seconds: int | None = None,
+    institutional_checkpoint_repository: Any | None = None,
+    institutional_pagination_limits: InstitutionalPaginationLimits | None = None,
+    institutional_provider_dispatch_session_factory: Callable[[], Any] | None = None,
+    institutional_provider_dispatch_metering_exempt: bool = False,
+    source_metric_reader: Any | None = None,
+) -> InstitutionalEvidenceConnectivityService:
+    """Build an IEC-only acquisition service with no trading-provider engine.
+
+    The institutional source adapter is an existing dispatch family inside IEC,
+    not a fifth trading engine. This composition deliberately does not import,
+    instantiate, or require MT4/MT5/cTrader/IBKR adapters or their provider
+    connection service. Authorization, routing, UEA registration, source-metric
+    persistence, and bounded pagination remain shared with the mixed runtime.
+    """
+    if not callable(institutional_system_resolver):
+        raise TypeError("institutional_system_resolver must be an exact persisted connection resolver")
+    if institutional_provider_dispatch_session_factory is not None and not callable(institutional_provider_dispatch_session_factory):
+        raise TypeError("institutional_provider_dispatch_session_factory must be callable")
+    if not isinstance(institutional_provider_dispatch_metering_exempt, bool):
+        raise TypeError("institutional_provider_dispatch_metering_exempt must be a boolean")
+
+    authorization = AuthorizationFacade(clock=clock)
+    capabilities = CapabilityResolver(clock=clock)
+    planner = RoutePlanner(authorization, capabilities)
+    dispatch = EngineDispatch()
+
+    institutional_raw_evidence_adapter = (
+        institutional_raw_evidence_adapter or InstitutionalRawEvidenceAdapter()
+    )
+    if registration_port is None:
+        source_metric_registry = source_metric_registry or UEASourceMetricRegistry(
+            synchronizer_factory=synchronizer_factory,
+            registry_persistence=registry_persistence,
+        )
+    institutional_handler = InstitutionalSourceAcquisitionHandler(
+        connection_resolver=institutional_system_resolver,
+        raw_evidence_adapter=institutional_raw_evidence_adapter,
+        clock=clock,
+        max_connection_test_age_seconds=institutional_connection_test_max_age_seconds,
+        provider_dispatch_session_factory=institutional_provider_dispatch_session_factory,
+        provider_dispatch_metering_exempt=institutional_provider_dispatch_metering_exempt,
+    )
+    dispatch.register_institutional_source_adapter(
+        InstitutionalSourceAcquisitionHandler.ADAPTER_REF,
+        institutional_handler,
+    )
+
+    if institutional_checkpoint_repository is None and os.environ.get(FernetCursorProtector.ENV_NAME):
+        institutional_checkpoint_repository = SQLAlchemyIECCheckpointRepository(
+            cursor_protector=FernetCursorProtector.from_environment(),
+        )
+
+    registration = registration_port or UEARegistryRegistrationPort(
+        synchronizer_factory=synchronizer_factory,
+        registry_persistence=registry_persistence,
+        source_metric_registry=source_metric_registry,
+    )
+    orchestrator = AcquisitionOrchestrator(
+        authorization=authorization,
+        engine_dispatch=dispatch,
+        registration_port=registration,
+        clock=clock,
+        checkpoint_repository=institutional_checkpoint_repository,
+        checkpoint_limits=institutional_pagination_limits,
+        source_metric_reader=(
+            source_metric_reader
+            or (
+                source_metric_registry
+                if callable(getattr(source_metric_registry, "read_source_metrics_by_canonical_refs", None))
+                else None
+            )
+        ),
+    )
+    return InstitutionalEvidenceConnectivityService(
+        topology=topology,
+        authorization=authorization,
+        capability_resolver=capabilities,
+        route_planner=planner,
+        acquisition_orchestrator=orchestrator,
+        coverage_service=CoverageService(),
+    )

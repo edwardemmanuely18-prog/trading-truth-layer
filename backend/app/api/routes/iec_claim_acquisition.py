@@ -50,6 +50,10 @@ from app.services.institutional_evidence_connectivity.integrations.persisted_run
 from app.services.institutional_evidence_connectivity.institutional_system_repository import (
     institutional_system_repository,
 )
+from app.services.institutional_evidence_connectivity.claim_scoped_helpers import (
+    claim_identity_and_lifecycle as require_persisted_draft_claim,
+    resolve_claim_source_ids,
+)
 from app.services.institutional_evidence_connectivity.persistence import (
     IECAuthorizationGrantRepository,
     SQLAlchemyTopologyRepository,
@@ -427,19 +431,12 @@ def _staging_mapping_binding(
 
 
 def _resolve_source_ids(workspace_id: int, profile_id: str, source_ids: tuple[str, ...]) -> tuple[str, ...]:
-    if workspace_id <= 0 or not profile_id or not source_ids:
-        return ()
-    nodes = topology_repository.list_nodes(workspace_id, profile_id)
-    resolved: list[str] = []
-    for source_id in source_ids:
-        matches = [
-            node for node in nodes
-            if source_id in {node.source_node_id, node.psc_id}
-        ]
-        if len(matches) != 1:
-            return ()
-        resolved.append(matches[0].source_node_id)
-    return tuple(resolved)
+    return resolve_claim_source_ids(
+        workspace_id,
+        profile_id,
+        source_ids,
+        topology_repository=topology_repository,
+    )
 
 
 def _validate_staging_fixture_connection_contract(connection: Any) -> None:
@@ -506,39 +503,12 @@ def _invalidate_canonical_claim_cache(ucs_service: Any, *, workspace_id: int, cl
 
 
 def _claim_identity_and_lifecycle(ucs_service: Any, *, workspace_id: int, claim_id: int, version: int):
-    _invalidate_canonical_claim_cache(
-        ucs_service, workspace_id=workspace_id, claim_id=claim_id, version=version
+    return require_persisted_draft_claim(
+        ucs_service,
+        workspace_id=workspace_id,
+        claim_id=claim_id,
+        version=version,
     )
-    try:
-        loaded = ucs_service.load_claim_state(
-            workspace_id=workspace_id,
-            claim_id=claim_id,
-            version_number=version,
-            load_snapshot=False,
-        )
-    except Exception as exc:
-        raise HTTPException(
-            status_code=503,
-            detail={"code": "UCS_CLAIM_READ_FAILED", "message": "Canonical UCS claim state could not be loaded."},
-        ) from exc
-    claim = getattr(loaded, "claim", None) if getattr(loaded, "found", False) else None
-    if claim is None:
-        raise HTTPException(status_code=404, detail="Canonical UCS claim/version not found in this workspace.")
-    specification = getattr(claim, "specification", None)
-    identity = getattr(specification, "identity", None)
-    if specification is None or identity is None:
-        raise HTTPException(status_code=409, detail="Canonical UCS claim specification identity is missing.")
-    if (
-        getattr(identity, "workspace_id", None) != workspace_id
-        or getattr(identity, "claim_id", None) != claim_id
-        or getattr(identity, "version_number", None) != version
-    ):
-        raise HTTPException(status_code=404, detail="Canonical UCS claim/version identity does not match the requested scope.")
-    lifecycle_obj = getattr(claim, "lifecycle", None)
-    lifecycle_value = getattr(getattr(lifecycle_obj, "lifecycle", None), "value", getattr(lifecycle_obj, "lifecycle", None))
-    if str(lifecycle_value or "").strip().upper() != "DRAFT":
-        raise HTTPException(status_code=409, detail="IEC fixture acquisition is restricted to a persisted DRAFT claim version.")
-    return claim
 
 
 def _safe_text(value: Any, default: str = "UNKNOWN") -> str:
