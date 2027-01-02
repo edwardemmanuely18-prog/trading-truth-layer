@@ -74,9 +74,9 @@ def test_subject_requires_a_canonical_id_or_reported_label():
 
 def test_subject_rejects_unapproved_fields_and_oversized_label():
     with pytest.raises(ValueError, match="unsupported fields"):
-        normalize_intake_subject_reference({"type": "FUND", "reported_label": "Fund A", "canonical_source": "made-up"})
+        normalize_intake_subject_reference({"type": "INSTITUTION", "reported_label": "Institution A", "canonical_source": "made-up"})
     with pytest.raises(ValueError, match="512 characters"):
-        normalize_intake_subject_reference({"type": "FUND", "reported_label": "x" * 513})
+        normalize_intake_subject_reference({"type": "INSTITUTION", "reported_label": "x" * 513})
 
 
 def test_iec_selection_accepts_only_unique_profile_scoped_parent_identifiers():
