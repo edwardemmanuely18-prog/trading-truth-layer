@@ -5,10 +5,15 @@ from ttl_local_provider_connector.runtime.manifest_registry import (
     ProviderManifestRegistry,
     RegisteredManifest,
 )
-from ttl_local_provider_connector.runtime.integrations import (
+from ttl_local_provider_connector.runtime.control_plane import (
     AgentControlPlaneAdapter,
+    AgentControlPlaneError,
+    AgentControlPlanePort,
     AgentControlPlaneSnapshot,
     AgentIdentityProjection,
+    AgentTransportControlPlaneAdapter,
+)
+from ttl_local_provider_connector.runtime.integrations import (
     AgentProviderExecutorBinding,
     AgentProviderConnectorExecutor,
     IBKRBridgeRuntimeAdapter,
@@ -49,8 +54,11 @@ __all__ = [
     "ProviderManifestRegistry",
     "RegisteredManifest",
     "AgentControlPlaneAdapter",
+    "AgentControlPlaneError",
+    "AgentControlPlanePort",
     "AgentControlPlaneSnapshot",
     "AgentIdentityProjection",
+    "AgentTransportControlPlaneAdapter",
     "AgentProviderExecutorBinding",
     "AgentProviderConnectorExecutor",
     "IBKRBridgeRuntimeAdapter",
