@@ -1387,7 +1387,7 @@ class _CTraderOpenApiClient:
             else None
         )
         return {
-            "order_id": getattr(order, "orderId", None),
+            "order_id": self._native_order_id(order),
             "client_order_id": getattr(order, "clientOrderId", None),
             "order_type": getattr(order, "orderType", None),
             "side": getattr(trade_data, "tradeSide", None),
