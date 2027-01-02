@@ -127,7 +127,12 @@ def _apply_claim_account_scope_filter(query, account_scope_filter: dict[str, Any
         for value in (account_scope_filter.get("provider_connection_ids") or ())
         if str(value).strip()
     ))
-    if not psc_ids and not connection_ids:
+    broker_account_ids = tuple(dict.fromkeys(
+        str(value).strip()
+        for value in (account_scope_filter.get("broker_account_ids") or ())
+        if str(value).strip()
+    ))
+    if (not psc_ids and not connection_ids) or not broker_account_ids:
         return query.filter(false())
 
     predicates = []
@@ -146,7 +151,15 @@ def _apply_claim_account_scope_filter(query, account_scope_filter: dict[str, Any
                 "connection_id",
             )
         )
-    return query.filter(or_(*predicates))
+    # Source lineage alone can cover more than one provider account when a
+    # desktop connection exposes multiple accounts. Require the exact native
+    # account ID as a second conjunct; never infer identity from provider name.
+    return query.filter(
+        and_(
+            EvidenceRegistryModel.broker_account_id.in_(broker_account_ids),
+            or_(*predicates),
+        )
+    )
 
 
 def _registry_keyset_cursor_expression(
