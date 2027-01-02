@@ -300,3 +300,63 @@ def test_referral_intake_keeps_existing_subject_reference_contract():
         "reported_label": "Aurum Macro Fund",
     }
     assert normalized["subject_resolution_status"] == "PENDING"
+
+
+
+def test_account_primary_subject_can_retain_iec_source_context_selection():
+    from app.services.investigation_center_v2.services.intake_triage import IntakeTriageService
+
+    normalized = IntakeTriageService._normalize_intake_payload({
+        "intake_source": "INTERNAL_USER",
+        "case_type": "INSTITUTIONAL_REVIEW",
+        "title": "Account reconciliation concern",
+        "summary": "The reporting party identified an unresolved account reconciliation concern.",
+        "purpose": "Preliminary triage of the account discrepancy.",
+        "classification": "CONFIDENTIAL",
+        "subject_reference": {
+            "type": "ACCOUNT",
+            "id": "workspace-account-001",
+            "reported_label": "Verified institutional account",
+        },
+        "iec_source_context": {
+            "institutional_profile_id": "profile-001",
+            "parent_system_connection_ids": ["parent-connection-001"],
+        },
+        "idempotency_key": "test-account-iec-context-001",
+    })
+    assert normalized["subject_reference"] == {
+        "type": "ACCOUNT",
+        "reported_label": "Verified institutional account",
+        "candidate_id": "workspace-account-001",
+    }
+    assert normalized["iec_source_context_selection"] == {
+        "institutional_profile_id": "profile-001",
+        "parent_system_connection_ids": ["parent-connection-001"],
+    }
+
+
+def test_claim_primary_subject_rejects_iec_source_context_selection():
+    from app.services.investigation_center_v2.services.intake_triage import IntakeTriageService
+
+    with pytest.raises(ValueError, match="Institution and Account primary subjects only"):
+        IntakeTriageService._normalize_intake_payload({
+            "intake_source": "INTERNAL_USER",
+            "case_type": "CLAIM_REVIEW",
+            "title": "Canonical claim review",
+            "summary": "The reporting party identified a concern about an existing canonical claim.",
+            "purpose": "Preliminary triage of the reported claim concern.",
+            "classification": "CONFIDENTIAL",
+            "subject_reference": {
+                "type": "CLAIM",
+                "id": "123",
+                "reported_label": "Canonical claim 123",
+            },
+            "iec_source_context": {
+                "institutional_profile_id": "profile-001",
+                "parent_system_connection_ids": ["parent-connection-001"],
+            },
+            "claim_id": 123,
+            "claim_version": 1,
+            "composite_snapshot_id": "snapshot-123-v1",
+            "idempotency_key": "test-claim-iec-context-001",
+        })
