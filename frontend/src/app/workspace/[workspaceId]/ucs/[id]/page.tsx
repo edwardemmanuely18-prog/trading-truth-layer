@@ -1080,11 +1080,18 @@ export default function InternalClaimViewPage() {
           }
         }
         materializationIdempotencyKeyRef.current = null;
-        throw new TerminalMaterializationFailure(
+        const failureMessage =
           status.error ??
-            status.message ??
-            "Materialization failed before the new institutional snapshot was persisted.",
-        );
+          status.message ??
+          "Materialization failed before the new institutional snapshot was persisted.";
+        setMaterializationError(failureMessage);
+        setMaterializationProgress({
+          ...status,
+          status: "FAILED",
+          stage: "Materialization failed",
+          message: failureMessage,
+        });
+        return;
       }
 
       const statusMetadata = status.metadata && typeof status.metadata === "object"
