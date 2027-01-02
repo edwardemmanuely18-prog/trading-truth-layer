@@ -207,7 +207,7 @@ def test_successful_provider_validation_projects_claim_scoped_authentication_evi
     assert metadata["credential_material_exposed"] is False
     assert kwargs["canonical_payload"]["identity"]["workspace_account_id"] == WORKSPACE_ACCOUNT_ID
     assert kwargs["canonical_payload"]["timing"]["validity_period_start"] == metadata["validity_period_start"]
-    assert WORKSPACE_ACCOUNT_ID in result["evidence_ids"][0]
+    assert result["evidence_ids"][0].startswith("CE-")
 
 
 def test_provider_validation_fails_closed_without_an_active_canonical_account_binding(
