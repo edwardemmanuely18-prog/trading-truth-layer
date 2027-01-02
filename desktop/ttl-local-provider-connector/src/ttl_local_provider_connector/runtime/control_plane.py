@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import re
 import uuid
+import weakref
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Mapping, Protocol
@@ -90,6 +91,8 @@ class AgentControlPlaneSnapshot:
     last_error_code: str | None
     cloud_last_error_code: str | None
     owner: str = "windows_agent"
+    heartbeat_state: str = "missing"
+    state_available: bool = True
 
 
 class AgentControlPlanePort(Protocol):
@@ -191,6 +194,7 @@ class AgentControlPlaneAdapter:
             state = self._state_store.read()
         except Exception as exc:
             raise AgentControlPlaneError("agent_state_unavailable") from exc
+        state_available = state is not None
         if state is None:
             state = {}
         if not isinstance(state, Mapping):
@@ -211,15 +215,26 @@ class AgentControlPlaneAdapter:
         if self._identity.identity_state == "not_paired" and cloud_state == "unknown":
             cloud_state = "not_paired"
 
-        heartbeat_at = _safe_timestamp(state.get("heartbeat_at"))
+        raw_heartbeat_at = state.get("heartbeat_at")
+        heartbeat_at = _safe_timestamp(raw_heartbeat_at)
         heartbeat_age: float | None = None
-        if heartbeat_at is not None:
+        if raw_heartbeat_at is None:
+            heartbeat_state = "missing"
+        elif heartbeat_at is None:
+            heartbeat_state = "invalid"
+        else:
             parsed = datetime.fromisoformat(heartbeat_at)
-            heartbeat_age = max(
-                0.0,
-                (current_time.astimezone(timezone.utc) - parsed).total_seconds(),
-            )
-            if heartbeat_age > self._stale_after and runtime_state not in {"stopped", "stopping"}:
+            delta = (
+                current_time.astimezone(timezone.utc) - parsed
+            ).total_seconds()
+            if delta < -60.0:
+                heartbeat_state = "future"
+            else:
+                heartbeat_age = max(0.0, delta)
+                heartbeat_state = (
+                    "stale" if heartbeat_age > self._stale_after else "fresh"
+                )
+            if heartbeat_state == "stale" and runtime_state not in {"stopped", "stopping"}:
                 runtime_state = "stale"
 
         version = _safe_optional_text(state.get("agent_version"), max_length=48)
@@ -236,11 +251,18 @@ class AgentControlPlaneAdapter:
             cloud_disconnected_at=_safe_timestamp(state.get("cloud_disconnected_at")),
             last_error_code=_safe_error_code(state.get("last_error_code")),
             cloud_last_error_code=_safe_error_code(state.get("cloud_last_error_code")),
+            heartbeat_state=heartbeat_state,
+            state_available=state_available,
         )
 
 
 class AgentTransportControlPlaneAdapter(AgentControlPlaneAdapter):
-    """Named adapter for an existing AgentTransportClient; never drives its lifecycle."""
+    """Live, read-only projection of an existing AgentTransportClient.
+
+    A weak reference lets each snapshot observe identity replacement/rotation
+    without retaining the transport object, bearer token or private key.
+    The state-store reference remains read-only.
+    """
 
     def __init__(
         self,
@@ -248,6 +270,10 @@ class AgentTransportControlPlaneAdapter(AgentControlPlaneAdapter):
         *,
         heartbeat_stale_after_seconds: float = 45.0,
     ) -> None:
+        try:
+            self._agent_transport_ref = weakref.ref(agent_transport)
+        except TypeError as exc:
+            raise AgentControlPlaneError("agent_transport_reference_unavailable") from exc
         identity = AgentIdentityProjection.from_device_identity(
             getattr(agent_transport, "identity", None)
         )
@@ -257,3 +283,14 @@ class AgentTransportControlPlaneAdapter(AgentControlPlaneAdapter):
             state_store,
             heartbeat_stale_after_seconds=heartbeat_stale_after_seconds,
         )
+
+    def snapshot(self, *, now: datetime | None = None) -> AgentControlPlaneSnapshot:
+        agent_transport = self._agent_transport_ref()
+        if agent_transport is None:
+            raise AgentControlPlaneError("agent_transport_unavailable")
+        # Re-project public identity metadata for every read. The projection
+        # holds only UUID/fingerprint, never the mutable DeviceIdentity object.
+        self._identity = AgentIdentityProjection.from_device_identity(
+            getattr(agent_transport, "identity", None)
+        )
+        return super().snapshot(now=now)
