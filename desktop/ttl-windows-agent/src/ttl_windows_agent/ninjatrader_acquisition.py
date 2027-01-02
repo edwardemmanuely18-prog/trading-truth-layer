@@ -23,7 +23,6 @@ from .state import AgentStateStore
 _HEX_64 = re.compile(r"^[0-9a-f]{64}$")
 _SUPPORTED_COMMANDS = {
     "discover_accounts",
-    "verify_connection",
     "synchronize_history",
     "synchronize_incremental",
 }
