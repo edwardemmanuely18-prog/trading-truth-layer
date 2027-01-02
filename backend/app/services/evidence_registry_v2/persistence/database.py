@@ -139,21 +139,40 @@ def _apply_claim_account_scope_filter(query, account_scope_filter: dict[str, Any
             for value in (account_filter.get("provider_connection_ids") or ())
             if str(value).strip()
         ))
+        def _json_source_match(column, aliases: tuple[str, ...], values: tuple[str, ...]):
+            if not values:
+                return None
+            expressions = []
+            for alias in aliases:
+                expressions.append(column[alias].as_string().in_(values))
+                expressions.append(column["metadata"][alias].as_string().in_(values))
+                expressions.append(column["custom_fields"][alias].as_string().in_(values))
+                expressions.append(column["metadata"]["custom_fields"][alias].as_string().in_(values))
+            return or_(*expressions)
+
+        source_columns = (
+            EvidenceRegistryModel.metadata_payload,
+            EvidenceRegistryModel.canonical_payload,
+            EvidenceRegistryModel.provenance_payload,
+        )
         if psc_ids:
-            source_predicates.append(
-                EvidenceRegistryModel.metadata_payload["provider_source_context_id"]
-                .as_string()
-                .in_(psc_ids)
-            )
-        if connection_ids:
-            source_predicates.extend(
-                EvidenceRegistryModel.metadata_payload[field].as_string().in_(connection_ids)
-                for field in (
-                    "provider_connection_id",
-                    "source_connection_id",
-                    "connection_id",
+            for column in source_columns:
+                predicate = _json_source_match(
+                    column,
+                    ("provider_source_context_id", "psc_id", "source_context_id"),
+                    psc_ids,
                 )
-            )
+                if predicate is not None:
+                    source_predicates.append(predicate)
+        if connection_ids:
+            for column in source_columns:
+                predicate = _json_source_match(
+                    column,
+                    ("provider_connection_id", "source_connection_id", "connection_id"),
+                    connection_ids,
+                )
+                if predicate is not None:
+                    source_predicates.append(predicate)
         if not source_predicates:
             return query.filter(false())
 
