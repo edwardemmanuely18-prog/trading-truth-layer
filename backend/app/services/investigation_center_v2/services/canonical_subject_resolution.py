@@ -245,6 +245,14 @@ def _verify_related_ptl_subjects(
                             AND managed_fund.relationship_type='INSTITUTION_MANAGES_FUND'
                             AND managed_fund.effective_from <= :as_of
                             AND (managed_fund.effective_to IS NULL OR managed_fund.effective_to >= :as_of)
+                            AND EXISTS (
+                                SELECT 1
+                                FROM ttl_ptl_subjects_v2 managed_fund_subject
+                                WHERE managed_fund_subject.workspace_id=:workspace_id
+                                  AND managed_fund_subject.subject_id=managed_fund.target_subject_id
+                                  AND managed_fund_subject.subject_type='FUND'
+                                  AND managed_fund_subject.profile_status <> 'ARCHIVED'
+                            )
                       )
                   )
               )
@@ -475,9 +483,14 @@ def resolve_intake_subject_reference(
             {"workspace_id": int(workspace_id), "profile_id": candidate_id},
         ).mappings().first()
         if profile is None:
+            pending_institution = {**base, "candidate_id": candidate_id}
+            if "related_subject_ids" in subject_reference:
+                # Retain unverified selections as candidates so a later owner
+                # resolution can validate them; never represent them as IDs
+                # of verified relationships while the Institution is pending.
+                pending_institution["related_subject_ids"] = list(subject_reference["related_subject_ids"])
             return {
-                **base,
-                "candidate_id": candidate_id,
+                **pending_institution,
                 "resolution": {
                     "status": "PENDING",
                     "owner_domain": "IEC_INSTITUTIONAL_PROFILE",
